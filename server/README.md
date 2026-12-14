@@ -25,14 +25,22 @@ worker-build --release
   `@cloudflare/workerd-linux-64@1.20261208.1` as `/opt/ytm-jam/workerd-1.20261208.1`
   (executable, read-only to the service). The Node image supplies system libraries
   and curl for the health check. No npm install or build runs at startup.
-- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v2/`,
+- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v3/`,
   retaining the `build/` subdirectory. `join.html` is embedded at compile time.
 - In Coolify use `compose.yaml` as a Compose service and route `https://jam.axurion.co:8080`
   to `relay` (internal port 8080, public port 443). No host port is published.
-- Run **one replica**. Room state, resume credentials and aggregate counts live on a
-  bounded temporary filesystem. A container restart or redeploy resets them. Check
-  `/stats` before updating; its response may be cached for up to 20 seconds. Stage new
-  builds in a new directory and change the bind mount to deploy or roll back.
+- Before starting, create the private SQLite directory on the host:
+  `install -d -o 1000 -g 1000 -m 0700 /opt/ytm-jam/state`. Run **one replica**.
+  Keep this directory across deployments. Never mount it in two running relays.
+  Stage builds in a new directory and change only the read-only code mount.
+- `workerd` stores the room metadata, shared queue window, playback checkpoint and
+  alarms in `/state/jam-room`; cumulative counts are separate in `/state/jam-stats`.
+  Back up the entire state directory with the service stopped, not just individual
+  SQLite files. Do not serve or commit these files. Socket connections are not durable.
+- The first listener to rejoin an empty room gets its shared queue paused at the last
+  saved position. A reconnecting leader keeps the full local queue. After five minutes
+  empty, the relay deletes the room data, not the aggregate statistics. Explicitly
+  ending a room deletes it immediately. SQLite may retain empty database headers.
 - Check `https://jam.axurion.co/` for `ytm-rs jam server`, then run
   `JAM_URL=wss://jam.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
   This creates temporary test rooms. Use local tests for exact statistics.
@@ -79,7 +87,7 @@ listeners (and the biggest room), totals (rooms created, joins, guest joins, roo
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins
 and peak listeners (UTC). It never includes room codes or names.
 
-Rooms report on every join, leave and end, plus a heartbeat every 10 minutes while people
+Rooms report on every join, leave and end, plus a heartbeat every 30 seconds while people
 are in them. A room that stops reporting for 25 minutes drops out of the live counts (Stats sweeps every
 5 minutes, so it can take up to 30), and `/stats` answers are reused for 20 seconds. Each
 report is also logged without the room code (`{"jam": "create", "members": ...}`), so

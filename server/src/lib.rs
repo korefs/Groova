@@ -14,9 +14,8 @@ const GRACE_MS: i64 = 5 * 60 * 1000;
 const RESUME_MS: i64 = 15_000;
 const BURST: f64 = 20.0;
 const RATE_PER_SEC: f64 = 5.0;
-/// How often a room with people in it reports to Stats, so a room whose
-/// object died without saying so drops out of the live counts.
-const BEAT_MS: i64 = 10 * 60 * 1000;
+/// Bound the gap between the last durable playhead and a process crash.
+const BEAT_MS: i64 = 30_000;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -65,6 +64,9 @@ struct Meta {
     seq: u32,
     #[serde(default)]
     empty_since: Option<f64>,
+    /// A process restart can lose every socket without running leave().
+    #[serde(default)]
+    last_occupied: Option<f64>,
     #[serde(default)]
     reservations: Vec<Reservation>,
 }
@@ -81,6 +83,21 @@ struct Reservation {
 impl Meta {
     fn waiting_host(&self) -> Option<&Reservation> {
         self.reservations.iter().find(|r| r.id == self.host)
+    }
+
+    /// An empty room has a fixed deadline. On a crash there was no final
+    /// leave event: use the next expected checkpoint, not a new grace period
+    /// on every restart. A connected socket always takes precedence.
+    fn observe(&mut self, occupied: bool, now: f64) -> bool {
+        if occupied {
+            self.last_occupied = Some(now);
+            self.empty_since = None;
+            return false;
+        }
+        let since = self.empty_since.get_or_insert_with(|| {
+            self.last_occupied.map_or(now, |at| (at + BEAT_MS as f64).min(now))
+        });
+        now - *since >= GRACE_MS as f64
     }
 
     fn alarm_delay(&self, now: f64) -> i64 {
@@ -196,10 +213,11 @@ impl DurableObject for Room {
                 storage.delete_all().await?;
                 Meta::default()
             }
-            Some(m) => {
-                let expired = members.is_empty()
-                    && m.empty_since.is_some_and(|t| now - t >= GRACE_MS as f64);
-                if expired {
+            Some(mut m) => {
+                if m.observe(!members.is_empty(), now) {
+                    // A request can beat a delayed alarm after downtime.
+                    storage.delete_alarm().await?;
+                    storage.delete_all().await?;
                     return self.reject(pair, "not_found", "no such room");
                 }
                 m
@@ -250,7 +268,7 @@ impl DurableObject for Room {
         } else if members.is_empty() && meta.waiting_host().is_none() {
             meta.set_host(&me.id);
         }
-        meta.empty_since = None;
+        meta.observe(true, now);
         storage.put("meta", &meta).await?;
         storage.set_alarm(meta.alarm_delay(now)).await?;
 
@@ -470,16 +488,27 @@ impl DurableObject for Room {
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Response::ok("ok") };
         let now = now();
-        if members.is_empty() && meta.empty_since.is_none_or(|at| now - at >= GRACE_MS as f64) {
+        let lost_sockets = members.is_empty() && meta.empty_since.is_none();
+        if meta.observe(!members.is_empty(), now) {
             storage.delete_all().await?;
+            if lost_sockets {
+                self.report("leave", 0).await;
+            }
         } else {
             let promoted = meta.expire(now, members.first().map(|(_, m)| m.id.as_str()));
+            // Live ticks are socket attachments. Checkpoint only the current
+            // leader's position, without rewriting the full queue every tick.
+            if let Some(tick) = members.iter().find(|(_, m)| m.id == meta.host).and_then(|(_, m)| m.tick.as_ref()) {
+                storage.put("tick", tick.to_string()).await?;
+            }
             storage.put("meta", &meta).await?;
             storage.set_alarm(meta.alarm_delay(now)).await?;
             if promoted {
                 self.broadcast(&json!({"t":"members", "host":meta.host, "generation":meta.generation, "edit":false, "members":member_list(&members)}), None);
             }
-            if !members.is_empty() {
+            if lost_sockets {
+                self.report("leave", 0).await;
+            } else if !members.is_empty() {
                 self.report("beat", members.len()).await;
             }
         }
@@ -579,6 +608,8 @@ impl Room {
         }
         if rest.is_empty() {
             meta.empty_since = Some(now);
+        } else {
+            meta.observe(true, now);
         }
         storage.put("meta", &meta).await?;
         storage.set_alarm(meta.alarm_delay(now)).await?;
@@ -1026,6 +1057,33 @@ mod tests {
     use super::*;
 
     const REVISION: &str = "99bf7124-3641-4cca-8be4-b1e2c920d531";
+
+    #[test]
+    fn empty_deadline_survives_reload_and_is_canceled_on_rejoin() {
+        let mut meta = Meta { empty_since: Some(100.0), ..Default::default() };
+        let deadline = 100.0 + GRACE_MS as f64;
+        assert!(!meta.observe(false, deadline - 1.0));
+        assert_eq!(meta.alarm_delay(deadline - 1.0), 1);
+        let mut reloaded: Meta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
+        assert!(reloaded.observe(false, deadline));
+        assert!(!meta.observe(true, deadline - 1.0));
+        assert_eq!(meta.empty_since, None);
+        assert!(!meta.observe(true, deadline + GRACE_MS as f64));
+    }
+
+    #[test]
+    fn a_restart_without_close_events_cannot_revive_a_stale_room() {
+        let mut meta = Meta::default();
+        meta.observe(true, 100.0);
+        let checkpoint = 100.0 + BEAT_MS as f64;
+        let expired = checkpoint + GRACE_MS as f64;
+        let mut stale: Meta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
+        assert!(stale.observe(false, expired));
+        assert!(!meta.observe(false, checkpoint));
+        assert_eq!(meta.alarm_delay(checkpoint), GRACE_MS);
+        assert!(!meta.observe(false, expired - 1.0));
+        assert!(meta.observe(false, expired));
+    }
 
     #[test]
     fn only_a_host_reservation_delays_promotion_and_never_extends_room_lifetime() {

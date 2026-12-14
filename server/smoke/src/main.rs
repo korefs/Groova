@@ -431,12 +431,15 @@ async fn main() -> R {
         expect(&mut ws, "welcome").await?;
         send(&mut ws, collaborate).await?;
         check(expect(&mut ws, "control").await?["edit"] == true, "editing enabled")?;
+        send(&mut ws, state.clone()).await?;
+        send(&mut ws, json!({"t":"tick", "vid":"aaaaaaaaaaa", "pos":2300, "playing":false})).await?;
         send(&mut ws, json!({ "t": "bye" })).await?;
         expect_close(&mut ws, 1000).await?;
         let mut again = connect(&code, false, "Eve").await?;
         let w = expect(&mut again, "welcome").await?;
         check(w["you"] == w["host"] && w["members"].as_array().map(Vec::len) == Some(1), &w.to_string())?;
         check(w["edit"] == false, "returning host must opt in again")?;
+        check(w["state"]["queue"] == state["queue"] && w["tick"]["pos"] == 2300, "saved queue and last playhead")?;
         send(&mut again, json!({ "t": "end" })).await
     }.await);
 
