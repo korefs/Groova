@@ -1,0 +1,37 @@
+const repo = 'https://github.com/korefs/ytm-rs/releases';
+const platforms = ['windows-x64', 'macos-apple-silicon', 'macos-intel'];
+
+// /releases/latest omits prereleases. Pick one published set, never mixed versions.
+export function findRelease(releases) {
+  const sorted = releases.filter(r => !r.draft && r.published_at && r.tag_name.startsWith('party-'))
+    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  for (const { tag_name: tag, assets } of sorted) {
+    const match = /^party-(\d+\.\d+\.\d+)-(\d+)$/.exec(tag);
+    if (!match) continue;
+    const version = `${match[1]}-party.${match[2]}`;
+    const ready = name => assets.find(a => a.name === name && a.state === 'uploaded' && a.size > 0);
+    const files = {};
+    for (const platform of platforms) {
+      const file = ready(`ytm-rs-${version}-${platform}.zip`);
+      if (file) files[platform] = { name: file.name, size: file.size };
+    }
+    if (platforms.every(key => files[key]) && ready('SHA256SUMS.txt')) return { tag, version, files };
+  }
+  return null;
+}
+
+export function render(html, release) {
+  const base = release && `${repo}/download/${release.tag}`;
+  const fields = {
+    version: release ? `v${release.version}` : 'Versões no GitHub',
+    release: release ? `${repo}/tag/${release.tag}` : repo,
+    checksums: release ? `${base}/SHA256SUMS.txt` : repo,
+  };
+  const size = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+  for (const key of platforms) {
+    const file = release?.files[key];
+    fields[key] = file ? `${base}/${file.name}` : repo;
+    fields[`${key}-size`] = file ? ` · ${size.format(file.size / 1e6)} MB` : '';
+  }
+  return html.replace(/{{([\w-]+)}}/g, (_, key) => fields[key]);
+}

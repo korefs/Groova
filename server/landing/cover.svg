@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500">
+  <defs>
+    <path id="star" d="M0 -34Q2 -3 25 0Q2 3 0 34Q-3 3 -25 0Q-3 -3 0 -34Z"/>
+    <pattern id="bars" width="19" height="32" patternUnits="userSpaceOnUse"><path d="M0 0h3v32H0zm5 0h1v32H5zm4 0h6v32H9zm8 0h1v32h-1z"/></pattern>
+    <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+  </defs>
+  <path fill="#bcfb55" d="M0 0h500v500H0z"/>
+  <g fill="#131416">
+    <path fill="url(#bars)" d="M28 29h87v25H28z"/>
+    <path d="M28 59h87v3H28z"/>
+    <use href="#star" transform="translate(429 109) scale(1.1)"/>
+    <use href="#star" transform="translate(461 76) scale(.5)"/>
+    <use href="#star" transform="translate(69 301) scale(.9)"/>
+    <use href="#star" transform="translate(37 330) scale(.44)"/>
+    <!-- Ears, fur and the headphone band -->
+    <g transform="rotate(-10 260 290)">
+      <path d="M96 264C54 211 73 70 106 54Q123 47 222 133L264 129Q360 49 381 55C404 64 413 189 385 248Z"/>
+      <path fill="#ff95c0" d="M112 175Q95 117 111 92Q120 89 167 133ZM325 126Q361 88 371 89Q384 114 370 158Z"/>
+      <path d="M88 276C78 32 405 30 406 272" stroke="#121315" stroke-width="62" fill="none"/>
+      <path d="M67 254C66 31 406 4 426 250" stroke="#bcfb55" stroke-width="5" fill="none"/>
+      <path d="M224 380Q310 397 395 524H118Q136 425 199 386Z"/>
+      <path d="M114 280C111 115 320 66 380 234L425 260L396 264L431 296L395 294Q398 391 253 407Q129 414 105 341Z"/>
+      <path d="M182 207Q197 167 247 150M315 158Q339 171 348 191" stroke="#bcfb55" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <!-- Closed eyes, nose, and an open smile -->
+      <g stroke="#fffcee" fill="none" stroke-width="12" stroke-linecap="round">
+        <path d="M200 269Q220 303 253 261M314 254Q343 287 365 241"/>
+      </g>
+      <path fill="#fffcee" d="M275 279Q276 271 304 274Q310 278 293 294Q289 298 275 279Z"/>
+      <path fill="#fffcee" d="M224 324Q264 335 292 303Q317 326 358 300Q344 369 301 372Q254 380 224 324Z"/>
+      <path fill="#ff91bf" d="M258 360Q301 321 338 346Q303 394 258 360Z"/>
+      <g fill="#ff91bf"><ellipse cx="221" cy="309" rx="25" ry="10"/><ellipse cx="363" cy="287" rx="21" ry="9"/></g>
+      <g stroke="#151617" fill="none" stroke-width="5" stroke-linecap="round"><path d="M383 303l63 -27M390 313l69 3M383 326l51 19"/></g>
+      <!-- Over-ear cushions -->
+      <g transform="rotate(-9 115 293)">
+        <rect x="77" y="212" width="99" height="166" rx="44" stroke="#bcfb55" stroke-width="6"/>
+        <rect x="46" y="218" width="92" height="148" rx="39" stroke="#bcfb55" stroke-width="6"/>
+        <ellipse cx="78" cy="289" rx="36" ry="64" fill="#ff95c0" stroke="#17181a" stroke-width="6"/>
+        <ellipse cx="75" cy="289" rx="23" ry="49"/>
+        <use href="#star" transform="translate(74 289) scale(.6 .92)" fill="#ff95c0"/>
+        <path d="M90 364C68 438 159 469 89 543" stroke-width="9" stroke="#131416" fill="none"/>
+      </g>
+      <path d="M211 408Q241 427 292 410L309 430Q245 455 194 427Z" fill="#ff95c0"/>
+      <circle cx="265" cy="452" r="23" fill="#bcfb55" stroke="#131416" stroke-width="5"/>
+      <path d="M251 450h28M257 442h16" fill="none" stroke="#131416" stroke-width="4" stroke-linecap="round"/>
+      <path d="M135 482Q154 453 171 446" stroke="#bcfb55" fill="none" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <path transform="translate(-5 10) scale(.8)" d="M43 224l-9-53 44-17 7 47c2 15-24 19-25 7q-2-9 16-13l-4-23-28 11 8 40c2 13-21 22-26 10q-3-7 17-9Z"/>
+    <use href="#star" transform="translate(400 396) scale(.62)"/>
+  </g>
+  <path filter="url(#paper)" opacity=".23" d="M0 0h500v500H0z" style="mix-blend-mode:multiply"/>
+  <path d="M6 0v500M493 0v500" stroke="#292f16" stroke-opacity=".14" stroke-width="2"/>
+</svg>

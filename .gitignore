@@ -7,6 +7,7 @@ server/target/
 server/smoke/target/
 server/build/
 server/.wrangler/
+server/landing/.wrangler/
 server/node_modules/
 .playwright-cli/
 target-bisect/

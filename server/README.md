@@ -65,6 +65,16 @@ hostname is an alias, not a sandbox. Both use the same Room and Stats SQLite nam
 The Wrangler environment retains its original name: `npx wrangler deploy --env test --dry-run`
 checks the build; omitting `--dry-run` changes production. The VPS has independent data.
 
+### Download page
+
+The independent `ytm-rs-jam-landing` Worker handles only the exact root of
+`jam.axurion.co` and `/music/*`. It has no bindings to the relay or room data.
+`/join`, `/jam/*`, `/stats`, and the other hostnames stay on the relay.
+From `server/landing`, use `node --test releases.test.mjs`, `npx wrangler@4 dev`
+and `npx wrangler@4 deploy`. The page uses the newest complete `party-*` release
+from `korefs/ytm-rs`, including prereleases. It refreshes after five minutes on
+traffic and links back to Releases if GitHub is unavailable on a cold cache.
+
 ## Develop and test
 
 ```sh
