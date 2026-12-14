@@ -4621,7 +4621,7 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Network: the stream fallback, proxy, and connection test.
 pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
-    use crate::jam::{SERVER, TEST_SERVER, server_origin};
+    use crate::jam::{SERVER, SECONDARY_SERVER, server_origin};
     let locked = app.jam.active();
     let server = &mut app.jam_server;
     let label = tr!("settings-jam-server");
@@ -4631,7 +4631,7 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
     }
     let note = if locked { tr!("settings-jam-server-locked") } else { tr!("settings-jam-server-desc") };
     let desc = format!("{}\n{note}", server.saved);
-    let choices = [(SERVER, tr!("settings-jam-server-default")), (TEST_SERVER, tr!("settings-jam-server-test")), ("", tr!("settings-jam-server-custom"))];
+    let choices = [(SERVER, tr!("settings-jam-server-default")), (SECONDARY_SERVER, tr!("settings-jam-server-secondary")), ("", tr!("settings-jam-server-custom"))];
     let mut visible = false;
     setting_row(ui, label, Some(&desc), |ui| {
         visible = true;
@@ -4663,7 +4663,7 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
         let enabled = origin.is_some() && !saved;
         if pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, enabled).clicked() && enabled {
             server.saved = origin.unwrap();
-            server.custom = !matches!(server.saved.as_str(), SERVER | TEST_SERVER);
+            server.custom = !matches!(server.saved.as_str(), SERVER | SECONDARY_SERVER);
         } else if origin.is_none() && !server.draft.is_empty() {
             widgets::note(ui, tr!("settings-jam-server-invalid"), theme::regular(12.5), theme::RED);
         }

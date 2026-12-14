@@ -25,9 +25,9 @@ worker-build --release
   `@cloudflare/workerd-linux-64@1.20261208.1` as `/opt/ytm-jam/workerd-1.20261208.1`
   (executable, read-only to the service). The Node image supplies system libraries
   and curl for the health check. No npm install or build runs at startup.
-- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v3/`,
+- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v4/`,
   retaining the `build/` subdirectory. `join.html` is embedded at compile time.
-- In Coolify use `compose.yaml` as a Compose service and route `https://jam.axurion.co:8080`
+- In Coolify use `compose.yaml` as a Compose service and route `https://jam-2.axurion.co:8080`
   to `relay` (internal port 8080, public port 443). No host port is published.
 - Before starting, create the private SQLite directory on the host:
   `install -d -o 1000 -g 1000 -m 0700 /opt/ytm-jam/state`. Run **one replica**.
@@ -41,8 +41,8 @@ worker-build --release
   saved position. A reconnecting leader keeps the full local queue. After five minutes
   empty, the relay deletes the room data, not the aggregate statistics. Explicitly
   ending a room deletes it immediately. SQLite may retain empty database headers.
-- Check `https://jam.axurion.co/` for `ytm-rs jam server`, then run
-  `JAM_URL=wss://jam.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
+- Check `https://jam-2.axurion.co/` for `ytm-rs jam server`, then run
+  `JAM_URL=wss://jam-2.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
   This creates temporary test rooms. Use local tests for exact statistics.
 
 ## Alternative: deploy on Cloudflare Workers
@@ -58,15 +58,12 @@ npx wrangler deploy
 
 The worker comes up at `https://ytm-rs-jam.<your-subdomain>.workers.dev`.
 
-### Isolated Cloudflare test relay
+### Primary Cloudflare relay
 
-`ytm-rs-jam-test` serves `jam-test.axurion.co`. Its Room and Stats SQLite namespaces
-were provisioned with the Workers Versions API's declarative exports, separately from
-production. Use `npx wrangler deploy --env test --dry-run` to check the build.
-
-Launch **every** client with `YTM_JAM_SERVER=wss://jam-test.axurion.co` and share the
-six-character code instead of the app's production invite URL. Run the integration
-suite from `server/` with `JAM_URL=wss://jam-test.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
+`ytm-rs-jam-test` now serves production at `jam.axurion.co`. The old `jam-test.axurion.co`
+hostname is an alias, not a sandbox. Both use the same Room and Stats SQLite namespaces.
+The Wrangler environment retains its original name: `npx wrangler deploy --env test --dry-run`
+checks the build; omitting `--dry-run` changes production. The VPS has independent data.
 
 ## Develop and test
 
@@ -91,7 +88,7 @@ Existing relays without `party` continue to offer the original controls.
 
 ## Metrics
 
-The self-hosted relay exposes [its own statistics](https://jam.axurion.co/stats), separate from the upstream dashboard (`site/jam/stats/`).
+The self-hosted relay exposes [its own statistics](https://jam-2.axurion.co/stats), separate from the upstream dashboard (`site/jam/stats/`).
 `GET /stats` returns aggregate JSON from a single `Stats` Durable Object: live rooms and
 listeners (and the biggest room), totals (rooms created, joins, guest joins, rooms ended,
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins

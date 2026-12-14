@@ -26,7 +26,7 @@ mod direct;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
 pub const SERVER: &str = "wss://jam.axurion.co";
-pub const TEST_SERVER: &str = "wss://jam-test.axurion.co";
+pub const SECONDARY_SERVER: &str = "wss://jam-2.axurion.co";
 
 /// The UI accepts a secure origin, not a room link or a URL containing credentials.
 pub fn server_origin(input: &str) -> Option<String> {
@@ -950,8 +950,8 @@ mod tests {
 
     #[test]
     fn server_settings_accept_only_secure_origins_and_share_the_selected_host() {
-        for input in ["jam-test.axurion.co", " https://JAM-TEST.axurion.co/ ", TEST_SERVER] {
-            assert_eq!(server_origin(input).as_deref(), Some(TEST_SERVER));
+        for input in ["jam-2.axurion.co", " https://JAM-2.axurion.co/ ", SECONDARY_SERVER] {
+            assert_eq!(server_origin(input).as_deref(), Some(SECONDARY_SERVER));
         }
         for input in ["", "ws://example.org", "a@b", "example.org/jam", "example.org#ABC234", "a?token=x", "bad host"] {
             assert!(server_origin(input).is_none(), "{input}");

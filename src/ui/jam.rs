@@ -55,9 +55,9 @@ pub(super) struct ServerSetting {
 
 impl ServerSetting {
     pub fn load(value: Option<String>) -> Self {
-        use crate::jam::{SERVER, TEST_SERVER, server_origin};
+        use crate::jam::{SERVER, SECONDARY_SERVER, server_origin};
         let saved = value.as_deref().and_then(server_origin).unwrap_or_else(|| SERVER.into());
-        let custom = !matches!(saved.as_str(), SERVER | TEST_SERVER);
+        let custom = !matches!(saved.as_str(), SERVER | SECONDARY_SERVER);
         let draft = if custom { saved.clone() } else { String::new() };
         Self { saved, custom, draft, env: std::env::var("YTM_JAM_SERVER").ok() }
     }

@@ -10,7 +10,7 @@ permissions:
 
 env:
   YTM_PARTY_BUILD: '1'
-  YTM_VERSION: 0.4.2-party.2
+  YTM_VERSION: 0.4.2-party.3
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
 
@@ -88,4 +88,4 @@ jobs:
           sha256sum *.zip > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Music Party $YTM_VERSION" \
-            --notes 'Choose the server under Listen together or Settings > Advanced > Network: VPS (default), Cloudflare (test), or a custom server. Everyone in the room must select the same server. Extract into a writable folder and open ytm-rs. No Windows Authenticode or Apple Developer ID / notarization. Apple Silicon uses the required local ad hoc signature. Updates are manual. Direct WebRTC connections are optional and can reveal your IP address to other participants.'
+            --notes 'Choose the server under Listen together or Settings > Advanced > Network: Cloudflare (default), VPS (secondary), or a custom server. Everyone in the room must select the same server. Extract into a writable folder and open ytm-rs. No Windows Authenticode or Apple Developer ID / notarization. Apple Silicon uses the required local ad hoc signature. Updates are manual. Direct WebRTC connections are optional and can reveal your IP address to other participants.'
