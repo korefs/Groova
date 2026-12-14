@@ -1,0 +1,91 @@
+name: Music Party builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['party-*']
+
+permissions:
+  contents: read
+
+env:
+  YTM_PARTY_BUILD: '1'
+  YTM_VERSION: 0.4.2-party.1
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            platform: macos-apple-silicon
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            platform: macos-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Package Windows without Authenticode
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = 'ytm-rs-party'
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item "target\$env:TARGET\release\ytm-rs.exe", README.md, LICENSE $dir
+          if ((Get-AuthenticodeSignature "$dir\ytm-rs.exe").Status -ne 'NotSigned') { throw 'Expected an unsigned executable' }
+          'Keep this file beside ytm-rs.exe for portable data. Update this build manually.' | Set-Content "$dir\portable.txt"
+          Compress-Archive $dir "ytm-rs-$env:YTM_VERSION-$env:PLATFORM.zip"
+      - name: Package macOS without a developer identity
+        if: runner.os == 'macOS'
+        run: |
+          dir=ytm-rs-party
+          sh macos/bundle.sh "target/$TARGET/release/ytm-rs" "$YTM_VERSION" "$dir" party
+          cp README.md LICENSE "$dir/"
+          if [ "$TARGET" = aarch64-apple-darwin ]; then
+            codesign --verify --strict "$dir/ytm-rs.app"
+            codesign -dv "$dir/ytm-rs.app" 2>&1 | grep 'Signature=adhoc'
+          fi
+          ditto -c -k --norsrc --keepParent "$dir" "ytm-rs-$YTM_VERSION-$PLATFORM.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.platform }}
+          path: ytm-rs-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/party-')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+      - name: Publish portable builds and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Music Party $YTM_VERSION" \
+            --notes 'Portable builds for the jam.axurion.co relay. Extract into a writable folder and open ytm-rs. No Windows Authenticode or Apple Developer ID / notarization. Apple Silicon uses the required local ad hoc signature. Updates are manual. Direct WebRTC connections are optional and can reveal your IP address to other participants.'

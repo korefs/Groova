@@ -36,5 +36,11 @@ iconutil -c icns "$set" -o "$app/Contents/Resources/ytm-rs.icns"
 # Before signing: the signature seals everything in Resources.
 [ "$kind" = portable ] && cp "$here/portable.txt" "$app/Contents/Resources/portable.txt"
 
-codesign --force --sign - "$app"
+if [ "$kind" = party ]; then
+    echo 'Keep this file in Resources for portable data. Update this build manually.' > "$app/Contents/Resources/portable.txt"
+fi
+# Apple silicon requires at least an ad hoc signature. Leave Intel party builds unsigned.
+if [ "$kind" != party ] || lipo -archs "$app/Contents/MacOS/ytm-rs" | grep -qw arm64; then
+    codesign --force --sign - "$app"
+fi
 echo "Made $app"
