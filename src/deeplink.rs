@@ -35,7 +35,7 @@ pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
     let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
-    if scheme.eq_ignore_ascii_case("https") && rest.trim_end_matches('/').eq_ignore_ascii_case("jam.axurion.co/join") {
+    if scheme.eq_ignore_ascii_case("https") && ["jam.axurion.co/join", "jam-test.axurion.co/join"].iter().any(|path| rest.trim_end_matches('/').eq_ignore_ascii_case(path)) {
         return normalize(fragment);
     }
     if scheme.eq_ignore_ascii_case("ytm-rs") {
@@ -488,7 +488,9 @@ mod tests {
 
     #[test]
     fn share_link() {
-        assert_eq!(parse(&crate::jam::share_link("ABC234")).as_deref(), Some("ABC234"));
+        for server in [crate::jam::SERVER, crate::jam::TEST_SERVER] {
+            assert_eq!(parse(&crate::jam::share_link(server, "ABC234")).as_deref(), Some("ABC234"));
+        }
         assert_eq!(parse("https://jam.axurion.co/join#abc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://jam.axurion.co.example.com/join#ABC234"), None);
         assert_eq!(parse("https://jam.axurion.co/join#ABC234/extra"), None);

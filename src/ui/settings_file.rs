@@ -248,7 +248,7 @@ mod tests {
         let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
-            "account_cache", "session", "window", "egui", "download_dir", "output_device", "output_device_name", "autostart", "jam_name", "jam_p2p",
+            "account_cache", "session", "window", "egui", "download_dir", "output_device", "output_device_name", "autostart", "jam_name", "jam_p2p", "jam_server",
             "remote_enabled", "kept_downloaded", "pinned_playlists", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11",
         ];

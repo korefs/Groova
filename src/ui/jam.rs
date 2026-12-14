@@ -46,6 +46,28 @@ pub enum Order {
 }
 
 #[derive(Default)]
+pub(super) struct ServerSetting {
+    pub saved: String,
+    pub custom: bool,
+    pub draft: String,
+    pub env: Option<String>,
+}
+
+impl ServerSetting {
+    pub fn load(value: Option<String>) -> Self {
+        use crate::jam::{SERVER, TEST_SERVER, server_origin};
+        let saved = value.as_deref().and_then(server_origin).unwrap_or_else(|| SERVER.into());
+        let custom = !matches!(saved.as_str(), SERVER | TEST_SERVER);
+        let draft = if custom { saved.clone() } else { String::new() };
+        Self { saved, custom, draft, env: std::env::var("YTM_JAM_SERVER").ok() }
+    }
+
+    pub(super) fn effective(&self) -> &str {
+        self.env.as_deref().unwrap_or(&self.saved)
+    }
+}
+
+#[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
     /// We started the room (until the server says who the host is).
@@ -191,7 +213,7 @@ pub fn start(app: &mut App) {
 fn start_with(app: &mut App, code: String) {
     leave(app);
     fresh(app, true);
-    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam.p2p));
+    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam.p2p, app.jam_server.effective()));
     // Guests get the host's exact upload: a song version standing in for a music video
     // goes back to the video, from the same point.
     app.play_listed_upload();
@@ -211,7 +233,7 @@ pub fn join(app: &mut App, code: &str) {
     app.left_from = None;
     fresh(app, false);
     discard_local_requests(app);
-    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam.p2p));
+    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam.p2p, app.jam_server.effective()));
     app.play_listed_upload();
 }
 
@@ -1203,6 +1225,8 @@ fn lobby(app: &mut App, ui: &mut Ui) {
             );
         });
         divider(ui);
+        super::pages::jam_server(app, ui);
+        divider(ui);
         setting_row(ui, crate::tr!("jam-direct"), Some(crate::tr!("jam-direct-desc")), |ui| {
             toggle(ui, &mut app.jam.p2p, crate::tr!("jam-direct"));
         });
@@ -1283,7 +1307,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
-                app.share_pending = Some(crate::jam::share_link(&code));
+                app.share_pending = Some(crate::jam::share_link(app.jam_server.effective(), &code));
                 app.toast(crate::tr!("status-link-copied"));
             }
             ui.add_space(8.0);

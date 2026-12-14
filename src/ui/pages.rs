@@ -4620,7 +4620,60 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
 }
 
 /// Settings › Network: the stream fallback, proxy, and connection test.
+pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
+    use crate::jam::{SERVER, TEST_SERVER, server_origin};
+    let locked = app.jam.active();
+    let server = &mut app.jam_server;
+    let label = tr!("settings-jam-server");
+    if server.env.is_some() {
+        setting_row(ui, label, Some(tr!("settings-jam-server-env")), |_| {});
+        return;
+    }
+    let note = if locked { tr!("settings-jam-server-locked") } else { tr!("settings-jam-server-desc") };
+    let desc = format!("{}\n{note}", server.saved);
+    let choices = [(SERVER, tr!("settings-jam-server-default")), (TEST_SERVER, tr!("settings-jam-server-test")), ("", tr!("settings-jam-server-custom"))];
+    let mut visible = false;
+    setting_row(ui, label, Some(&desc), |ui| {
+        visible = true;
+        let selected = if server.custom && !locked { "" } else { &server.saved };
+        let title = choices.iter().find(|(url, _)| *url == selected).unwrap_or(&choices[2]).1;
+        let btn = ui.add_enabled_ui(!locked, |ui| dropdown_button(ui, title, 220.0, label)).inner;
+        if locked { return; }
+        let mut pick = None;
+        widgets::menu_popup(&btn).show(|ui| {
+            widgets::menu_body(ui, 220.0);
+            for (url, name) in choices {
+                if option_row(ui, name, url == selected).clicked() {
+                    pick = Some(url);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(url) = pick {
+            server.custom = url.is_empty();
+            if !server.custom {
+                server.saved = url.to_owned();
+            }
+        }
+    });
+    if visible && !locked && server.custom {
+        super::text_field(ui, tr!("settings-address"), &mut server.draft, false, "wss://jam.example.com");
+        let origin = server_origin(&server.draft);
+        let saved = origin.as_ref() == Some(&server.saved);
+        let enabled = origin.is_some() && !saved;
+        if pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, enabled).clicked() && enabled {
+            server.saved = origin.unwrap();
+            server.custom = !matches!(server.saved.as_str(), SERVER | TEST_SERVER);
+        } else if origin.is_none() && !server.draft.is_empty() {
+            widgets::note(ui, tr!("settings-jam-server-invalid"), theme::regular(12.5), theme::RED);
+        }
+        ui.add_space(10.0);
+    }
+}
+
 fn network(app: &mut App, ui: &mut Ui) {
+    jam_server(app, ui);
+    divider(ui);
     use crate::proxy::{self, Setting};
     const HIGHLIGHT_SECS: f64 = 3.0;
     let label = tr!("settings-backup-stream");

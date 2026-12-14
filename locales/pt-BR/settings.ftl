@@ -455,6 +455,14 @@ settings-no-opus-skip = Pular
 ## Network
 
 settings-network = Rede
+settings-jam-server = Servidor do Ouvir juntos
+settings-jam-server-desc = Todos na sala precisam usar o mesmo servidor.
+settings-jam-server-default = VPS (padrão)
+settings-jam-server-test = Cloudflare (teste)
+settings-jam-server-custom = Servidor personalizado
+settings-jam-server-locked = Saia da sala para trocar de servidor.
+settings-jam-server-env = Definido por YTM_JAM_SERVER. Remova a variável e reinicie o app para trocar de servidor.
+settings-jam-server-invalid = Informe um domínio de confiança ou endereço wss:// sem credenciais, caminho ou código de sala.
 settings-backup-stream = Fluxo alternativo quando a música para
 settings-backup-stream-desc = Se você estiver conectado e o YouTube interromper uma música para verificar se você é um robô (pode acontecer com VPN), usa um fluxo que inclui o vídeo. Consome mais dados.
 settings-local-network = Procurar alto-falantes na sua rede

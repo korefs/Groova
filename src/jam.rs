@@ -25,16 +25,30 @@ use crate::model::Track;
 mod direct;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://jam.axurion.co";
+pub const SERVER: &str = "wss://jam.axurion.co";
+pub const TEST_SERVER: &str = "wss://jam-test.axurion.co";
+
+/// The UI accepts a secure origin, not a room link or a URL containing credentials.
+pub fn server_origin(input: &str) -> Option<String> {
+    let input = input.trim();
+    let origin = input.strip_prefix("https://").or_else(|| input.strip_prefix("wss://")).unwrap_or(input);
+    let origin = origin.strip_suffix('/').unwrap_or(origin);
+    if origin.is_empty() || origin.contains(['/', '\\', '?', '#', '@']) || origin.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let url = url::Url::parse(&format!("wss://{origin}")).ok()?;
+    Some(url.as_str().trim_end_matches('/').to_owned())
+}
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
 
 /// Link that opens the app (through the website) and joins the room.
-pub fn share_link(code: &str) -> String {
-    // A fragment keeps the invitation code out of the landing page's HTTP request.
-    format!("https://jam.axurion.co/join#{code}")
+pub fn share_link(server: &str, code: &str) -> String {
+    // Never copy credentials or an insecure development endpoint from the environment.
+    let Some(origin) = server_origin(server) else { return format!("ytm-rs://jam/{code}") };
+    format!("{}/join#{code}", origin.replacen("wss://", "https://", 1))
 }
 
 /// A fresh random room code.
@@ -284,11 +298,11 @@ impl Jam {
     }
 
     /// Connect to room `code`: `create` starts it (we're the host), otherwise join.
-    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String, p2p: bool) -> Jam {
+    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String, p2p: bool, server: &str) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { code: code.clone(), create, name, p2p: p2p && !crate::proxy::in_use(), resume_token: None, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn { server: server.to_owned(), code: code.clone(), create, name, p2p: p2p && !crate::proxy::in_use(), resume_token: None, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
         backend.spawn(task.run(out_rx));
         Jam { code, out: out_tx, events: ev_rx }
     }
@@ -528,6 +542,7 @@ enum End {
 }
 
 struct Conn {
+    server: String,
     code: String,
     create: bool,
     name: String,
@@ -598,7 +613,7 @@ impl Conn {
     }
 
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
-        let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
+        let base = &self.server;
         let create = if self.create { "1" } else { "0" };
         let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("p2p", if self.p2p { "1" } else { "0" })]);
         // Through the proxy setting, like everything else.
@@ -931,6 +946,18 @@ mod tests {
         tick.vid = "9bZkp7q19f0".into();
         assert_eq!(saved.clone().restored(Some(&tick)).pos, 100);
         assert_eq!(saved.restored(None).pos, 100);
+    }
+
+    #[test]
+    fn server_settings_accept_only_secure_origins_and_share_the_selected_host() {
+        for input in ["jam-test.axurion.co", " https://JAM-TEST.axurion.co/ ", TEST_SERVER] {
+            assert_eq!(server_origin(input).as_deref(), Some(TEST_SERVER));
+        }
+        for input in ["", "ws://example.org", "a@b", "example.org/jam", "example.org#ABC234", "a?token=x", "bad host"] {
+            assert!(server_origin(input).is_none(), "{input}");
+        }
+        assert_eq!(share_link("wss://example.org:8443", "ABC234"), "https://example.org:8443/join#ABC234");
+        assert_eq!(share_link("wss://user:pass@host", "ABC234"), "ytm-rs://jam/ABC234");
     }
 
     #[test]

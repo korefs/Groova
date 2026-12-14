@@ -514,6 +514,14 @@ settings-no-opus-skip = Skip it
 ## Network
 
 settings-network = Network
+settings-jam-server = Listen together server
+settings-jam-server-desc = Everyone in the room must use the same server.
+settings-jam-server-default = VPS (default)
+settings-jam-server-test = Cloudflare (test)
+settings-jam-server-custom = Custom server
+settings-jam-server-locked = Leave the room to change servers.
+settings-jam-server-env = Set by YTM_JAM_SERVER. Remove the override and restart to change servers.
+settings-jam-server-invalid = Enter a trusted host or wss:// address without credentials, a path, or a room code.
 settings-backup-stream = Backup stream when songs stop
 settings-backup-stream-desc = Signed in, when YouTube stops a song with a bot check (this can happen on a VPN), play it from a stream that comes with the video. Uses more data.
 settings-local-network = Find speakers on your network

@@ -1036,6 +1036,7 @@ pub struct App {
     recognizing: recognize::Recognizing,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
+    jam_server: jam::ServerSetting,
     signing_in: Arc<AtomicBool>,
     cookie_import_open: bool,
     cookie_input: String,
@@ -1648,6 +1649,7 @@ impl App {
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             jam: Default::default(),
+            jam_server: Default::default(),
             toast: None,
             toast_after_unlike: None,
             undo: None,
@@ -1748,6 +1750,7 @@ impl App {
         }
         app.jam.name = get("jam_name").unwrap_or_default();
         app.jam.p2p = get("jam_p2p").is_some_and(|v| v == "1");
+        app.jam_server = jam::ServerSetting::load(get("jam_server"));
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in
@@ -3131,6 +3134,7 @@ impl App {
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
         storage.set_string("jam_p2p", b(self.jam.p2p));
+        storage.set_string("jam_server", self.jam_server.saved.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),
