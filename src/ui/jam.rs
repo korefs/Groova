@@ -355,7 +355,7 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, restore } => {
             s.transfer = transfer;
             s.party = party;
             s.edit = edit;
@@ -380,6 +380,13 @@ fn on_event(app: &mut App, e: Event) {
             } else if !rejoin && s.created {
                 app.toast(crate::tr!("jam-started"));
             } else if !rejoin {
+                // A reconnecting leader keeps the full local queue. A new leader
+                // entering an empty room must never publish their private songs.
+                if let Some(state) = restore {
+                    s.guest_waiting = state.guest_waiting;
+                    apply_state(app, *state, Instant::now());
+                    app.queue.drop_explicit();
+                }
                 app.toast(crate::tr!("jam-joined"));
             }
         }

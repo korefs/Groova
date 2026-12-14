@@ -240,7 +240,7 @@ impl Cmd {
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
     /// What guests may do: control playback, add songs, edit the queue.
     Control { on: bool, queue: bool, edit: bool },
@@ -442,6 +442,17 @@ impl In {
 }
 
 impl RoomState {
+    /// No playback elapsed while the room was empty. A tick from a different
+    /// track cannot move the playhead of the restored occurrence.
+    fn restored(mut self, tick: Option<&Tick>) -> Self {
+        if let Some(tick) = tick.filter(|t| t.vid == self.vid) {
+            self.pos = tick.pos;
+        }
+        self.playing = false;
+        self.revision = None;
+        self
+    }
+
     fn checked(mut self) -> Option<Self> {
         if self.revision.as_deref().is_some_and(|r| r.len() != 36 || uuid::Uuid::parse_str(r).is_err()) {
             return None;
@@ -691,13 +702,20 @@ impl Conn {
                             // A first guess until the pings answer.
                             self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
+                            // The first listener back in an empty room inherits its saved queue.
+                            // Deliver it with Welcome, before the first host frame can go out.
+                            let mut state = state;
+                            let restore = (you == host && !self.create).then(|| {
+                                let saved = state.take().map(|s| s.v).unwrap_or_default();
+                                Box::new(saved.restored(tick.as_ref().map(|t| &t.v)))
+                            });
                             self.create = false;
                             self.resume_token = resume_token;
                             direct.welcome(&you, &host, &members, generation);
                             // A guest may be promoted before the first host snapshot.
                             // Never publish that guest's previous, private queue.
                             let empty = you != host && state.is_none();
-                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some() });
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), restore });
                             if empty {
                                 self.emit(Event::State(RoomState::default(), Instant::now()));
                             }
@@ -900,6 +918,19 @@ mod tests {
         let huge = Track { title: "x".repeat(256 * 1024), ..Default::default() };
         assert!(!conn.request(Cmd::PlayNow { track: huge }));
         assert!(out().is_empty());
+    }
+
+    #[test]
+    fn an_empty_room_restores_paused_at_its_last_matching_checkpoint() {
+        let saved = RoomState { vid: "dQw4w9WgXcQ".into(), pos: 100, playing: true, revision: Some(uuid::Uuid::new_v4().to_string()), ..Default::default() };
+        let mut tick = Tick { vid: saved.vid.clone(), pos: 2300, playing: true };
+        let restored = saved.clone().restored(Some(&tick));
+        assert_eq!(restored.pos, 2300);
+        assert!(!restored.playing);
+        assert!(restored.revision.is_none());
+        tick.vid = "9bZkp7q19f0".into();
+        assert_eq!(saved.clone().restored(Some(&tick)).pos, 100);
+        assert_eq!(saved.restored(None).pos, 100);
     }
 
     #[test]
