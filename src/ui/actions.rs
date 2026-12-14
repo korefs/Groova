@@ -246,7 +246,7 @@ impl App {
                 self.prefetch_next();
             }
             Action::QueueMove { from, gap, id, entry } => {
-                let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.jam_id() == entry.as_deref());
+                let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.occurrence_id() == entry.as_deref());
                 if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
@@ -1167,7 +1167,7 @@ mod unlike_tests {
         let tracks = [track("audio", Some("video")), track("other", Some("disliked")), track("plain", None)];
         let versions = unlike_versions(&tracks, |id| id == "disliked");
         assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
-        assert_eq!(versions.keep, ["disliked".to_owned()].into());
+        assert_eq!(versions.keep, std::collections::HashSet::from(["disliked".to_owned()]));
     }
 }
 

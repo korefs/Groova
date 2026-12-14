@@ -943,11 +943,20 @@ impl App {
         }
     }
 
-    /// Stop an already-started gapless track that has no queue slot to advance into.
-    fn stop_untracked_gapless(&mut self) {
+    /// Stop also invalidates a stream that hasn't started yet, so a late answer
+    /// can't start it after the room has moved on or paused.
+    pub(super) fn stop_pending_audio(&mut self) {
+        self.clear_staged();
         self.generation = self.alloc_generation();
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio.send(AudioCmd::Stop);
+        self.buffering = false;
+        self.seek_drag = None;
+    }
+
+    /// Stop an already-started gapless track that has no queue slot to advance into.
+    fn stop_untracked_gapless(&mut self) {
+        self.stop_pending_audio();
         if !self.jam.guest() {
             self.ended = self.queue.at_end();
             if self.ended {
@@ -1253,12 +1262,7 @@ impl App {
             // if more of the playlist or an autoplay queue arrives.
             self.note_where_left();
             self.left_from = None;
-            self.clear_staged();
-            self.generation = self.alloc_generation();
-            self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-            self.audio.send(AudioCmd::Stop);
-            self.buffering = false;
-            self.seek_drag = None;
+            self.stop_pending_audio();
             self.resume_at = Some(Duration::ZERO);
             self.resume_counts = true;
             self.ended = true;
@@ -1312,6 +1316,9 @@ impl App {
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).
     pub(super) fn toggle_shuffle(&mut self) {
+        if self.jam.can_edit() {
+            return jam::shuffle_once(self);
+        }
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
         }

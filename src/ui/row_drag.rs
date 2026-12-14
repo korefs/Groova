@@ -79,7 +79,7 @@ pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Tra
 }
 
 pub fn grip_entry(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, entry: &Entry) {
-    grip_track(ui, drag, list, i, &entry.track, entry.jam_id());
+    grip_track(ui, drag, list, i, &entry.track, entry.occurrence_id());
 }
 
 fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>) {

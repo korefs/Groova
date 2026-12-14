@@ -85,7 +85,9 @@ impl App {
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
-                MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.jam.guest() => {
+                    super::jam::media_playing(self, matches!(ev, MediaControlEvent::Play));
+                }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
@@ -95,7 +97,7 @@ impl App {
                 // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
                 MediaControlEvent::Raise => self.show_window(ctx),
                 MediaControlEvent::Quit => self.quit(ctx),
-                // As the Shuffle and Repeat buttons do (a jam guest can't shuffle); either
+                // As the Shuffle and Repeat buttons do (a guest needs permission); either
                 // way the widget hears back what the app has now.
                 MediaControlEvent::SetShuffle(on) => {
                     if on != self.queue.shuffled() {
@@ -1323,6 +1325,7 @@ impl App {
         self.queue_list = None;
         self.play_pending = None;
         self.queue_pending.clear();
+        super::jam::cancel_list(self);
         (self.link_pending, self.link_preview) = (None, None);
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.

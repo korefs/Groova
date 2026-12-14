@@ -46,6 +46,9 @@ url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+# Opt-in direct Jam control channels, using the existing Tokio runtime.
+webrtc = "0.21.4"
+async-trait = "0.1"
 mp4ameta = "0.13.0"
 # Tags of Opus downloads (Vorbis comments in Ogg), and the Ogg pages they are written in.
 lofty = "0.25.5"

@@ -3027,9 +3027,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
-        // queue, and songs dragged in from other lists land where they're let go; in a jam,
-        // by the host. Not while picking: the picks go by place, so nothing moves.
-        let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
+        // queue. A guest's drag ends if the host replaces the snapshot mid-drag.
+        let list = egui::Id::unique(("queue", salt, app.jam.edit_revision()));
+        let movable = !app.jam.guest() || app.jam.can_edit();
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
@@ -3065,7 +3065,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         if let Some(d) = row_drag::feedback(ui, drag, list, rows) {
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
-        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
+        if !app.jam.guest() && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
             acts.push(Action::QueueInsert { gap, track });
         }
         // Room under the last song for the pick bar, so it scrolls clear of the bar.

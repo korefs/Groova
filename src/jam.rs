@@ -18,12 +18,14 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 use crate::model::Track;
 
+mod direct;
+
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
+const SERVER: &str = "wss://jam.axurion.co";
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -31,7 +33,8 @@ pub const CODE_LEN: usize = 6;
 
 /// Link that opens the app (through the website) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+    // A fragment keeps the invitation code out of the landing page's HTTP request.
+    format!("https://jam.axurion.co/join#{code}")
 }
 
 /// A fresh random room code.
@@ -63,6 +66,10 @@ pub fn normalize_code(code: &str) -> Option<String> {
 pub struct Member {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    p2p: bool,
+    #[serde(default)]
+    connection: u32,
 }
 
 /// An added occurrence of a song in the room's queue.
@@ -93,6 +100,9 @@ pub struct RoomState {
     /// Occurrence metadata aligned with queue rows. The maps are for older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Option<QueueEntry>>,
+    /// Per-occurrence identities, including base songs with no listener attribution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub occurrences: Vec<String>,
     pub vid: String,
     /// Position in ms at `ts`.
     pub pos: u64,
@@ -100,6 +110,9 @@ pub struct RoomState {
     /// Set by the host. Missing (older hosts): the old fixed cap.
     #[serde(default)]
     pub guest_waiting: GuestCap,
+    /// A snapshot's row numbers are valid only with this host-issued revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// Songs one guest may have waiting in the queue at once. Sent as a number, or `null`
@@ -136,10 +149,48 @@ pub struct Tick {
 }
 
 impl Tick {
+    fn valid(&self) -> bool {
+        self.pos <= MAX_POSITION && (self.vid.is_empty() || is_video_id(&self.vid))
+    }
+
     /// Position now, given when (locally) it was at `pos`.
     pub fn position_at(&self, at: Instant) -> Duration {
         let pos = Duration::from_millis(self.pos);
         if self.playing { pos + at.elapsed() } else { pos }
+    }
+}
+
+/// One atomic edit of the host's queue. Rows and gaps refer to the same snapshot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Edit {
+    Replace { tracks: Vec<Track> },
+    Append { tracks: Vec<Track> },
+    Next { tracks: Vec<Track> },
+    Remove { rows: Vec<usize> },
+    Move { from: usize, gap: usize },
+    Clear,
+    Shuffle,
+}
+
+pub const MAX_LIST: usize = 500;
+const MAX_FRAME: usize = 256 * 1024;
+// Match the relay's safe integer range, also on the direct path.
+const MAX_POSITION: u64 = (1 << 53) - 1;
+
+impl Edit {
+    fn checked(mut self) -> Option<Self> {
+        match &mut self {
+            Self::Replace { tracks } | Self::Append { tracks } | Self::Next { tracks } => {
+                if tracks.is_empty() || tracks.len() > MAX_LIST {
+                    return None;
+                }
+                *tracks = std::mem::take(tracks).into_iter().map(peer_track).collect::<Option<_>>()?;
+            }
+            Self::Remove { rows } if rows.is_empty() || rows.len() > 120 => return None,
+            _ => {}
+        }
+        Some(self)
     }
 }
 
@@ -150,14 +201,36 @@ pub enum Cmd {
     Add { track: Track },
     /// Play next.
     Next { track: Track },
+    PlayNow { track: Track },
+    Playing { on: bool },
+    Edit { revision: String, #[serde(flatten)] edit: Edit },
     Toggle,
     Skip,
     Prev,
     Seek { pos: u64 },
-    Jump { index: usize },
+    Jump { index: usize, #[serde(default, skip_serializing_if = "Option::is_none")] revision: Option<String> },
 }
 
 impl Cmd {
+    fn checked(self) -> Option<Self> {
+        Some(match self {
+            Self::Add { track } => Self::Add { track: peer_track(track)? },
+            Self::Next { track } => Self::Next { track: peer_track(track)? },
+            Self::PlayNow { track } => Self::PlayNow { track: peer_track(track)? },
+            Self::Edit { revision, edit } => Self::Edit { revision, edit: edit.checked()? },
+            cmd => cmd,
+        })
+    }
+
+    pub fn allowed(&self, control: bool, queue: bool, edit: bool) -> bool {
+        match self {
+            Self::Add { .. } | Self::Next { .. } => queue,
+            Self::PlayNow { .. } => control && queue,
+            Self::Edit { .. } => control && queue && edit,
+            _ => control,
+        }
+    }
+
     /// Only allowed while the host lets everyone control playback.
     pub fn is_control(&self) -> bool {
         !matches!(self, Cmd::Add { .. } | Cmd::Next { .. })
@@ -167,10 +240,10 @@ impl Cmd {
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member> },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool },
     Members { host: String, members: Vec<Member> },
-    /// What guests may do: control playback, add songs.
-    Control { on: bool, queue: bool },
+    /// What guests may do: control playback, add songs, edit the queue.
+    Control { on: bool, queue: bool, edit: bool },
     /// The host's state; `Instant` is when (locally) playback was at `state.pos`.
     State(RoomState, Instant),
     Tick(Tick, Instant),
@@ -178,6 +251,7 @@ pub enum Event {
     Req { from: String, name: String, cmd: Cmd },
     /// A request the server turned down (`denied`, `rate`), the room keeps going.
     Notice(String),
+    Direct(usize),
     /// The connection is gone for good: a reason to show.
     Closed(String),
     Reconnecting,
@@ -210,11 +284,11 @@ impl Jam {
     }
 
     /// Connect to room `code`: `create` starts it (we're the host), otherwise join.
-    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String) -> Jam {
+    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String, p2p: bool) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { code: code.clone(), create, name, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn { code: code.clone(), create, name, p2p: p2p && !crate::proxy::in_use(), resume_token: None, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
         backend.spawn(task.run(out_rx));
         Jam { code, out: out_tx, events: ev_rx }
     }
@@ -227,10 +301,30 @@ impl Jam {
         let _ = self.out.send(Out::Text(v.to_string()));
     }
 
-    pub fn send_state(&self, s: &RoomState) {
-        let mut v = serde_json::to_value(s).unwrap_or_default();
-        v["t"] = "state".into();
-        self.send(v);
+    pub fn send_state(&self, mut state: RoomState) {
+        let frame = |s: &RoomState| {
+            let mut v = serde_json::to_value(s).unwrap_or_default();
+            v["t"] = "state".into();
+            v.to_string()
+        };
+        let mut text = frame(&state);
+        if text.len() > MAX_FRAME - 256 {
+            // Leave room for the direct channel's clock and sequence numbers.
+            // Combining several valid imports can exceed one state frame. Keep
+            // every occurrence at its index, dropping display metadata first.
+            for track in &mut state.queue {
+                track.thumbs.clear();
+                track.artists.clear();
+                track.album = None;
+                track.title = track.title.chars().take(128).collect();
+            }
+            text = frame(&state);
+        }
+        if text.len() <= MAX_FRAME - 256 {
+            let _ = self.out.send(Out::Text(text));
+        } else {
+            log::warn!("jam: state too large to send");
+        }
     }
 
     pub fn send_tick(&self, t: &Tick) {
@@ -240,12 +334,36 @@ impl Jam {
     }
 
     /// Host: let guests control playback (`on`) and add songs (`queue`).
-    pub fn set_control(&self, on: bool, queue: bool) {
-        self.send(serde_json::json!({ "t": "control", "on": on, "queue": queue }));
+    pub fn set_control(&self, on: bool, queue: bool, edit: bool) {
+        self.send(serde_json::json!({ "t": "control", "on": on, "queue": queue, "edit": edit }));
     }
 
-    pub fn request(&self, cmd: Cmd) {
-        self.send(serde_json::json!({ "t": "req", "cmd": cmd }));
+    pub fn reject(&self, to: &str, reason: &str) {
+        self.send(serde_json::json!({ "t": "reject", "to": to, "reason": reason }));
+    }
+
+    pub fn request(&self, mut cmd: Cmd) -> bool {
+        let frame = |cmd: &Cmd| serde_json::json!({ "t": "req", "cmd": cmd }).to_string();
+        let mut text = frame(&cmd);
+        if text.len() > MAX_FRAME - 128 && let Cmd::Edit {
+            edit: Edit::Replace { tracks } | Edit::Append { tracks } | Edit::Next { tracks }, ..
+        } = &mut cmd {
+            // A long playlist can fit without cover URLs. Never split one edit
+            // into several requests: the first would invalidate the revision.
+            for track in tracks {
+                track.thumbs.clear();
+            }
+            text = frame(&cmd);
+        }
+        if text.len() > MAX_FRAME - 128 {
+            return false;
+        }
+        let _ = self.out.send(Out::Text(text));
+        true
+    }
+
+    pub fn transfer(&self, to: &str) {
+        self.send(serde_json::json!({ "t": "transfer", "to": to }));
     }
 
     /// Host: close the room for everyone.
@@ -273,20 +391,30 @@ enum In {
         control: bool,
         #[serde(default = "yes")]
         queue: bool,
+        #[serde(default)]
+        party: bool,
+        #[serde(default)]
+        edit: bool,
         members: Vec<Member>,
+        generation: Option<u32>,
+        #[serde(rename = "resumeToken")]
+        resume_token: Option<String>,
         state: Option<Stamped<RoomState>>,
         tick: Option<Stamped<Tick>>,
         now: i64,
     },
-    Members { host: String, members: Vec<Member> },
+    Members { host: String, members: Vec<Member>, generation: Option<u32> },
     Control {
         on: bool,
         #[serde(default = "yes")]
         queue: bool,
+        #[serde(default)]
+        edit: bool,
     },
     State(Stamped<RoomState>),
     Tick(Stamped<Tick>),
-    Req { from: String, name: String, cmd: Cmd },
+    Req { from: String, name: String, cmd: Cmd, #[serde(rename = "requestId")] request_id: Option<u64> },
+    Signal { from: String, kind: String, sdp: String, generation: Option<u32>, connection: u32 },
     Pong { c: i64, s: i64 },
     Error { code: String, msg: Option<String> },
     Ended,
@@ -297,16 +425,17 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, state, tick, now } => {
+            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token } => {
                 let state = match state {
-                    Some(s) => Some(Stamped { v: s.v.checked()?, ts: s.ts }),
+                    Some(s) => Some(Stamped { v: s.v.checked()?, ..s }),
                     None => None,
                 };
-                In::Welcome { you, host, control, queue, members, state, tick, now }
+                let tick = tick.filter(|s| s.v.valid());
+                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token }
             }
-            In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
-            In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
-            In::Req { from, name, cmd: Cmd::Next { track } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)? } },
+            In::State(s) => In::State(Stamped { v: s.v.checked()?, ..s }),
+            In::Tick(ref s) if !s.v.valid() => return None,
+            In::Req { from, name, cmd, request_id } => In::Req { from, name, cmd: cmd.checked()?, request_id },
             m => m,
         })
     }
@@ -314,10 +443,21 @@ impl In {
 
 impl RoomState {
     fn checked(mut self) -> Option<Self> {
-        if !self.vid.is_empty() && !is_video_id(&self.vid) {
+        if self.revision.as_deref().is_some_and(|r| r.len() != 36 || uuid::Uuid::parse_str(r).is_err()) {
+            return None;
+        }
+        if self.pos > MAX_POSITION || (!self.vid.is_empty() && !is_video_id(&self.vid)) {
             return None;
         }
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        if !self.occurrences.is_empty() {
+            let mut ids = std::collections::HashSet::new();
+            if self.occurrences.len() != self.queue.len() || !self.occurrences.iter().enumerate().all(|(i, id)| {
+                !id.is_empty() && ids.insert(id) && self.entries.get(i).and_then(Option::as_ref).is_none_or(|e| e.id == *id)
+            }) {
+                return None;
+            }
+        }
         if !self.entries.is_empty() {
             let mut ids = std::collections::HashSet::new();
             if self.entries.len() != self.queue.len() || !self.entries.iter().flatten().all(|e| !e.id.is_empty() && ids.insert(&e.id)) {
@@ -357,6 +497,9 @@ struct Stamped<T> {
     #[serde(flatten)]
     v: T,
     ts: i64,
+    // The relay's cached snapshot may belong to a previous host generation.
+    generation: Option<u32>,
+    serial: Option<u64>,
 }
 
 fn yes() -> bool {
@@ -377,6 +520,8 @@ struct Conn {
     code: String,
     create: bool,
     name: String,
+    p2p: bool,
+    resume_token: Option<String>,
     events: Sender<Event>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Server clock minus ours, in ms.
@@ -391,7 +536,8 @@ impl Conn {
 
     /// When (locally) the server time `ts` was.
     fn local_instant(&self, ts: i64) -> Instant {
-        let age = ((crate::unix_ms() as i64) + self.offset.load(Ordering::Relaxed) - ts).clamp(0, 60_000);
+        let now = (crate::unix_ms() as i64).saturating_add(self.offset.load(Ordering::Relaxed));
+        let age = now.saturating_sub(ts).clamp(0, 60_000);
         Instant::now() - Duration::from_millis(age as u64)
     }
 
@@ -426,8 +572,13 @@ impl Conn {
                     }
                     self.emit(Event::Reconnecting);
                     tokio::time::sleep(Duration::from_secs(2 * retries)).await;
-                    // Leaving while reconnecting.
-                    if matches!(out.try_recv(), Ok(Out::Leave)) || out.is_closed() {
+                    // Never replay old requests, permissions or snapshots after rejoining.
+                    while let Ok(message) = out.try_recv() {
+                        if matches!(message, Out::Leave) {
+                            return;
+                        }
+                    }
+                    if out.is_closed() {
                         return;
                     }
                 }
@@ -438,14 +589,20 @@ impl Conn {
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
         let create = if self.create { "1" } else { "0" };
-        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1")]);
+        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("p2p", if self.p2p { "1" } else { "0" })]);
         // Through the proxy setting, like everything else.
         let connect = async {
             let u = url?;
             let host = u.host_str().unwrap_or_default().to_owned();
             let port = u.port_or_known_default().unwrap_or(443);
             let tcp = crate::proxy::connect(&host, port).await?;
-            anyhow::Ok(tokio_tungstenite::client_async_tls(u.as_str(), tcp).await?)
+            let mut request = u.as_str().into_client_request()?;
+            if let Some(token) = &self.resume_token {
+                let mut header = token.parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
+                header.set_sensitive(true);
+                request.headers_mut().insert("x-jam-resume", header);
+            }
+            anyhow::Ok(tokio_tungstenite::client_async_tls(request, tcp).await?)
         };
         let ws = match tokio::time::timeout(Duration::from_secs(10), connect).await {
             Ok(Ok((ws, _))) => ws,
@@ -460,10 +617,12 @@ impl Conn {
         let mut pings_left = 0u32;
         let mut best_rtt = i64::MAX;
         let mut last_rx = Instant::now();
+        let mut direct = direct::Links::new(self.p2p);
         loop {
             tokio::select! {
                 msg = out.recv() => match msg {
                     Some(Out::Text(t)) => {
+                        let Some(t) = direct.outgoing(t, self.offset.load(Ordering::Relaxed)) else { continue };
                         if let Err(e) = tx.send(Message::text(t)).await {
                             return End::Dropped(e.to_string());
                         }
@@ -472,6 +631,26 @@ impl Conn {
                         let _ = tx.send(Message::text(r#"{"t":"bye"}"#)).await;
                         let _ = tx.close().await;
                         return End::Done(None);
+                    }
+                },
+                action = direct.next() => match action {
+                    direct::Action::Relay(text) => {
+                        if let Err(e) = tx.send(Message::text(text)).await {
+                            return End::Dropped(e.to_string());
+                        }
+                    }
+                    direct::Action::Event(e) => self.emit(*e),
+                    direct::Action::Playback(text) => {
+                        if let Some(msg) = serde_json::from_str::<In>(&text).ok().and_then(In::checked)
+                            && direct.accept_playback(&text, true)
+                        {
+                            log::info!("jam: received direct playback");
+                            match msg {
+                                In::State(s) => self.emit(Event::State(s.v, self.local_instant(s.ts))),
+                                In::Tick(t) => self.emit(Event::Tick(t.v, self.local_instant(t.ts))),
+                                _ => {}
+                            }
+                        }
                     }
                 },
                 _ = keepalive.tick() => {
@@ -499,7 +678,7 @@ impl Conn {
                         continue;
                     }
                     let Ok(m) = serde_json::from_str::<In>(&text) else {
-                        log::warn!("jam: unreadable message {text}");
+                        log::warn!("jam: unreadable message ({} bytes)", text.len());
                         continue;
                     };
                     // What other members sent is checked before anything uses it.
@@ -508,13 +687,22 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, state, tick, now } => {
+                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token } => {
                             // A first guess until the pings answer.
-                            self.offset.store(now - (crate::unix_ms() as i64), Ordering::Relaxed);
+                            self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
                             self.create = false;
-                            self.emit(Event::Welcome { you, host, control, queue, members });
+                            self.resume_token = resume_token;
+                            direct.welcome(&you, &host, &members, generation);
+                            // A guest may be promoted before the first host snapshot.
+                            // Never publish that guest's previous, private queue.
+                            let empty = you != host && state.is_none();
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some() });
+                            if empty {
+                                self.emit(Event::State(RoomState::default(), Instant::now()));
+                            }
                             if let Some(s) = state {
+                                direct.initial_state(s.generation, s.serial);
                                 let at = self.local_instant(s.ts);
                                 self.emit(Event::State(s.v, at));
                             }
@@ -523,23 +711,38 @@ impl Conn {
                                 self.emit(Event::Tick(t.v, at));
                             }
                         }
-                        In::Members { host, members } => self.emit(Event::Members { host, members }),
-                        In::Control { on, queue } => self.emit(Event::Control { on, queue }),
+                        In::Members { host, members, generation } => {
+                            direct.members(&host, &members, generation);
+                            self.emit(Event::Members { host, members });
+                            self.emit(Event::Direct(direct.count()));
+                        }
+                        In::Signal { from, kind, sdp, generation, connection } => direct.signal(from, kind, sdp, generation, connection),
+                        In::Control { on, queue, edit } => self.emit(Event::Control { on, queue, edit }),
                         In::State(s) => {
-                            let at = self.local_instant(s.ts);
-                            self.emit(Event::State(s.v, at));
+                            if direct.accept_playback(&text, false) {
+                                self.emit(Event::State(s.v, self.local_instant(s.ts)));
+                            }
                         }
                         In::Tick(t) => {
-                            let at = self.local_instant(t.ts);
-                            self.emit(Event::Tick(t.v, at));
+                            if direct.accept_playback(&text, false) {
+                                self.emit(Event::Tick(t.v, self.local_instant(t.ts)));
+                            }
                         }
-                        In::Req { from, name, cmd } => self.emit(Event::Req { from, name, cmd }),
+                        In::Req { from, name, cmd, request_id } => {
+                            if direct.accept_request(&from, request_id) {
+                                self.emit(Event::Req { from, name, cmd });
+                            }
+                        }
                         In::Pong { c, s } => {
-                            let rtt = (crate::unix_ms() as i64) - c;
+                            let rtt = (crate::unix_ms() as i64).saturating_sub(c);
                             if rtt >= 0 && rtt < best_rtt {
                                 best_rtt = rtt;
-                                self.offset.store(s - (c + rtt / 2), Ordering::Relaxed);
+                                self.offset.store(s.saturating_sub(c + rtt / 2), Ordering::Relaxed);
                             }
+                        }
+                        In::Error { code, .. } if code == "expired" && self.resume_token.take().is_some() => {
+                            // The grace period elapsed. Rejoin normally, without claiming the old role.
+                            return End::Dropped("session expired".into());
                         }
                         In::Error { code, msg } => {
                             let text = match code.as_str() {
@@ -550,13 +753,16 @@ impl Conn {
                                 "denied" => match msg.as_deref() {
                                     Some("Only the host can control playback") => crate::tr!("jam-host-only-playback").to_owned(),
                                     Some("The host turned off adding songs") => crate::tr!("jam-adding-off").to_owned(),
+                                    Some("The host turned off queue editing") => crate::tr!("jam-host-only-queue").to_owned(),
                                     Some(m) if !m.eq_ignore_ascii_case("only the host can do that") => m.to_owned(),
                                     _ => crate::tr!("jam-host-only").to_owned(),
                                 },
                                 "rate" => crate::tr!("jam-slow-down").to_owned(),
+                                "stale" => crate::tr!("jam-stale").to_owned(),
+                                "unavailable" => crate::tr!("jam-unavailable").to_owned(),
                                 _ => msg.unwrap_or(code.clone()),
                             };
-                            if matches!(code.as_str(), "denied" | "rate") {
+                            if matches!(code.as_str(), "denied" | "rate" | "stale" | "unavailable") {
                                 self.emit(Event::Notice(text));
                             } else {
                                 return End::Refused(text);
@@ -624,9 +830,76 @@ mod tests {
         assert!(state(vec![song("dQw4w9WgXcQ", ok)]).checked().is_some());
         assert!(state(vec![song("dQw4w9WgXcQ", ok), song("../x", ok)]).checked().is_none());
         assert!(RoomState { vid: "../x".into(), ..Default::default() }.checked().is_none());
-        let req = |track| In::Req { from: "a".into(), name: "Sam".into(), cmd: Cmd::Add { track } };
+        let same = Track { id: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let repeated = |ids| RoomState { occurrences: ids, ..state(vec![same.clone(), same.clone()]) }.checked();
+        assert!(repeated(vec!["a".into()]).is_none());
+        assert!(repeated(vec!["a".into(), "a".into()]).is_none());
+        assert!(repeated(vec!["a".into(), "b".into()]).is_some());
+        let req = |track| In::Req { from: "a".into(), name: "Sam".into(), request_id: None, cmd: Cmd::Add { track } };
         assert!(req(song("../../x", ok)).checked().is_none());
         assert!(req(song("dQw4w9WgXcQ", ok)).checked().is_some());
+    }
+
+    #[test]
+    fn oversized_snapshots_keep_queue_positions_and_occurrences() {
+        let song = Track { id: "dQw4w9WgXcQ".into(), title: "🎶".repeat(1024), ..Default::default() };
+        let occurrences: Vec<_> = (0..120).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let state = RoomState { queue: vec![song; 120], index: 20, occurrences: occurrences.clone(), ..Default::default() };
+        let (conn, mut out) = Jam::test_connection();
+        conn.send_state(state);
+        let wire = out().pop().unwrap();
+        assert!(wire.to_string().len() <= MAX_FRAME);
+        let state = serde_json::from_value::<RoomState>(wire).unwrap().checked().unwrap();
+        assert_eq!(state.occurrences, occurrences);
+        assert_eq!(state.index, 20);
+        assert_eq!(state.queue[20].id, "dQw4w9WgXcQ");
+    }
+
+    #[test]
+    fn oversized_imports_drop_covers_instead_of_truncating_the_playlist() {
+        let cover = crate::model::Thumb { url: format!("https://i.ytimg.com/{}", "a".repeat(500)), width: 512, height: 512 };
+        let song = Track { id: "dQw4w9WgXcQ".into(), thumbs: vec![cover], ..Default::default() };
+        let (conn, mut out) = Jam::test_connection();
+        let edit = Edit::Append { tracks: vec![song; MAX_LIST] };
+        assert!(conn.request(Cmd::Edit { revision: uuid::Uuid::new_v4().to_string(), edit }));
+        let messages = out();
+        assert_eq!(messages.len(), 1);
+        let tracks = messages[0]["cmd"]["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), MAX_LIST);
+        assert!(tracks.iter().all(|t| t["thumbs"].as_array().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn collaborative_commands_are_checked_before_reaching_the_host() {
+        let song = Track { id: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let (conn, mut out) = Jam::test_connection();
+        let revision = uuid::Uuid::new_v4().to_string();
+        let cmd = Cmd::Edit { revision: revision.clone(), edit: Edit::Replace { tracks: vec![song.clone(); 2] } };
+        assert!(cmd.allowed(true, true, true));
+        for (control, queue, edit) in [(false, true, true), (true, false, true), (true, true, false)] {
+            assert!(!cmd.allowed(control, queue, edit));
+        }
+        assert!(conn.request(cmd));
+        let mut wire = out().pop().unwrap();
+        wire["from"] = "guest".into();
+        wire["name"] = "Sam".into();
+        assert_eq!(wire["cmd"]["op"], "replace");
+        assert_eq!(wire["cmd"]["revision"], revision);
+        let parse = |v| serde_json::from_value::<In>(v).unwrap().checked();
+        assert!(matches!(parse(wire.clone()), Some(In::Req { cmd: Cmd::Edit { edit: Edit::Replace { tracks }, .. }, .. }) if tracks.len() == 2));
+        wire["cmd"]["tracks"][1]["id"] = "bad".into();
+        assert!(parse(wire).is_none());
+        assert!(Edit::Append { tracks: vec![] }.checked().is_none());
+        assert!(Edit::Next { tracks: vec![song.clone(); MAX_LIST + 1] }.checked().is_none());
+        let play = Cmd::PlayNow { track: song };
+        assert!(play.allowed(true, true, false));
+        assert!(!play.allowed(false, true, false));
+        assert!(!play.allowed(true, false, false));
+        assert!(conn.request(play));
+        assert_eq!(out()[0]["cmd"]["k"], "playnow");
+        let huge = Track { title: "x".repeat(256 * 1024), ..Default::default() };
+        assert!(!conn.request(Cmd::PlayNow { track: huge }));
+        assert!(out().is_empty());
     }
 
     #[test]
@@ -636,7 +909,9 @@ mod tests {
         let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"seek","pos":3000}}"#).unwrap();
         assert!(matches!(m, In::Req { cmd: Cmd::Seek { pos: 3000 }, .. }));
         let m: In = serde_json::from_str(r#"{"t":"welcome","you":"a","host":"a","control":false,"members":[{"id":"a","name":"Sam"}],"state":null,"tick":null,"now":1}"#).unwrap();
-        assert!(matches!(m, In::Welcome { .. }));
+        assert!(matches!(m, In::Welcome { party: false, edit: false, .. }));
+        let m: In = serde_json::from_str(r#"{"t":"control","on":true,"queue":true,"edit":true}"#).unwrap();
+        assert!(matches!(m, In::Control { on: true, queue: true, edit: true }));
     }
 
     #[test]

@@ -6,7 +6,38 @@ Durable Object, which means it runs on the Workers free plan. Audio never passes
 it. Every client streams from YouTube itself, and the server only relays small JSON control
 messages. It also keeps the host's last state so late joiners can catch up.
 
-## Deploy
+## Self-hosted relay (Coolify)
+
+The desktop default is `wss://jam.axurion.co`. The same Worker runs in a single
+`workerd` process behind the HTTPS reverse proxy. The page at `/join#ABC234` shows
+an invitation code and links to the app. It does not create a room or send the
+fragment to the server. Use the same relay on all devices.
+
+From `server/`, build the JavaScript and WebAssembly locally:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install worker-build --version 0.8.7 --locked
+worker-build --release
+```
+
+- On the Linux x86-64 host, install `bin/workerd` from the official npm package
+  `@cloudflare/workerd-linux-64@1.20261208.1` as `/opt/ytm-jam/workerd-1.20261208.1`
+  (executable, read-only to the service). The Node image supplies system libraries
+  and curl for the health check. No npm install or build runs at startup.
+- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v2/`,
+  retaining the `build/` subdirectory. `join.html` is embedded at compile time.
+- In Coolify use `compose.yaml` as a Compose service and route `https://jam.axurion.co:8080`
+  to `relay` (internal port 8080, public port 443). No host port is published.
+- Run **one replica**. Room state, resume credentials and aggregate counts live on a
+  bounded temporary filesystem. A container restart or redeploy resets them. Check
+  `/stats` before updating; its response may be cached for up to 20 seconds. Stage new
+  builds in a new directory and change the bind mount to deploy or roll back.
+- Check `https://jam.axurion.co/` for `ytm-rs jam server`, then run
+  `JAM_URL=wss://jam.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
+  This creates temporary test rooms. Use local tests for exact statistics.
+
+## Alternative: deploy on Cloudflare Workers
 
 You need Rust with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
 and Node (for `npx`). Wrangler runs the build for you through `worker-build`.
@@ -26,9 +57,23 @@ npx wrangler dev              # serves ws://127.0.0.1:8787, no account needed
 cd smoke && cargo run         # end-to-end smoke test against it (JAM_URL overrides the address)
 ```
 
+To try collaborative editing, point both desktop instances at this relay. Run these
+commands from the repository root in separate terminals, starting the host first:
+
+```sh
+YTM_DATA_DIR="$PWD/target/jam-host" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_HOST=ABC234 cargo run --locked
+YTM_DATA_DIR="$PWD/target/jam-guest" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_JOIN=ABC234 cargo run --locked
+```
+
+On the host, enable **Guests can edit the jam’s queue**. On the guest, open a playlist
+or album, choose **Set jam playlist** and confirm. Only the resolved songs are shared;
+the source list is not modified. Ordinary song requests still have the per-guest limit,
+but a shared playlist is the room's base queue, not a series of individual requests.
+Existing relays without `party` continue to offer the original controls.
+
 ## Metrics
 
-The dashboard is [grapedjuice.github.io/ytm-rs/jam/stats](https://grapedjuice.github.io/ytm-rs/jam/stats/) (`site/jam/stats/`).
+The self-hosted relay exposes [its own statistics](https://jam.axurion.co/stats), separate from the upstream dashboard (`site/jam/stats/`).
 `GET /stats` returns aggregate JSON from a single `Stats` Durable Object: live rooms and
 listeners (and the biggest room), totals (rooms created, joins, guest joins, rooms ended,
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins
@@ -37,7 +82,7 @@ and peak listeners (UTC). It never includes room codes or names.
 Rooms report on every join, leave and end, plus a heartbeat every 10 minutes while people
 are in them. A room that stops reporting for 25 minutes drops out of the live counts (Stats sweeps every
 5 minutes, so it can take up to 30), and `/stats` answers are reused for 20 seconds. Each
-report is also logged as JSON (`{"jam": "create", "room": ..., "members": ...}`), so
+report is also logged without the room code (`{"jam": "create", "members": ...}`), so
 Workers Logs can query it.
 
 ## Protocol (v1)
@@ -49,30 +94,108 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
 - **Connect** with `GET /jam/{CODE}?create=1|0&name=<name>&v=1` as a WebSocket.
   - `create=1` makes you host. If the room has members, you get `taken`.
   - `create=0` joins. If the room doesn't exist, you get `not_found`. If you join an
-    emptied room during its 5-minute grace period, you become host.
+    emptied room during its 5-minute grace period, you become host unless the previous
+    host's 15-second reconnection window is still open.
   - A room holds at most 16 members, after that you get `full`.
   - Names are trimmed and stripped of control characters, then cut to 32 chars.
     An empty name becomes "Guest".
 - **Keepalive**: send the literal text `ping` and the runtime answers `pong` without waking
   the object.
 - **Server to client** messages:
-  - `welcome` holds you, host, control, members, the stored state and tick, and the server time.
-  - `members` goes out on every join, leave and host change.
-  - `control` tells everyone whether guests may control playback.
+  - `welcome` holds `you`, `host`, `members`, the stored `state` and `tick`, server time
+    `now`, and the `control`, `queue` and `edit` permissions. `party: true` means the relay
+    supports the collaboration extension below, not that editing is enabled. Stay on `v=1`;
+    treat missing `party` and `edit` as false when connecting to an older relay.
+  - `members {host, members, edit}` goes out on every join, leave and host change.
+  - `control {on, queue, edit}` tells everyone the effective guest permissions.
   - `state` and `tick` are stamped with `ts` and go to everyone except the sender.
-  - `req` reaches the host only.
+    Extra state fields, including a queue `revision`, pass through to late joiners too.
+  - `req {from, name, cmd}` reaches the host only.
   - `pong`, `error`, and `ended` round out the set.
 - **Client to server**:
   - `ping {c}` is for clock sync.
-  - Only the host can send `state`, `tick`, `control {on}` and `end`. Anyone else gets `denied`.
-  - `req {cmd}` is forwarded to the host. `add` and `next` are always allowed.
-    `toggle`, `skip`, `prev`, `seek` and `jump` need guest control on.
+  - Only the host can send `state`, `tick`, `control`, `reject`, `transfer` and `end`. Anyone else gets `denied`.
+  - `control {on, queue?, edit?}` sets guest playback control (default off), adding songs
+    (default on) and collaborative editing (default off). Omitting `queue` keeps its previous
+    setting. Editing requires an explicit `edit: true` and both other permissions on. Turning
+    either off, omitting `edit` or changing hosts (including after an empty room) clears it.
+  - `req {cmd}` requests a change. `add` and `next` require `queue`; `toggle`, `skip`,
+    `prev`, `seek` and `jump` require playback control. See below for additional commands.
   - `bye` leaves the room.
 - **Errors** are `not_found`, `taken`, `full` and `bad`. These close the socket with
   4004, 4009, 4029 and 4000. `rate`, `denied`, and `bad` for a single bad frame keep the
   socket open.
 - **Rules**:
-  - When the host leaves, the earliest-joined member becomes host.
+  - When the host leaves without ending the room, the earliest-joined member becomes host after any reconnection grace period.
   - When the room empties, the storage alarm wipes it 5 minutes later unless someone rejoins.
   - Each socket is rate-limited to a burst of 20 messages, refilling at 5/s.
   - Frames are capped at 256 KB.
+
+### Reconnection and host changes
+
+- Clients can set `resume=1` on the handshake. Keep the private `welcome.resumeToken` in
+  memory and send it as the `X-Jam-Resume` header on reconnect (`create=0`). Never put
+  it in the invite link or logs. Use `wss://` outside local development. A successful
+  resume keeps the member ID and join order, replaces any half-open socket and rotates
+  the token. On `expired`, rejoin without credentials as a new member.
+- If a resumable host drops without `bye` or `end`, reserve the host's spot for 15 seconds.
+  During that time `host` is absent from `members`. A returning host keeps permissions.
+  On timeout, the earliest remaining member takes over. Legacy hosts and explicit `bye`
+  skip the wait. `end` still closes the room for everyone.
+- The current host can send `{"t":"transfer","to":"<memberId>"}`. The new host owns
+  the published queue window, not any unpublished tracks. Editing must be enabled again.
+  `welcome` and `members` include a `generation` counter. It changes on transfer,
+  promotion or host reconnection. Include it on messages to reject stale operations.
+
+### Optional direct links
+
+Both sides must enable direct connections **before joining** (`p2p=1`). This can expose
+IP addresses to the other peer and STUN provider. The desktop client defaults to off and
+uses only the relay with a proxy. Set `YTM_JAM_STUN` to override `stun:stun.l.google.com:19302`
+or to an empty string for local candidates only. There is no TURN dependency; if the
+network blocks direct connectivity, WebSocket playback and queue controls still work.
+
+- The relay advertises `p2p: true` and a per-socket `connection` number. The host offers
+  one reliable ordered `jam-v1` WebRTC DataChannel per consenting guest. Send
+  `signal {to, connection, generation, kind, sdp}` with `kind` `offer` (host) or `answer`
+  (guest) and the recipient's `connection` number. The relay supplies `from`, replaces
+  `connection` with the sender's number and forwards the SDP with gathered ICE candidates
+  only to that peer. No audio, account credentials or playlist access tokens are sent.
+- The host mirrors playback over WebSocket for fallback and late joins. `serial` orders
+  updates across transports; `base` identifies the snapshot a tick belongs to. Direct
+  requests carry `host`, `generation`, `requestId` and `cmd`. The host acknowledges
+  receipt with `{ack: requestId}` and deduplicates retries. If no ACK arrives in 900 ms,
+  the guest retries over WebSocket. An ACK is not permission to change local playback:
+  guests still follow the host's published state. Frames over 16 KiB use WebSocket only.
+
+### Collaboration extension (v1)
+
+Send `{"t":"req","cmd":...}` with one of these `cmd` objects:
+
+| Command | Guest permissions |
+| --- | --- |
+| `{"k":"playing","on":true}` (or `false`) | Playback control |
+| `{"k":"playnow","track":{"id":"aaaaaaaaaaa"}}` | Playback control and queue |
+| `{"k":"edit","revision":"<uuid>","op":"append","tracks":[{"id":"aaaaaaaaaaa"}]}` | Playback control, queue and edit |
+| `{"k":"edit","revision":"<uuid>","op":"move","from":0,"gap":2}` | Playback control, queue and edit |
+| `{"k":"edit","revision":"<uuid>","op":"remove","rows":[0,1]}` | Playback control, queue and edit |
+| `{"k":"edit","revision":"<uuid>","op":"clear"}` or `"op":"shuffle"` | Playback control, queue and edit |
+
+- `append`, `replace` and `next` edits take 1–500 tracks, within one 256 KiB frame. The
+  examples abbreviate tracks to their video IDs. Send the full `Track` shape to desktop
+  clients, e.g. `{"id":"aaaaaaaaaaa","title":"Song","artists":[],"thumbs":[]}`.
+  The relay checks `stands_for` if present and strips thumbnail URLs outside YouTube's
+  HTTPS image hosts. The desktop app drops covers if needed to fit the frame.
+- `from`, `gap` and each entry in `rows` are nonnegative integers, relative to the advertised
+  window (up to 20 previous songs, the current song and 99 more). `rows` takes 1–120 entries.
+  A gap is before the row at that index, or after the last row. `jump` can also include the
+  snapshot `revision`. `clear` keeps only the current song; `shuffle` shuffles all upcoming
+  songs once. Both operate on the whole queue, including songs outside this window.
+- Use the UUID from the queue state being edited (36 characters, `8-4-4-4-12` hex digits).
+  The relay checks its shape; the host checks the revision and queue bounds before applying edits.
+  The host sends `occurrences` aligned with the queue, with distinct IDs even for repeated songs.
+  These are independent of listener attribution. A reordered snapshot invalidates old row indices.
+- The host can reply to the request's `from` ID with
+  `{"t":"reject","to":"<memberId>","reason":"stale"}` or reason `"unavailable"`.
+  Only that guest receives `{"t":"error","code":"stale"}` or `{"t":"error","code":"unavailable"}`.
+  Neither error closes the socket.

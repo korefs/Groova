@@ -1,3 +1,5 @@
+> **Music Party fork** — [Windows and macOS downloads](https://github.com/korefs/ytm-rs/releases). Use these builds on all devices for collaborative rooms at `jam.axurion.co`. They do not update from upstream. The original project's links and credits follow below.
+
 <div align="center">
   <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
   <h1>ytm-rs</h1>
@@ -245,7 +247,11 @@ Last.fm needs `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` set at build time
 
 ### Listen together relay
 
-The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-rs](https://github.com/cloudflare/workers-rs)). You don't need it to build or run the app, which connects to the hosted relay. To run it locally, start `npx wrangler dev --local` in `server/` and launch the app with `YTM_JAM_SERVER=ws://127.0.0.1:8787`.
+This build connects to `wss://jam.axurion.co` by default. Use the same relay on all devices: room codes are local to that server. The Rust [relay](server/README.md) runs on `workerd` or Cloudflare Workers. To [run it locally](server/README.md#develop-and-test), point everyone at your instance with `YTM_JAM_SERVER`. Older relays still support the original jam controls.
+
+With **Guests can edit the jam’s queue** on, a guest can open a playlist or album, choose **Set jam playlist** and confirm. This replaces the room’s queue, not anyone’s saved playlist. The host can also hand the jam to another listener. Only the shared part of the queue goes with it.
+
+**Allow direct connections (P2P)** is off by default. When both sides opt in, the host and guest can exchange commands and playback updates directly over WebRTC, which may reveal their IP addresses to each other. The relay still handles membership and keeps a copy of the shared playback state. If a direct connection fails, the jam continues through the relay.
 
 ## Notes
 
@@ -253,7 +259,7 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 - Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough.
 - The first song after launch can take about 5 seconds to start while the app prepares YouTube's player. After that, songs start instantly.
 - Premium-only and age-restricted songs play through your signed-in account. With YouTube Premium they play natively; without it, age-restricted songs fall back to `yt-dlp`, which uses Node.js. If Node.js isn't installed, ytm-rs downloads it once (about 35 MB) the first time it's needed.
-- No audio goes through the Listen together relay. It only passes along what's playing and where; every listener streams the song from YouTube Music themselves.
+- Neither the Listen together relay nor direct connections carry audio. Each listener streams the song from YouTube Music themselves.
 - Themes are native translations of CSS themes, so some details differ from the originals. Fonts that can't be redistributed (SF Pro, Spotify's) are replaced with the closest open fonts.
 - ytm-rs is an unofficial client. Changes to YouTube Music or third-party services can affect playback, sign-in or lyrics.
 

@@ -1651,6 +1651,23 @@ impl Backend {
         Ok(tracks)
     }
 
+    /// A guest resolves their own list. Dropping the receiver on room or account
+    /// changes prevents a late result from being shared with a different room.
+    pub fn jam_list(&self, target: Target) -> crossbeam_channel::Receiver<Vec<Track>> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let backend = self.clone();
+        let epoch = self.api.epoch();
+        self.spawn(async move {
+            let list = backend.tracks_of(&target, backend.is_logged_in()).await;
+            if let Ok((_, tracks)) = list && backend.api.epoch() == epoch {
+                let _ = tx.send(tracks);
+            }
+            drop(tx);
+            backend.wake();
+        });
+        rx
+    }
+
     /// The name of what's asked to play, and its songs.
     async fn tracks_of(&self, target: &Target, me: bool) -> anyhow::Result<(String, Vec<Track>)> {
         let api = &self.api;

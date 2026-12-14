@@ -1653,7 +1653,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
-                    play_pill(ui, acts, &target, tracks, find, page);
+                    if app.jam.can_edit() {
+                        if pill(ui, tr!("jam-set-list"), Some(icon::PLAY), true).clicked() {
+                            acts.push(Action::PlayCollection(target.clone(), false));
+                        }
+                    } else {
+                        play_pill(ui, acts, &target, tracks, find, page);
+                    }
                     // Played partway and left for something else: on from the song it got
                     // to. Not from its first, which is Play's.
                     if !is_album
@@ -1664,7 +1670,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         acts.push(Action::Play(tracks.clone(), i));
                     }
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
-                        acts.push(Action::Shuffle(tracks.clone()));
+                        acts.push(if app.jam.can_edit() { Action::PlayCollection(target.clone(), true) } else { Action::Shuffle(tracks.clone()) });
                     }
                     if let Some(first) = tracks.first()
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {

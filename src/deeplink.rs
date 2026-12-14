@@ -1,5 +1,5 @@
 //! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
-//! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
+//! `https://jam.axurion.co/join#CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
@@ -30,11 +30,14 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+/// `ytm-rs://jam/CODE[/]`, the HTTPS invite with `#CODE`, or a legacy `?c=CODE` link.
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
-    let rest = rest.split('#').next().unwrap_or("");
+    let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+    if scheme.eq_ignore_ascii_case("https") && rest.trim_end_matches('/').eq_ignore_ascii_case("jam.axurion.co/join") {
+        return normalize(fragment);
+    }
     if scheme.eq_ignore_ascii_case("ytm-rs") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
@@ -485,6 +488,10 @@ mod tests {
 
     #[test]
     fn share_link() {
+        assert_eq!(parse(&crate::jam::share_link("ABC234")).as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://jam.axurion.co/join#abc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://jam.axurion.co.example.com/join#ABC234"), None);
+        assert_eq!(parse("https://jam.axurion.co/join#ABC234/extra"), None);
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));

@@ -388,6 +388,8 @@ enum Dialog {
     NewPlaylist { title: String, tracks: Vec<Track> },
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
+    ConfirmJamList(jam::ListProposal),
+    TransferJam(crate::jam::Member),
     ConfirmDelete { id: String, title: String },
     /// Deleting an uploaded song (`Track::upload`), asked about first.
     ConfirmDeleteUpload { entity: String, title: String },
@@ -1745,6 +1747,7 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
+        app.jam.p2p = get("jam_p2p").is_some_and(|v| v == "1");
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in
@@ -3127,6 +3130,7 @@ impl App {
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
+        storage.set_string("jam_p2p", b(self.jam.p2p));
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),
@@ -3561,6 +3565,10 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// package or a Flatpak (which only say a new version is out): updates only apply there.
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
+    // Party packages must not replace themselves with a build for a different relay.
+    if option_env!("YTM_PARTY_BUILD").is_some() {
+        return false;
+    }
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
 }

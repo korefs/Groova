@@ -11,6 +11,7 @@ const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const MAX_MEMBERS: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const GRACE_MS: i64 = 5 * 60 * 1000;
+const RESUME_MS: i64 = 15_000;
 const BURST: f64 = 20.0;
 const RATE_PER_SEC: f64 = 5.0;
 /// How often a room with people in it reports to Stats, so a room whose
@@ -22,6 +23,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
     if url.path() == "/" {
         return Response::ok("ytm-rs jam server");
+    }
+    if matches!(url.path(), "/join" | "/join/") {
+        let mut res = Response::from_html(include_str!("../join.html"))?;
+        res.headers_mut().set("Referrer-Policy", "no-referrer")?;
+        res.headers_mut().set("X-Robots-Tag", "noindex")?;
+        res.headers_mut().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")?;
+        return Ok(res);
     }
     if url.path() == "/stats" {
         return stats_stub(&env)?.fetch_with_str("https://stats/stats").await;
@@ -45,14 +53,85 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 #[derive(Serialize, Deserialize, Default)]
 struct Meta {
     host: String,
+    #[serde(default)]
+    generation: u32,
     control: bool,
     /// Guests may not add songs (they may by default).
     #[serde(default)]
     no_queue: bool,
+    #[serde(default)]
+    edit: bool,
     /// Join counter, so "earliest joined" is unambiguous.
     seq: u32,
     #[serde(default)]
     empty_since: Option<f64>,
+    #[serde(default)]
+    reservations: Vec<Reservation>,
+}
+
+/// Private, short-lived credentials. Never include these in public_member or URLs.
+#[derive(Serialize, Deserialize)]
+struct Reservation {
+    id: String,
+    token: String,
+    joined: u32,
+    until: f64,
+}
+
+impl Meta {
+    fn waiting_host(&self) -> Option<&Reservation> {
+        self.reservations.iter().find(|r| r.id == self.host)
+    }
+
+    fn alarm_delay(&self, now: f64) -> i64 {
+        let deadline = self.waiting_host().map(|r| r.until)
+            .or_else(|| self.empty_since.map(|at| at + GRACE_MS as f64));
+        deadline.map_or(BEAT_MS, |at| ((at - now).ceil() as i64).max(1))
+    }
+
+    fn expire(&mut self, now: f64, first: Option<&str>) -> bool {
+        let waiting = self.waiting_host().is_some();
+        self.reservations.retain(|r| r.until > now);
+        if waiting && self.waiting_host().is_none() {
+            if let Some(first) = first {
+                self.set_host(first);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn set_host(&mut self, id: &str) {
+        self.host = id.to_owned();
+        self.generation += 1;
+        // The new host may not support collaborative edits.
+        self.edit = false;
+    }
+
+    fn set_control(&mut self, on: bool, queue: Option<bool>, edit: bool) {
+        self.control = on;
+        // Older clients only send `on`. Keep the queue setting, but require a fresh opt-in.
+        if let Some(queue) = queue {
+            self.no_queue = !queue;
+        }
+        self.edit = edit && on && !self.no_queue;
+    }
+
+    fn denial(&self, kind: &str, is_host: bool) -> Option<&'static str> {
+        let both = matches!(kind, "playnow" | "edit");
+        let queue_only = matches!(kind, "add" | "next");
+        // Legacy requests from the host bypass guest permissions.
+        if is_host && !both && kind != "playing" {
+            return None;
+        }
+        if !queue_only && !self.control {
+            return Some("Only the host can control playback");
+        }
+        if (queue_only || both) && self.no_queue {
+            return Some("The host turned off adding songs");
+        }
+        (kind == "edit" && !self.edit).then_some("The host turned off queue editing")
+    }
 }
 
 /// Per-socket data, kept in the socket attachment so it survives hibernation.
@@ -61,6 +140,12 @@ struct Member {
     id: String,
     name: String,
     joined: u32,
+    #[serde(default)]
+    connection: u32,
+    #[serde(default)]
+    p2p: bool,
+    #[serde(default)]
+    resume_token: Option<String>,
     // token bucket for rate limiting
     tokens: f64,
     last: f64,
@@ -99,10 +184,12 @@ impl DurableObject for Room {
 
         let storage = self.state.storage();
         let now = now();
-        let members = self.members(None);
+        let mut members = self.members(None);
+        let resume = param("resume").as_deref() == Some("1");
+        let credential = req.headers().get("X-Jam-Resume")?;
         let mut meta = match storage.get::<Meta>("meta").await? {
-            _ if create.as_deref() == Some("1") => {
-                if !members.is_empty() {
+            old if create.as_deref() == Some("1") => {
+                if !members.is_empty() || old.as_ref().and_then(Meta::waiting_host).is_some_and(|r| r.until > now) {
                     return self.reject(pair, "taken", "that room code is in use");
                 }
                 // Nobody is here, so whatever an abandoned room left behind can go.
@@ -115,45 +202,74 @@ impl DurableObject for Room {
                 if expired {
                     return self.reject(pair, "not_found", "no such room");
                 }
-                if members.len() >= MAX_MEMBERS {
-                    return self.reject(pair, "full", "the room is full");
-                }
                 m
             }
             None => return self.reject(pair, "not_found", "no such room"),
         };
-
+        meta.expire(now, members.first().map(|(_, m)| m.id.as_str()));
+        // A half-open socket may still be here when its owner reconnects.
+        let mut identity = None;
+        if let Some(token) = credential {
+            if let Some(i) = meta.reservations.iter().position(|r| r.token == token) {
+                let r = meta.reservations.swap_remove(i);
+                identity = Some((r.id, r.joined));
+            } else if let Some(i) = members.iter().position(|(_, m)| m.resume_token.as_ref() == Some(&token)) {
+                let (old, mut m) = members.remove(i);
+                m.gone = true;
+                old.serialize_attachment(&m)?;
+                let _ = old.close(Some(4000), Some("replaced"));
+                if let Some(tick) = m.tick {
+                    storage.put("tick", tick.to_string()).await?;
+                }
+                identity = Some((m.id, m.joined));
+            } else {
+                return self.reject(pair, "expired", "session expired");
+            }
+        }
+        if members.len() + usize::from(meta.waiting_host().is_some()) >= MAX_MEMBERS {
+            return self.reject(pair, "full", "the room is full");
+        }
         meta.seq += 1;
+        let resumed = identity.is_some();
+        let (id, joined) = identity.unwrap_or_else(|| (random_id(), meta.seq));
         let me = Member {
-            id: random_id(),
+            id,
             name: clean_name(&param("name").unwrap_or_default()),
-            joined: meta.seq,
+            joined,
+            connection: meta.seq,
+            resume_token: if resume { Some(new_token()?) } else { None },
+            p2p: param("p2p").as_deref() == Some("1"),
             tokens: BURST,
             last: now,
             gone: false,
             tick: None,
         };
-        // First one in (or back into an emptied room) hosts.
-        if members.is_empty() {
-            meta.host = me.id.clone();
+        if resumed && me.id == meta.host {
+            // Same leader, new transport: keep permissions but invalidate in-flight commands.
+            meta.generation += 1;
+        } else if members.is_empty() && meta.waiting_host().is_none() {
+            meta.set_host(&me.id);
         }
         meta.empty_since = None;
         storage.put("meta", &meta).await?;
-        storage.set_alarm(BEAT_MS).await?;
+        storage.set_alarm(meta.alarm_delay(now)).await?;
 
         let ws = pair.server;
         self.state.accept_web_socket(&ws);
         ws.serialize_attachment(&me)?;
 
         let mut list = member_list(&members);
-        list.push(json!({ "id": me.id, "name": me.name }));
+        // A resumed socket goes back to its original place in listener rotation.
+        let at = members.partition_point(|(_, m)| m.joined < me.joined);
+        list.insert(at, public_member(&me));
         let stored = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
         // The newest tick any member holds; the one saved with the last state if none does.
         let latest = |m: &&(WebSocket, Member)| m.1.tick.as_ref().and_then(|t| t["ts"].as_u64());
         let tick = members.iter().max_by_key(latest).and_then(|(_, m)| m.tick.clone());
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
-            "members": list, "now": now as u64,
+            "party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
+            "resumeToken": me.resume_token,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
                 Some(t) => Some(t),
@@ -161,7 +277,7 @@ impl DurableObject for Room {
             },
         }));
         // The newcomer already has the list in its welcome.
-        let update = json!({ "t": "members", "host": meta.host, "members": list });
+        let update = json!({ "t": "members", "host": meta.host, "generation": meta.generation, "edit": meta.edit, "members": list });
         for (other, _) in &members {
             send(other, &update);
         }
@@ -201,10 +317,15 @@ impl DurableObject for Room {
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
         let is_host = meta.host == me.id;
-        if matches!(t.as_str(), "state" | "tick" | "control" | "end") && !is_host {
+        if matches!(t.as_str(), "state" | "tick" | "control" | "reject" | "transfer" | "end") && !is_host {
             return error(&ws, "denied", "only the host can do that");
         }
 
+        if let Some(generation) = m.get("generation") {
+            if generation.as_u64() != Some(meta.generation as u64) {
+                return error(&ws, "stale", "host changed");
+            }
+        }
         match t.as_str() {
             "ping" => send(&ws, &json!({ "t": "pong", "c": m.get("c"), "s": now as u64 })),
             "state" => {
@@ -212,6 +333,7 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed state");
                 }
                 m.insert("ts".into(), (now as u64).into());
+                m.insert("host".into(), me.id.clone().into());
                 // A full state also resets the playhead late joiners see.
                 let tick = json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 });
                 storage.put("state", serde_json::to_string(&m)?).await?;
@@ -226,6 +348,7 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed tick");
                 }
                 m.insert("ts".into(), (now as u64).into());
+                m.insert("host".into(), me.id.clone().into());
                 me.tick = Some(json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 }));
                 ws.serialize_attachment(&me)?;
                 m.insert("t".into(), "tick".into());
@@ -235,13 +358,22 @@ impl DurableObject for Room {
                 let Some(on) = m.get("on").and_then(Value::as_bool) else {
                     return error(&ws, "bad", "control needs on: bool");
                 };
-                meta.control = on;
-                // Optional: older clients only send `on`.
-                if let Some(queue) = m.get("queue").and_then(Value::as_bool) {
-                    meta.no_queue = !queue;
-                }
+                let queue = m.get("queue").and_then(Value::as_bool);
+                let edit = m.get("edit").and_then(Value::as_bool).unwrap_or(false);
+                meta.set_control(on, queue, edit);
                 storage.put("meta", &meta).await?;
-                self.broadcast(&json!({ "t": "control", "on": on, "queue": !meta.no_queue }), None);
+                self.broadcast(&json!({ "t": "control", "on": on, "queue": !meta.no_queue, "edit": meta.edit }), None);
+            }
+            "reject" => {
+                let Some(to) = m.get("to").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
+                    return error(&ws, "bad", "reject needs a member ID");
+                };
+                let Some(reason @ ("stale" | "unavailable")) = m.get("reason").and_then(Value::as_str) else {
+                    return error(&ws, "bad", "unknown rejection reason");
+                };
+                if let Some((guest, _)) = self.members(Some(&ws)).iter().find(|(_, x)| x.id == to) {
+                    send(guest, &json!({ "t": "error", "code": reason }));
+                }
             }
             "end" => {
                 storage.delete_alarm().await?;
@@ -254,25 +386,67 @@ impl DurableObject for Room {
                 }
                 self.report("end", 0).await;
             }
+            "transfer" => {
+                let members = self.members(None);
+                let Some((_, next)) = members.iter().find(|(_, x)| x.id != me.id && m.get("to").and_then(Value::as_str) == Some(&x.id)) else {
+                    return error(&ws, "unavailable", "member left");
+                };
+                if let Some(tick) = me.tick.take() {
+                    storage.put("tick", tick.to_string()).await?;
+                    ws.serialize_attachment(&me)?;
+                }
+                meta.set_host(&next.id);
+                storage.put("meta", &meta).await?;
+                self.broadcast(&json!({"t":"members", "host":meta.host, "generation":meta.generation, "edit":false, "members":member_list(&members)}), None);
+            }
+            "signal" => {
+                // ICE candidates travel in the SDP. Never broadcast or persist it.
+                let Some(to) = m.get("to").and_then(Value::as_str) else {
+                    return error(&ws, "bad", "missing recipient");
+                };
+                let peers = self.members(Some(&ws));
+                let Some((peer, recipient)) = peers.iter().find(|(_, x)| x.id == to) else {
+                    return Ok(()); // left while gathering ICE candidates
+                };
+                if !me.p2p || !recipient.p2p || (!is_host && to != meta.host) {
+                    return error(&ws, "denied", "only the host can do that");
+                }
+                // A resumed guest keeps the member ID, not the original ICE session.
+                if m.get("connection").and_then(Value::as_u64) != Some(recipient.connection.into()) {
+                    return Ok(());
+                }
+                let kind = if is_host { "offer" } else { "answer" };
+                if m.get("kind").and_then(Value::as_str) != Some(kind)
+                    || !m.get("sdp").and_then(Value::as_str).is_some_and(|s| (1..=16_384).contains(&s.len()))
+                {
+                    return error(&ws, "bad", "malformed signal");
+                }
+                send(peer, &json!({"t":"signal", "from":me.id, "connection":me.connection, "generation":meta.generation, "kind":kind, "sdp":m["sdp"]}));
+            }
             "req" => {
                 let mut cmd = m.remove("cmd").unwrap_or(Value::Null);
                 let Some(kind) = valid_cmd(&mut cmd) else {
                     return error(&ws, "bad", "malformed req");
                 };
-                let gated = matches!(kind, "toggle" | "skip" | "prev" | "seek" | "jump");
-                if gated && !meta.control && !is_host {
-                    return error(&ws, "denied", "Only the host can control playback");
+                if let Some(reason) = meta.denial(kind, is_host) {
+                    return error(&ws, "denied", reason);
                 }
-                if !gated && meta.no_queue && !is_host {
-                    return error(&ws, "denied", "The host turned off adding songs");
+                let mut fwd = json!({ "t": "req", "from": me.id, "name": me.name, "cmd": cmd });
+                if let Some(id) = m.get("requestId").and_then(Value::as_u64) {
+                    // A retry over the relay belongs only to the same host's session.
+                    if m.get("host").and_then(Value::as_str) != Some(&meta.host) {
+                        return error(&ws, "stale", "host changed");
+                    }
+                    fwd["requestId"] = id.into();
                 }
-                let fwd = json!({ "t": "req", "from": me.id, "name": me.name, "cmd": cmd });
                 if let Some((host, _)) = self.members(None).iter().find(|(_, x)| x.id == meta.host) {
                     send(host, &fwd);
+                } else {
+                    return error(&ws, "unavailable", "host reconnecting");
                 }
             }
             "bye" => {
-                self.leave(&ws).await?;
+                self.leave(&ws, false).await?;
                 let _ = ws.close(Some(1000), Some("bye"));
             }
             _ => return error(&ws, "bad", "unknown message type"),
@@ -281,25 +455,33 @@ impl DurableObject for Room {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
-        self.leave(&ws).await?;
+        self.leave(&ws, true).await?;
         // Complete the close handshake; harmless if the runtime already did.
         let _ = ws.close(Some(1000), Some("bye"));
         Ok(())
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
-        self.leave(&ws).await
+        self.leave(&ws, true).await
     }
 
     async fn alarm(&self) -> Result<Response> {
-        let members = self.members(None).len();
-        if members > 0 {
-            // Still going: the alarm is the heartbeat.
-            self.report("beat", members).await;
-            self.state.storage().set_alarm(BEAT_MS).await?;
+        let members = self.members(None);
+        let storage = self.state.storage();
+        let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Response::ok("ok") };
+        let now = now();
+        if members.is_empty() && meta.empty_since.is_none_or(|at| now - at >= GRACE_MS as f64) {
+            storage.delete_all().await?;
         } else {
-            // Nobody came back during the grace period: forget the room.
-            self.state.storage().delete_all().await?;
+            let promoted = meta.expire(now, members.first().map(|(_, m)| m.id.as_str()));
+            storage.put("meta", &meta).await?;
+            storage.set_alarm(meta.alarm_delay(now)).await?;
+            if promoted {
+                self.broadcast(&json!({"t":"members", "host":meta.host, "generation":meta.generation, "edit":false, "members":member_list(&members)}), None);
+            }
+            if !members.is_empty() {
+                self.report("beat", members.len()).await;
+            }
         }
         Response::ok("ok")
     }
@@ -342,7 +524,7 @@ impl Room {
     /// Workers Logs. Metrics are best effort: a failure never breaks the room.
     async fn report(&self, ev: &str, members: usize) {
         let Some(code) = self.state.id().name() else { return };
-        console_log!("{}", json!({ "jam": ev, "room": code, "members": members }));
+        console_log!("{}", json!({ "jam": ev, "members": members }));
         let body = json!({ "code": code, "ev": ev, "members": members }).to_string();
         let mut init = RequestInit::new();
         init.with_method(Method::Post).with_body(Some(body.into()));
@@ -362,7 +544,7 @@ impl Room {
     }
 
     /// Runs once per socket, whether it said bye, closed, or errored.
-    async fn leave(&self, ws: &WebSocket) -> Result<()> {
+    async fn leave(&self, ws: &WebSocket, dropped: bool) -> Result<()> {
         let Some(mut me) = ws.deserialize_attachment::<Member>()? else { return Ok(()) };
         if me.gone {
             return Ok(());
@@ -377,21 +559,34 @@ impl Room {
             storage.put("tick", tick.to_string()).await?;
         }
         let rest = self.members(Some(ws));
-        self.report("leave", rest.len()).await;
+        // Finish the handoff before awaiting an external stats request: another
+        // join or command can run while that request is in flight.
+        let now = now();
+        let first = rest.first().map(|(_, m)| m.id.as_str());
+        meta.expire(now, first);
+        if let Some(token) = me.resume_token.filter(|_| dropped) {
+            if meta.reservations.len() >= MAX_MEMBERS {
+                // Bound churn without ever evicting the host's reservation.
+                if let Some(i) = meta.reservations.iter().position(|r| r.id != meta.host) {
+                    meta.reservations.remove(i);
+                }
+            }
+            meta.reservations.push(Reservation { id: me.id.clone(), joined: me.joined, token, until: now + RESUME_MS as f64 });
+        } else if meta.host == me.id {
+            if let Some(first) = first {
+                meta.set_host(first);
+            }
+        }
         if rest.is_empty() {
-            meta.empty_since = Some(now());
-            storage.put("meta", &meta).await?;
-            storage.set_alarm(GRACE_MS).await?;
-            return Ok(());
+            meta.empty_since = Some(now);
         }
-        if meta.host == me.id {
-            meta.host = rest[0].1.id.clone();
-            storage.put("meta", &meta).await?;
-        }
-        let update = json!({ "t": "members", "host": meta.host, "members": member_list(&rest) });
+        storage.put("meta", &meta).await?;
+        storage.set_alarm(meta.alarm_delay(now)).await?;
+        let update = json!({ "t": "members", "host": meta.host, "generation": meta.generation, "edit": meta.edit, "members": member_list(&rest) });
         for (other, _) in &rest {
             send(other, &update);
         }
+        self.report("leave", rest.len()).await;
         Ok(())
     }
 }
@@ -411,7 +606,22 @@ fn error(ws: &WebSocket, code: &str, msg: &str) -> Result<()> {
 }
 
 fn member_list(members: &[(WebSocket, Member)]) -> Vec<Value> {
-    members.iter().map(|(_, m)| json!({ "id": m.id, "name": m.name })).collect()
+    members.iter().map(|(_, m)| public_member(m)).collect()
+}
+
+fn public_member(member: &Member) -> Value {
+    let mut m = json!({ "id": member.id, "name": member.name });
+    if member.p2p {
+        m["p2p"] = true.into();
+        m["connection"] = member.connection.into();
+    }
+    m
+}
+
+fn new_token() -> Result<String> {
+    use worker::wasm_bindgen::JsCast;
+    let global: web_sys::WorkerGlobalScope = js_sys::global().unchecked_into();
+    Ok(global.crypto()?.random_uuid())
 }
 
 fn random_id() -> String {
@@ -452,13 +662,38 @@ fn valid_state(m: &mut Map<String, Value>) -> bool {
 /// Returns the command kind if the command is well formed.
 fn valid_cmd(cmd: &mut Value) -> Option<&str> {
     let ok = match cmd.get("k")?.as_str()? {
-        "add" | "next" => cmd.get_mut("track").is_some_and(clean_track),
+        "add" | "next" | "playnow" => cmd.get_mut("track").is_some_and(clean_track),
+        "playing" => cmd.get("on").is_some_and(Value::is_boolean),
+        "edit" => valid_edit(cmd),
         "seek" => is_num(cmd.get("pos")),
         "jump" => is_num(cmd.get("index")),
         "toggle" | "skip" | "prev" => true,
         _ => false,
     };
     if ok { cmd.get("k")?.as_str() } else { None }
+}
+
+/// Only the host knows whether the revision is current and the rows are in bounds.
+fn valid_edit(cmd: &mut Value) -> bool {
+    let Some(revision) = cmd.get("revision").and_then(Value::as_str) else { return false };
+    if revision.len() != 36 || !revision.bytes().enumerate().all(|(i, b)| match i {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    }) {
+        return false;
+    }
+    let index = |v: &Value| v.as_u64().is_some_and(|n| usize::try_from(n).is_ok());
+    match cmd.get("op").and_then(Value::as_str) {
+        Some("replace" | "append" | "next") => cmd.get_mut("tracks").and_then(Value::as_array_mut).is_some_and(|tracks| {
+            (1..=500).contains(&tracks.len()) && tracks.iter_mut().all(clean_track)
+        }),
+        Some("clear" | "shuffle") => true,
+        Some("move") => cmd.get("from").is_some_and(index) && cmd.get("gap").is_some_and(index),
+        Some("remove") => cmd.get("rows").and_then(Value::as_array).is_some_and(|rows| {
+            (1..=120).contains(&rows.len()) && rows.iter().all(index)
+        }),
+        _ => false,
+    }
 }
 
 /// A song as members may pass it on: its ID (and the one it stands for, if any) a YouTube
@@ -789,6 +1024,96 @@ fn day_of(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REVISION: &str = "99bf7124-3641-4cca-8be4-b1e2c920d531";
+
+    #[test]
+    fn only_a_host_reservation_delays_promotion_and_never_extends_room_lifetime() {
+        let mut meta = Meta::default();
+        meta.set_host("a");
+        meta.set_control(true, Some(true), true);
+        let reserve = |id: &str, until| Reservation { id: id.into(), token: id.into(), joined: 1, until };
+        meta.reservations.push(reserve("guest", 900.0));
+        assert_eq!(meta.alarm_delay(100.0), BEAT_MS);
+        meta.reservations.push(reserve("a", 500.0));
+        assert_eq!(meta.alarm_delay(100.0), 400);
+        assert!(!meta.expire(499.0, Some("b")));
+        assert!(meta.expire(500.0, Some("b")));
+        assert_eq!(meta.host, "b");
+        assert!(!meta.edit);
+        assert!(!meta.expire(1000.0, Some("c")));
+        assert_eq!(meta.generation, 2);
+        meta.empty_since = Some(1000.0);
+        meta.reservations.push(reserve("b", 16_000.0));
+        assert!(!meta.expire(16_000.0, None));
+        assert_eq!(meta.alarm_delay(16_000.0), GRACE_MS - RESUME_MS);
+    }
+
+    #[test]
+    fn edits_require_opt_in_from_the_current_host() {
+        let mut meta: Meta = serde_json::from_value(json!({ "host": "a", "control": true, "seq": 1 })).unwrap();
+        assert!(!meta.edit);
+        assert!(meta.denial("edit", false).is_some());
+        assert!(meta.denial("playnow", false).is_none());
+        for (on, queue, edit) in [(false, true, true), (true, false, true), (true, true, false)] {
+            meta.set_control(true, Some(true), true);
+            assert!(meta.denial("edit", false).is_none());
+            meta.set_control(on, Some(queue), edit);
+            assert!(!meta.edit);
+            assert!(meta.denial("edit", false).is_some());
+            assert_eq!(meta.denial("playing", false).is_none(), on);
+            assert_eq!(meta.denial("add", false).is_none(), queue);
+            assert_eq!(meta.denial("playnow", false).is_none(), on && queue);
+        }
+        meta.set_control(true, Some(true), true);
+        meta.set_host("b");
+        assert!(!meta.edit);
+        assert!(meta.control && !meta.no_queue);
+    }
+
+    #[test]
+    fn playnow_and_bulk_edits_clean_each_track() {
+        let track = json!({ "id": "aaaaaaaaaaa", "thumbs": [{ "url": "https://example.com/image" }] });
+        let mut play = json!({ "k": "playnow", "track": track });
+        assert_eq!(valid_cmd(&mut play), Some("playnow"));
+        assert_eq!(play["track"]["thumbs"], json!([]));
+        for op in ["replace", "append", "next"] {
+            let mut cmd = json!({ "k": "edit", "revision": REVISION, "op": op, "tracks": [track, track] });
+            assert_eq!(valid_cmd(&mut cmd), Some("edit"));
+            assert_eq!(cmd["tracks"][1]["thumbs"], json!([]));
+            cmd["tracks"][1]["id"] = json!("invalid");
+            assert_eq!(valid_cmd(&mut cmd), None);
+        }
+        for n in [0, 1, 500, 501] {
+            let mut cmd = json!({ "k": "edit", "revision": REVISION, "op": "append", "tracks": vec![track.clone(); n] });
+            assert_eq!(valid_cmd(&mut cmd).is_some(), matches!(n, 1 | 500));
+        }
+    }
+
+    #[test]
+    fn collaboration_request_shapes() {
+        assert_eq!(valid_cmd(&mut json!({ "k": "playing", "on": false })), Some("playing"));
+        assert_eq!(valid_cmd(&mut json!({ "k": "playing", "on": 0 })), None);
+        for op in ["shuffle", "clear"] {
+            assert_eq!(valid_cmd(&mut json!({ "k": "edit", "revision": REVISION, "op": op })), Some("edit"));
+        }
+        let mut cmd = json!({ "k": "edit", "op": "move", "from": 0, "gap": 2 });
+        assert_eq!(valid_cmd(&mut cmd), None);
+        for revision in ["short", "zzbf7124-3641-4cca-8be4-b1e2c920d531", REVISION] {
+            cmd["revision"] = json!(revision);
+            assert_eq!(valid_cmd(&mut cmd).is_some(), revision == REVISION);
+        }
+        cmd["gap"] = json!(-1);
+        assert_eq!(valid_cmd(&mut cmd), None);
+        cmd["op"] = json!("unknown");
+        assert_eq!(valid_cmd(&mut cmd), None);
+        for n in [0, 1, 120, 121] {
+            let mut cmd = json!({ "k": "edit", "revision": REVISION, "op": "remove", "rows": vec![0; n] });
+            assert_eq!(valid_cmd(&mut cmd).is_some(), matches!(n, 1 | 120));
+        }
+        let mut cmd = json!({ "k": "edit", "revision": REVISION, "op": "remove", "rows": [0, 1.5] });
+        assert_eq!(valid_cmd(&mut cmd), None);
+    }
 
     fn empty() -> Live {
         Live { rooms: 0, listeners: 0, largest: Some(0) }

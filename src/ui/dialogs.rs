@@ -257,6 +257,8 @@ impl App {
             Dialog::PickPlaylist { .. } => crate::tr!("ui-add-playlist"),
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
             Dialog::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
+            Dialog::ConfirmJamList(list) => list.heading(),
+            Dialog::TransferJam(_) => crate::tr!("jam-transfer"),
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
@@ -289,6 +291,8 @@ impl App {
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
+                Dialog::ConfirmJamList(_) => 10,
+                Dialog::TransferJam(_) => 11,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
@@ -405,6 +409,25 @@ impl App {
                             done = true;
                         }
                         done |= cancel;
+                    }
+                    Dialog::TransferJam(member) => {
+                        let body = crate::tr!("jam-transfer-body", name = member.name.as_str());
+                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add_space(22.0);
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("jam-transfer"), None, true, accent);
+                        if ok {
+                            self.jam.transfer_to(&member.id);
+                        }
+                        done = ok || cancel;
+                    }
+                    Dialog::ConfirmJamList(list) => {
+                        ui.add(egui::Label::new(egui::RichText::new(list.body()).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add_space(22.0);
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("jam-share-list"), None, true, accent);
+                        if ok {
+                            list.send(self);
+                        }
+                        done = ok || cancel;
                     }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);

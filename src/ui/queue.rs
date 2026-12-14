@@ -13,6 +13,9 @@ use crate::model::{Link, Track};
 pub struct Entry {
     pub track: Track,
     pub jam: Option<Arc<JamEntry>>,
+    /// A base playlist row shared in a room needs an identity, but isn't a
+    /// listener request (`jam`), so it doesn't count toward the guest cap.
+    pub room_row: Option<Arc<str>>,
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
@@ -60,14 +63,18 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), room_row: None, row: None }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, room_row: None, row }
+    }
+
+    pub fn occurrence_id(&self) -> Option<&str> {
+        self.jam_id().or(self.room_row.as_deref())
     }
 
     pub fn jam_id(&self) -> Option<&str> {

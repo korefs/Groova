@@ -36,6 +36,15 @@ async fn connect(code: &str, create: bool, name: &str) -> R<Ws> {
     Ok(connect_async(url).await?.0)
 }
 
+async fn reconnect(code: &str, token: Option<&str>) -> R<Ws> {
+    use tungstenite::client::IntoClientRequest;
+    let mut req = format!("{}/jam/{code}?create={}&resume=1&v=1", base(), token.is_none() as u8).into_client_request()?;
+    if let Some(token) = token {
+        req.headers_mut().insert("x-jam-resume", token.parse()?);
+    }
+    Ok(connect_async(req).await?.0)
+}
+
 async fn send(ws: &mut Ws, v: Value) -> R {
     ws.send(Message::text(v.to_string())).await?;
     Ok(())
@@ -109,10 +118,20 @@ async fn http_get(path: &str) -> R<String> {
 }
 
 async fn stats() -> R<Value> {
-    let r = http_get("/stats").await?;
-    check(r.starts_with("HTTP/1.1 200"), &r)?;
-    let (start, end) = (r.find('{').ok_or("no json")?, r.rfind('}').ok_or("no json")?);
-    Ok(serde_json::from_str(&r[start..=end])?)
+    // /stats reuses snapshots for 20 seconds, even across joins and leaves.
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    for _ in 0..2 {
+        let r = http_get("/stats").await?;
+        check(r.starts_with("HTTP/1.1 200"), &r)?;
+        let (start, end) = (r.find('{').ok_or("no json")?, r.rfind('}').ok_or("no json")?);
+        let snapshot: Value = serde_json::from_str(&r[start..=end])?;
+        let at = snapshot["now"].as_u64().ok_or("no stats timestamp")?;
+        if at >= since {
+            return Ok(snapshot);
+        }
+        tokio::time::sleep(Duration::from_millis(20_100u64.saturating_sub(since - at))).await;
+    }
+    Err("stale stats after cache expiry".into())
 }
 
 macro_rules! step {
@@ -158,6 +177,7 @@ async fn main() -> R {
         let w = expect(&mut a, "welcome").await?;
         check(w["you"].is_string() && w["you"] == w["host"], "creator is host")?;
         check(w["control"] == false, "control starts off")?;
+        check(w["party"] == true && w["edit"] == false, "collaboration supported but off")?;
         check(w["queue"] == true, "guests may add songs by default")?;
         check(w["members"] == json!([{ "id": w["you"], "name": "Alice" }]), &format!("members/name cleaned: {w}"))?;
         check(w["state"].is_null() && w["tick"].is_null(), "no state yet")?;
@@ -172,17 +192,25 @@ async fn main() -> R {
         expect_close(&mut ws, 4009).await
     }.await);
 
+    let revision = "99bf7124-3641-4cca-8be4-b1e2c920d531";
     let state = json!({
-        "t": "state", "queue": [{ "id": "aaaaaaaaaaa" }, { "id": "bbbbbbbbbbb" }], "index": 0,
+        "t": "state", "revision": revision, "queue": [{ "id": "aaaaaaaaaaa" }, { "id": "bbbbbbbbbbb" }], "index": 0,
         "by": { "aaaaaaaaaaa": "Alice" }, "vid": "aaaaaaaaaaa", "pos": 1000, "playing": true
     });
-    step!("host sends state alone", send(&mut a, state.clone()).await);
+    step!("host sends state alone", async {
+        send(&mut a, state.clone()).await?;
+        // A new connection can reach the room before the previous socket's
+        // write. Wait for the worker (not the runtime's literal ping handler).
+        send(&mut a, json!({"t":"ping", "c":1})).await?;
+        expect(&mut a, "pong").await.map(|_| ())
+    }.await);
 
     // Lowercase code also tests case-insensitivity; empty name -> Guest.
     let mut b = step!("guest joins", connect(&code.to_lowercase(), false, "").await);
     let b_id = step!("late joiner gets stored state", async {
         let w = expect(&mut b, "welcome").await?;
         check(w["host"] == a_id, "host is A")?;
+        check(w["state"]["revision"] == revision, "stored revision")?;
         check(w["members"].as_array().map(Vec::len) == Some(2), "2 members")?;
         check(w["members"][1]["name"] == "Guest", "empty name -> Guest")?;
         check(w["state"]["queue"] == state["queue"] && w["state"]["ts"].is_number(), &format!("state: {}", w["state"]))?;
@@ -251,9 +279,14 @@ async fn main() -> R {
         check(r["cmd"]["track"]["thumbs"] == json!([{ "url": "https://i.ytimg.com/vi/x/a.jpg" }]), &r.to_string())
     }.await);
 
+    let playnow = json!({ "k": "playnow", "track": { "id": "ccccccccccc" } });
+    let playing = json!({ "k": "playing", "on": false });
+    let move_row = json!({ "k": "edit", "revision": revision, "op": "move", "from": 0, "gap": 2 });
     step!("gated req denied while control off", async {
-        send(&mut b, json!({ "t": "req", "cmd": { "k": "skip" } })).await?;
-        expect_error(&mut b, "denied").await?;
+        for cmd in [json!({ "k": "skip" }), playing.clone(), playnow.clone()] {
+            send(&mut b, json!({ "t": "req", "cmd": cmd })).await?;
+            expect_error(&mut b, "denied").await?;
+        }
         expect_none(&mut a, "req").await
     }.await);
 
@@ -269,11 +302,15 @@ async fn main() -> R {
     }.await);
 
     step!("queue off: guest add denied, control still on", async {
-        send(&mut a, json!({ "t": "control", "on": true, "queue": false })).await?;
+        send(&mut a, json!({ "t": "control", "on": true, "queue": false, "edit": true })).await?;
         for ws in [&mut a, &mut b, &mut c] {
             let m = expect(ws, "control").await?;
-            check(m["on"] == true && m["queue"] == false, &m.to_string())?;
+            check(m["on"] == true && m["queue"] == false && m["edit"] == false, &m.to_string())?;
         }
+        send(&mut c, json!({ "t": "req", "cmd": playing })).await?;
+        check(expect(&mut a, "req").await?["cmd"] == playing, "playing only needs control")?;
+        send(&mut c, json!({ "t": "req", "cmd": playnow })).await?;
+        expect_error(&mut c, "denied").await?;
         send(&mut b, json!({ "t": "req", "cmd": { "k": "add", "track": { "id": "ddddddddddd" } } })).await?;
         expect_error(&mut b, "denied").await?;
         expect_none(&mut a, "req").await?;
@@ -309,13 +346,71 @@ async fn main() -> R {
         expect(&mut b, "pong").await.map(|_| ())
     }.await);
 
-    step!("host leaves -> earliest member promoted", async {
+    let collaborate = json!({ "t": "control", "on": true, "queue": true, "edit": true });
+    step!("playnow allowed, editing requires separate opt-in", async {
+        send(&mut c, json!({ "t": "req", "cmd": playnow })).await?;
+        check(expect(&mut a, "req").await?["cmd"] == playnow, "playnow forwarded")?;
+        send(&mut c, json!({ "t": "req", "cmd": move_row })).await?;
+        expect_error(&mut c, "denied").await?;
+        send(&mut a, collaborate.clone()).await?;
+        for ws in [&mut a, &mut b, &mut c] {
+            check(expect(ws, "control").await? == collaborate, "editing enabled")?;
+        }
+        for cmd in [
+            move_row.clone(),
+            json!({ "k": "edit", "revision": revision, "op": "remove", "rows": [1] }),
+            json!({ "k": "edit", "revision": revision, "op": "append", "tracks": state["queue"] }),
+            json!({ "k": "edit", "revision": revision, "op": "shuffle" }),
+            json!({ "k": "edit", "revision": revision, "op": "clear" }),
+        ] {
+            send(&mut b, json!({ "t": "req", "cmd": cmd })).await?;
+            let r = expect(&mut a, "req").await?;
+            check(r["from"] == b_id && r["cmd"] == cmd, &r.to_string())?;
+        }
+        R::Ok(())
+    }.await);
+
+    step!("only host can reject, only requester sees the error", async {
+        send(&mut c, json!({ "t": "reject", "to": b_id, "reason": "stale" })).await?;
+        expect_error(&mut c, "denied").await?;
+        send(&mut a, json!({ "t": "reject", "to": b_id, "reason": "other" })).await?;
+        expect_error(&mut a, "bad").await?;
+        for reason in ["stale", "unavailable"] {
+            send(&mut a, json!({ "t": "reject", "to": b_id, "reason": reason })).await?;
+            let e = expect(&mut b, "error").await?;
+            check(e == json!({ "t": "error", "code": reason }), &e.to_string())?;
+        }
+        expect_none(&mut c, "error").await?;
+        expect_none(&mut a, "error").await
+    }.await);
+
+    step!("legacy control clears editing; new guests see the current setting", async {
+        send(&mut a, json!({ "t": "control", "on": true })).await?;
+        for ws in [&mut a, &mut b, &mut c] {
+            check(expect(ws, "control").await?["edit"] == false, "legacy control clears edit")?;
+        }
+        send(&mut a, collaborate.clone()).await?;
+        expect(&mut a, "control").await?;
+        let mut d = connect(&code, false, "Dee").await?;
+        check(expect(&mut d, "welcome").await?["edit"] == true, "welcome includes edit")?;
+        send(&mut d, json!({ "t": "bye" })).await?;
+        expect_close(&mut d, 1000).await?;
+        for ws in [&mut a, &mut b, &mut c] {
+            check(expect(ws, "members").await?["edit"] == true, "join keeps edit")?;
+            check(expect(ws, "members").await?["edit"] == true, "guest departure keeps edit")?;
+        }
+        R::Ok(())
+    }.await);
+
+    step!("host leaves -> earliest member promoted, editing off", async {
         a.close(None).await?;
         for ws in [&mut b, &mut c] {
             let m = expect(ws, "members").await?;
             check(m["host"] == b_id && m["members"].as_array().map(Vec::len) == Some(2), &m.to_string())?;
+            check(m["edit"] == false, "promotion clears edit")?;
         }
-        Ok::<_, Box<dyn std::error::Error>>(())
+        send(&mut c, json!({ "t": "req", "cmd": move_row })).await?;
+        expect_error(&mut c, "denied").await
     }.await);
 
     step!("end -> ended for everyone, room gone", async {
@@ -334,12 +429,133 @@ async fn main() -> R {
         let code = new_code();
         let mut ws = connect(&code, true, "Dee").await?;
         expect(&mut ws, "welcome").await?;
+        send(&mut ws, collaborate).await?;
+        check(expect(&mut ws, "control").await?["edit"] == true, "editing enabled")?;
         send(&mut ws, json!({ "t": "bye" })).await?;
         expect_close(&mut ws, 1000).await?;
         let mut again = connect(&code, false, "Eve").await?;
         let w = expect(&mut again, "welcome").await?;
         check(w["you"] == w["host"] && w["members"].as_array().map(Vec::len) == Some(1), &w.to_string())?;
+        check(w["edit"] == false, "returning host must opt in again")?;
         send(&mut again, json!({ "t": "end" })).await
+    }.await);
+
+    step!("direct links require opt-in and only connect guests to their host", async {
+        let room = new_code();
+        let direct = |create| connect_async(format!("{}/jam/{room}?create={create}&p2p=1&v=1", base()));
+        let mut h = direct(1).await?.0;
+        let host = expect(&mut h, "welcome").await?["you"].clone();
+        let mut g = direct(0).await?.0;
+        let w = expect(&mut g, "welcome").await?;
+        check(w["members"][0]["p2p"] == true, "direct host advertised")?;
+        let guest = &w["you"];
+        let mut other = direct(0).await?.0;
+        let other_id = expect(&mut other, "welcome").await?["you"].clone();
+        let mut legacy = connect(&room, false, "Legacy").await?;
+        let legacy_id = expect(&mut legacy, "welcome").await?["you"].clone();
+        let signal = |to: &Value, kind: &str| {
+            let connection = &w["members"][usize::from(to == guest)]["connection"];
+            json!({"t":"signal", "kind":kind, "to":to, "connection":connection, "generation":w["generation"], "sdp":"test", "from":"fake"})
+        };
+        let mut stale = signal(guest, "offer");
+        stale["connection"] = 0.into();
+        send(&mut h, stale).await?;
+        expect_none(&mut g, "signal").await?;
+        send(&mut h, signal(guest, "offer")).await?;
+        let offer = expect(&mut g, "signal").await?;
+        check(offer["from"] == host && offer["connection"] == w["members"][0]["connection"], "sender set by relay")?;
+        send(&mut g, signal(&host, "answer")).await?;
+        check(expect(&mut h, "signal").await?["from"] == *guest, "answer delivered")?;
+        send(&mut g, signal(&other_id, "answer")).await?;
+        expect_error(&mut g, "denied").await?;
+        send(&mut h, signal(&legacy_id, "offer")).await?;
+        expect_error(&mut h, "denied").await?;
+        send(&mut g, signal(&host, "offer")).await?;
+        expect_error(&mut g, "bad").await?;
+        expect_none(&mut other, "signal").await?;
+        let mut retry = json!({"t":"req", "host":host, "requestId":1, "cmd":{"k":"add", "track":{"id":"aaaaaaaaaaa"}}});
+        send(&mut g, retry.clone()).await?;
+        check(expect(&mut h, "req").await?["requestId"] == 1, "request ID preserved")?;
+        retry["host"] = other_id;
+        send(&mut g, retry).await?;
+        expect_error(&mut g, "stale").await?;
+        send(&mut g, json!({"t":"transfer", "to":guest})).await?;
+        expect_error(&mut g, "denied").await?;
+        send(&mut h, json!({"t":"transfer", "to":"gone"})).await?;
+        expect_error(&mut h, "unavailable").await?;
+        send(&mut h, json!({"t":"control", "on":true, "edit":true})).await?;
+        expect(&mut h, "control").await?;
+        expect(&mut g, "control").await?;
+        send(&mut h, json!({"t":"transfer", "to":guest})).await?;
+        for ws in [&mut h, &mut g] {
+            let m = expect(ws, "members").await?;
+            check(m["host"] == *guest && m["edit"] == false && m["generation"] != w["generation"], "new host and generation")?;
+        }
+        send(&mut h, json!({"t":"end"})).await?;
+        expect_error(&mut h, "denied").await?;
+        send(&mut g, json!({"t":"signal", "generation":w["generation"], "to":host, "kind":"offer", "sdp":"old"})).await?;
+        expect_error(&mut g, "stale").await?;
+        send(&mut g, json!({"t":"end"})).await
+    }.await);
+
+    step!("guest resume replaces the old socket and bye invalidates the token", async {
+        let room = new_code();
+        let mut h = connect(&room, true, "Host").await?;
+        let host = expect(&mut h, "welcome").await?;
+        let mut g = connect_async(format!("{}/jam/{room}?create=0&v=1&resume=1", base())).await?.0;
+        let w = expect(&mut g, "welcome").await?;
+        let token = w["resumeToken"].as_str().ok_or("missing guest token")?;
+        check(!expect(&mut h, "members").await?.to_string().contains(token), "guest token is private")?;
+        let mut back = reconnect(&room, Some(token)).await?;
+        let resumed = expect(&mut back, "welcome").await?;
+        check(resumed["you"] == w["you"] && resumed["generation"] == host["generation"], "same guest, same host")?;
+        let rotated = resumed["resumeToken"].as_str().ok_or("missing rotated token")?;
+        check(rotated != token, "rotated guest token")?;
+        expect_close(&mut g, 4000).await?;
+        check(expect(&mut h, "members").await?["members"].as_array().unwrap().len() == 2, "no duplicate guest")?;
+        send(&mut back, json!({"t":"bye"})).await?;
+        expect_close(&mut back, 1000).await?;
+        expect(&mut h, "members").await?;
+        let mut replay = reconnect(&room, Some(rotated)).await?;
+        expect_error(&mut replay, "expired").await?;
+        send(&mut h, json!({"t":"end"})).await?;
+        expect(&mut h, "ended").await?;
+        R::Ok(())
+    }.await);
+
+    step!("private single-use credentials, host grace and promotion", async {
+        let room = new_code();
+        let mut h = reconnect(&room, None).await?;
+        let w = expect(&mut h, "welcome").await?;
+        let token = w["resumeToken"].as_str().ok_or("missing token")?;
+        let mut g = connect(&room, false, "Guest").await?;
+        let welcome = expect(&mut g, "welcome").await?;
+        check(!welcome.to_string().contains(token), "token in public welcome")?;
+        send(&mut h, json!({"t":"control","on":true,"edit":true})).await?;
+        expect(&mut g, "control").await?;
+        h.close(None).await?;
+        let waiting = expect(&mut g, "members").await?;
+        check(waiting["host"] == w["you"] && !waiting.to_string().contains(token), "host reserved")?;
+        send(&mut g, json!({"t":"req", "cmd":{"k":"skip"}})).await?;
+        expect_error(&mut g, "unavailable").await?;
+        let mut invalid = reconnect(&room, Some("wrong")).await?;
+        expect_error(&mut invalid, "expired").await?;
+        let mut back = reconnect(&room, Some(token)).await?;
+        let resumed = expect(&mut back, "welcome").await?;
+        check(resumed["you"] == w["you"] && resumed["edit"] == true && resumed["generation"] != w["generation"], "resumed as host")?;
+        check(resumed["resumeToken"] != token, "rotated")?;
+        check(resumed["members"][0]["id"] == w["you"], "original join order restored")?;
+        expect(&mut g, "members").await?;
+        let mut replay = reconnect(&room, Some(token)).await?;
+        expect_error(&mut replay, "expired").await?;
+        back.close(None).await?;
+        expect(&mut g, "members").await?;
+        let Some(Message::Text(text)) = next_frame(&mut g, 25_000).await else { return Err("no promotion".into()) };
+        let m: Value = serde_json::from_str(&text)?;
+        check(m["t"] == "members" && m["host"] == welcome["you"] && m["edit"] == false, "promotion after grace")?;
+        send(&mut g, json!({"t":"end"})).await?;
+        expect(&mut g, "ended").await?;
+        R::Ok(())
     }.await);
 
     step!("rate limit", async {
@@ -349,7 +565,11 @@ async fn main() -> R {
             send(&mut ws, json!({ "t": "ping", "c": i })).await?;
         }
         expect_error(&mut ws, "rate").await?;
-        send(&mut ws, json!({ "t": "end" })).await
+        // Wait for a token and a confirmed close before taking the stats baseline.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        send(&mut ws, json!({ "t": "end" })).await?;
+        expect(&mut ws, "ended").await?;
+        expect_close(&mut ws, 1000).await
     }.await);
 
     if base().starts_with("ws://") {
@@ -360,9 +580,8 @@ async fn main() -> R {
             expect(&mut h, "welcome").await?;
             let mut g = connect(&code, false, "Guest").await?;
             expect(&mut g, "welcome").await?;
-            let raw = http_get("/stats").await?;
-            check(!raw.contains(&code), "stats must not leak room codes")?;
             let mid = stats().await?;
+            check(!mid.to_string().contains(&code), "stats must not leak room codes")?;
             let d = |s: &Value, k: &str| s["totals"][k].as_i64().unwrap_or(0);
             check(d(&mid, "rooms_created") == d(&before, "rooms_created") + 1, &mid.to_string())?;
             check(d(&mid, "guest_joins") == d(&before, "guest_joins") + 1, &mid.to_string())?;
