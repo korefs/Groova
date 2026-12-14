@@ -23,11 +23,12 @@
     <div id="invite" hidden>
       <code></code>
       <a>Open in ytm-rs</a>
-      <p>On macOS, or if the app doesn’t open, enter this code under <strong>Listen together</strong>. Everyone needs a build connected to jam.axurion.co.</p>
+      <p>On macOS, or if the app doesn’t open, enter this code under <strong>Listen together</strong>. Everyone needs a build connected to <strong id="relay"></strong>.</p>
     </div>
     <p id="invalid">Ask the host for a link with a six-character room code.</p>
   </main>
   <script>
+    document.querySelector('#relay').textContent = location.host;
     const code = location.hash.slice(1).toUpperCase();
     if (/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code)) {
       document.querySelector('code').textContent = code;

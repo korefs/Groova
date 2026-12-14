@@ -58,6 +58,16 @@ npx wrangler deploy
 
 The worker comes up at `https://ytm-rs-jam.<your-subdomain>.workers.dev`.
 
+### Isolated Cloudflare test relay
+
+`ytm-rs-jam-test` serves `jam-test.axurion.co`. Its Room and Stats SQLite namespaces
+were provisioned with the Workers Versions API's declarative exports, separately from
+production. Use `npx wrangler deploy --env test --dry-run` to check the build.
+
+Launch **every** client with `YTM_JAM_SERVER=wss://jam-test.axurion.co` and share the
+six-character code instead of the app's production invite URL. Run the integration
+suite from `server/` with `JAM_URL=wss://jam-test.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
+
 ## Develop and test
 
 ```sh
