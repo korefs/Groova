@@ -1,12 +1,9 @@
 name: Tests
 
-# Runs the tests and clippy on every pull request and on main, on Windows and Linux.
-# Not for changes only to the README and its screenshots, which the code doesn't use.
+# Release and promotion workflows call these checks before publishing.
 on:
+  workflow_call:
   pull_request:
-    paths-ignore: [README.md, docs/readme/**]
-  push:
-    branches: [main]
     paths-ignore: [README.md, docs/readme/**]
   workflow_dispatch:
 

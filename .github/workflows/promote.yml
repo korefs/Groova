@@ -10,7 +10,13 @@ permissions:
 concurrency: groova-stable
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   promote:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
