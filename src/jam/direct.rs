@@ -1,4 +1,4 @@
-//! Optional host-to-guest data channels. WebSocket membership is authoritative:
+//! Automatic host-to-guest data channels. WebSocket membership is authoritative:
 //! each socket gets a fresh connection number, even when resuming a member ID.
 //! The relay keeps snapshots for recovery; confirmed links carry routine ticks.
 

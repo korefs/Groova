@@ -251,7 +251,7 @@ This build connects to `wss://jam.axurion.co` by default. Use the same relay on 
 
 With **Guests can edit the jam’s queue** on, a guest can open a playlist or album, choose **Set jam playlist** and confirm. This replaces the room’s queue, not anyone’s saved playlist. The host can also hand the jam to another listener. Only the shared part of the queue goes with it.
 
-**Allow direct connections (P2P)** is off by default. When both sides opt in, the host and guest can exchange commands and playback updates directly over WebRTC, which may reveal their IP addresses to each other. The relay still handles membership and keeps a copy of the shared playback state. If a direct connection fails, the jam continues through the relay.
+**Direct connections (P2P)** are automatic when you start or join a jam. The host and each guest try to exchange commands and playback updates over WebRTC, which may reveal their IP addresses to each other. There is no P2P switch. The relay handles membership and saves shared playback state. With a proxy, an incompatible peer or a failed direct connection, the jam uses the relay.
 
 ## Notes
 

@@ -98,7 +98,6 @@ pub struct Session {
     code_input: String,
     /// The name others see (saved); empty: the account's name.
     pub name: String,
-    pub p2p: bool,
     direct: usize,
     error: Option<String>,
 
@@ -204,7 +203,7 @@ fn my_name(app: &App) -> String {
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
-    app.jam = Session { created, code_input, name, p2p: app.jam.p2p, queue: true, load_ms: 800, ..Default::default() };
+    app.jam = Session { created, code_input, name, queue: true, load_ms: 800, ..Default::default() };
 }
 
 pub fn start(app: &mut App) {
@@ -214,7 +213,7 @@ pub fn start(app: &mut App) {
 fn start_with(app: &mut App, code: String) {
     leave(app);
     fresh(app, true);
-    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam.p2p, app.jam_server.effective()));
+    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam_server.effective()));
     // Guests get the host's exact upload: a song version standing in for a music video
     // goes back to the video, from the same point.
     app.play_listed_upload();
@@ -234,7 +233,7 @@ pub fn join(app: &mut App, code: &str) {
     app.left_from = None;
     fresh(app, false);
     discard_local_requests(app);
-    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam.p2p, app.jam_server.effective()));
+    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam_server.effective()));
     app.play_listed_upload();
 }
 
@@ -1234,9 +1233,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         divider(ui);
         super::pages::jam_server(app, ui);
         divider(ui);
-        setting_row(ui, crate::tr!("jam-direct"), Some(crate::tr!("jam-direct-desc")), |ui| {
-            toggle(ui, &mut app.jam.p2p, crate::tr!("jam-direct"));
-        });
+        ui.add_space(10.0);
+        dim(ui, crate::tr!("jam-direct-desc"));
+        ui.add_space(10.0);
         divider(ui);
         setting_row(ui, crate::tr!("jam-host-session"), Some(crate::tr!("jam-host-desc")), |ui| {
             if pill(ui, crate::tr!("jam-start-button"), Some(icon::USERS), true).clicked() {
@@ -1304,7 +1303,7 @@ fn room(app: &mut App, ui: &mut Ui) {
                 super::widgets::loader(ui);
                 dim(ui, s);
             });
-        } else if app.jam.p2p {
+        } else if app.jam.members.len() > 1 {
             if app.jam.direct == 0 {
                 dim(ui, crate::tr!("jam-relay"));
             } else {

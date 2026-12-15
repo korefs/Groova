@@ -179,16 +179,16 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
   `welcome` and `members` include a `generation` counter. It changes on transfer,
   promotion or host reconnection. Include it on messages to reject stale operations.
 
-### Optional direct links
+### Automatic direct links
 
-Both sides must enable direct connections **before joining** (`p2p=1`). This can expose
-IP addresses to the other peer and STUN provider. The desktop client defaults to off and
-uses only the relay with a proxy. Set `YTM_JAM_STUN` to override `stun:stun.l.google.com:19302`
+The desktop client automatically requests direct connections (`p2p=1`) when creating
+or joining a room, with no user toggle. This can expose IP addresses to the other peer
+and STUN provider. With a proxy, the client only uses the relay (`p2p=0`). Set `YTM_JAM_STUN` to override `stun:stun.l.google.com:19302`
 or to an empty string for local candidates only. There is no TURN dependency; if the
 network blocks direct connectivity, WebSocket playback and queue controls still work.
 
 - The relay advertises `p2p: true` and a per-socket `connection` number. The host offers
-  one reliable ordered `jam-v1` WebRTC DataChannel per consenting guest. Send
+  one reliable ordered `jam-v1` WebRTC DataChannel per compatible guest. Send
   `signal {to, connection, generation, kind, sdp}` with `kind` `offer` (host) or `answer`
   (guest) and the recipient's `connection` number. The relay supplies `from`, replaces
   `connection` with the sender's number and forwards the SDP with gathered ICE candidates

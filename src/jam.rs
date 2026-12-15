@@ -302,11 +302,11 @@ impl Jam {
     }
 
     /// Connect to room `code`: `create` starts it (we're the host), otherwise join.
-    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String, p2p: bool, server: &str) -> Jam {
+    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String, server: &str) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { server: server.to_owned(), code: code.clone(), create, name, p2p: p2p && !crate::proxy::in_use(), resume_token: None, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn { server: server.to_owned(), code: code.clone(), create, name, resume_token: None, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
         backend.spawn(task.run(out_rx));
         Jam { code, out: out_tx, events: ev_rx }
     }
@@ -553,7 +553,6 @@ struct Conn {
     code: String,
     create: bool,
     name: String,
-    p2p: bool,
     resume_token: Option<String>,
     events: Sender<Event>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -620,9 +619,11 @@ impl Conn {
     }
 
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
+        // Never bypass the configured proxy with direct UDP, including on reconnect.
+        let p2p = !crate::proxy::in_use();
         let base = &self.server;
         let create = if self.create { "1" } else { "0" };
-        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("first", "1"), ("p2p", if self.p2p { "1" } else { "0" })]);
+        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("first", "1"), ("p2p", if p2p { "1" } else { "0" })]);
         // Through the proxy setting, like everything else.
         let connect = async {
             let u = url?;
@@ -650,7 +651,7 @@ impl Conn {
         let mut pings_left = 0u32;
         let mut best_rtt = i64::MAX;
         let mut last_rx = Instant::now();
-        let mut direct = direct::Links::new(self.p2p);
+        let mut direct = direct::Links::new(p2p);
         loop {
             tokio::select! {
                 msg = out.recv() => match msg {

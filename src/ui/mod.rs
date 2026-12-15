@@ -1749,7 +1749,6 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
-        app.jam.p2p = get("jam_p2p").is_some_and(|v| v == "1");
         app.jam_server = jam::ServerSetting::load(get("jam_server"));
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
@@ -3133,7 +3132,6 @@ impl App {
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
-        storage.set_string("jam_p2p", b(self.jam.p2p));
         storage.set_string("jam_server", self.jam_server.saved.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
