@@ -2153,7 +2153,8 @@ mod tests {
         assert_eq!(p.name, "Groova");
         assert!(p.background.mode == BgMode::Solid && p.app.page_bg == PageBg::Solid);
         assert_eq!(p.background.solid, "#101012");
-        assert_eq!(p.app.card_color, "#1a1a1d");
+        assert!(p.app.card_color.is_empty());
+        assert_eq!((p.app.card_fill, p.app.card_stroke), (0.0, 0.0));
         assert_eq!(p.accent(crate::theme::RED), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.accent(Color32::WHITE), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.chrome.progress_color, "#ff95c0");

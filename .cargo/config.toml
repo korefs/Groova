@@ -1,0 +1,3 @@
+# macOS uses the executable's filename for the Dock label outside an app bundle.
+[target.'cfg(target_os = "macos")']
+runner = "macos/run.sh"
