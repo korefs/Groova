@@ -1,5 +1,6 @@
 import page from './index.html';
 import cover from './cover.svg';
+import poster from './groova-poster.webp';
 import icon from '../../assets/icon/groova.svg';
 import badge from '../../site/badge/classic.png';
 import inter from './inter.woff2';
@@ -10,6 +11,7 @@ import { videoResponse } from './video.mjs';
 
 const files = new Map([
   ['/music/cover.svg', [cover, 'image/svg+xml']],
+  ['/music/groova-poster.webp', [poster, 'image/webp']],
   ['/music/groova.svg', [icon, 'image/svg+xml']],
   ['/music/classic.png', [badge, 'image/png']],
   ['/music/inter.woff2', [inter, 'font/woff2']],
@@ -17,7 +19,7 @@ const files = new Map([
 ]);
 
 const headers = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };

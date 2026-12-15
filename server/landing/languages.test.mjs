@@ -18,6 +18,20 @@ test('browser language preferences respect weights, regions and explicit links',
 });
 
 for (const [code, text] of Object.entries(languages)) {
+  test(`${code}: on-demand video with native controls`, () => {
+    const html = render(page, null, code);
+    const player = html.match(/<video\b[^>]*>/)?.[0];
+    assert.ok(player);
+    assert.match(player, /\bcontrols\b/);
+    assert.match(player, /\bplaysinline\b/);
+    assert.match(player, /preload="none"/);
+    assert.match(player, /poster="\/music\/groova-poster\.webp"/);
+    assert.match(player, /src="\/music\/groova\.mp4"/);
+    assert.doesNotMatch(html, /\bautoplay\b|as="video"/i);
+    assert.ok(html.includes(`id="video-title">${text.video}</h2>`));
+    assert.match(player, /aria-labelledby="video-title"/);
+  });
+
   test(`${code}: translated page, help, downloads and fallback`, () => {
     assert.deepEqual(Object.keys(text).sort(), Object.keys(languages.pt).sort());
     const html = render(page, null, code);

@@ -36,7 +36,10 @@
     nav a:hover{background:#242427;border-color:#666}
     .link:hover,button:hover,.version:hover{color:var(--green)}
     .hero{display:grid;grid-template-columns:52% 48%;align-items:center;padding:clamp(52px,7vw,92px) 0 clamp(56px,6.6vw,86px)}
-    .version{width:fit-content;gap:8px;font-size:13px;font-weight:550;letter-spacing:.01em;color:#d4d4d7}
+    .intro{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px;font-size:13px;font-weight:550}
+    .intro .link{color:var(--green);gap:5px}
+    .intro .link:hover{text-decoration:underline;text-underline-offset:4px}
+    .version{gap:8px;letter-spacing:.01em;color:#d4d4d7}
     .version:before{content:'';background:var(--green);width:7px;height:7px;border-radius:50%;box-shadow:0 0 12px #bcfb5580}
     .version span{color:var(--soft);font-size:12px;padding-left:9px;border-left:1px solid #47474a;line-height:1.1}
     h1{font-size:clamp(58px,7.3vw,94px);line-height:1.01;font-weight:790;letter-spacing:-.066em;margin:24px 0}
@@ -69,6 +72,14 @@
     .meta{margin-top:17px}
     .meta .link{flex:none}
     .meta svg,footer svg{width:15px;height:15px}
+    .demo{display:grid;grid-template-columns:1fr 60%;align-items:center;gap:5%;border-top:1px solid var(--line);margin-top:54px;padding-top:54px}
+    .demo small{display:flex;align-items:center;gap:8px;color:var(--green);font-size:13px;font-weight:550}
+    .demo small svg{color:#ff96bf;width:28px;height:20px}
+    .demo h2{margin:12px 0 8px;font-size:clamp(28px,3vw,38px);line-height:1.15}
+    .demo p{max-width:36ch;color:var(--soft)}
+    video{display:block;width:100%;min-width:0;height:auto;aspect-ratio:16/9;border-radius:17px;background:#090909;box-shadow:0 0 0 1px #363638}
+    video:focus-visible{outline:2px solid var(--green);outline-offset:5px}
+    @media(max-width:800px){.demo{grid-template-columns:1fr;gap:20px;margin-top:30px;padding-top:30px}.demo p{max-width:none}}
     footer{margin-top:54px;padding:24px 0 29px;border-top:1px solid var(--line)}
     footer div{display:flex;gap:24px}
     dialog{background:#1b1b1f;border:1px solid #414146;color:inherit;max-width:min(460px,90%);border-radius:22px;padding:28px;box-shadow:0 20px 80px #0009}
@@ -123,7 +134,10 @@
     <main>
       <section class="hero">
         <div>
-          <a class="version" href="{{release}}">Groova<span>{{version}}</span></a>
+          <div class="intro">
+            <a class="version" href="{{release}}">Groova<span>{{version}}</span></a>
+            <a class="link" href="#video"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 3 17 10 5 17Z"/></svg>{{watch}}</a>
+          </div>
           <h1>{{play}}<em>{{together}}</em></h1>
           <p class="lead">{{lead}}</p>
         </div>
@@ -150,6 +164,16 @@
           </a>
         </div>
         <div class="meta"><p>{{portable}}</p><a class="link" id="checksums" href="{{checksums}}">{{verify}} <svg aria-hidden="true"><use href="#external"/></svg></a></div>
+      </section>
+      <section class="demo" id="video" aria-labelledby="video-title">
+        <div>
+          <small id="video-info"><svg aria-hidden="true" viewBox="0 0 28 20"><path d="M2 9v2m4-5v8m4-11v14m4-10v6m4-12v18m4-14v10m4-7v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>{{videoLanguage}} · 0:32</small>
+          <h2 id="video-title">{{video}}</h2>
+          <p id="video-summary">{{videoSummary}}</p>
+        </div>
+        <video controls playsinline preload="none" poster="/music/groova-poster.webp" src="/music/groova.mp4" width="960" height="540" aria-labelledby="video-title" aria-describedby="video-info video-summary">
+          <a href="/music/groova.mp4">{{watch}} (MP4)</a>
+        </video>
       </section>
     </main>
     <footer><span>Groova · {{footer}}</span><div><a class="link" href="https://github.com/korefs/Groova#readme">{{source}} <svg aria-hidden="true"><use href="#external"/></svg></a></div></footer>
