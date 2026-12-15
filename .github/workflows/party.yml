@@ -1,16 +1,24 @@
 name: Groova builds
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
   workflow_dispatch:
-  push:
-    tags: ['groova-*']
+    inputs:
+      tag:
+        description: Existing Groova release tag to retry (leave blank for artifacts only)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 env:
   YTM_PARTY_BUILD: '1'
-  YTM_VERSION: 0.1.0
+  RELEASE_TAG: ${{ inputs.tag }}
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
 
@@ -39,6 +47,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+      - name: Read and verify the version from the tagged source
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version =' Cargo.toml | cut -d'"' -f2)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" == "groova-$version" ]]
+          echo "YTM_VERSION=$version" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -73,7 +89,7 @@ jobs:
           compression-level: 0
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/groova-')
+    if: inputs.tag != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -86,7 +102,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum *.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Groova $YTM_VERSION" \
-            --notes 'Groova brings a new cat icon, an optional lime and pink theme, and listening rooms at jam.groova.cc. Extract into a writable folder and open Groova. Preserve your data folder when upgrading. Direct WebRTC connections can reveal your IP address to the other peer. The relay takes over with a proxy or connection failure. No Windows Authenticode or Apple Developer ID / notarization. Apple Silicon uses an ad hoc signature. Updates are manual. Source and credits: https://github.com/korefs/Groova'
+          version=${RELEASE_TAG#groova-}
+          files=(Groova-"$version"-{windows-x64,macos-apple-silicon,macos-intel}.zip)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "Groova $version"

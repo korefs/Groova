@@ -1,11 +1,11 @@
-# Contributing to ytm-rs
+# Contributing to Groova
 
 Thanks for helping out! Bug reports, ideas, fixes, features and translations are all welcome.
 
 ## Issues and questions
 
-- **Bugs and ideas:** [open an issue](https://github.com/grapedjuice/ytm-rs/issues/new/choose) with the bug report or feature request form. For a bug, say what you did, what you expected and what happened, plus your OS and the app's version. A screenshot, clip or log helps a lot.
-- **Questions:** not sure something is a bug, or want to show your setup? Use [Discussions](https://github.com/grapedjuice/ytm-rs/discussions).
+- **Bugs and ideas:** [open an issue](https://github.com/korefs/Groova/issues/new/choose) with the bug report or feature request form. For a bug, say what you did, what you expected and what happened, plus your OS and the app's version. A screenshot, clip or log helps a lot.
+- **Questions:** check the [setup guide](README.md#install) and existing issues first.
 - Search the open issues first: your bug or idea may already be there.
 
 ## Before you start on code
@@ -18,7 +18,7 @@ Thanks for helping out! Bug reports, ideas, fixes, features and translations are
 
 ## Building and checking
 
-See [Building from source](README.md#building-from-source) for what each platform needs. Before you open a pull request, both of these have to pass, as they do in CI:
+See [Building from source](README.md#build-from-source) for what each platform needs. Before you open a pull request, both of these have to pass, as they do in CI:
 
 ```sh
 cargo clippy --locked --all-targets -- -D warnings
@@ -41,23 +41,31 @@ Your own builds have Last.fm off, since the API key isn't in the source. To work
 
 ## Pull requests
 
-- **Title:** what changes for someone using the app, with the area first, for example "Song lists: a click no longer starts a drag". The same goes for commit messages.
+- **Title and commits:** use [Conventional Commits](https://www.conventionalcommits.org/), e.g. `fix(cards): keep subtitles inside the frame` or `feat(rooms): share a queue`. Keep the prefix when squash-merging.
 - **Description:** fill in the [pull request template](.github/pull_request_template.md): what was wrong or missing, what changed and where, and what you checked. Link the issue: "Fixes #13" when the pull request fixes all of it, so it closes when the pull request is merged, or "Refs #13" when it's one part.
 - Reviews may ask for changes. Push them to the same branch, and reply on the comment when it's done.
+
+## Releases
+
+[Release Please](https://github.com/googleapis/release-please) maintains a release PR on `main`. `fix:` bumps the patch, `feat:` the minor, and `!` or a `BREAKING CHANGE:` footer the major. `docs:` and `chore:` alone don't trigger a release. Don't edit version numbers or create tags by hand.
+
+Review and merge the release PR when ready. It updates Cargo.toml, Cargo.lock, the installer, the release manifest, and CHANGELOG.md. The workflow tags `groova-X.Y.Z` and attaches Windows x64, macOS Apple Silicon, and macOS Intel ZIPs plus SHA256SUMS.txt. Versions before 1.0 are GitHub prereleases. The website keeps the previous downloads until the new set is complete.
+
+If packaging fails after the tag is created, run **Groova builds** on `main` with that existing tag to retry. Leave the tag empty for test artifacts without publishing.
 
 ## Labels
 
 Pull requests get a `size:` label from the lines they change and `area:` labels from the files they touch. The Kind checkbox adds `bug` or `enhancement`.
 
-- **`status: needs decision`** means Suko needs to approve a new feature or behavior change before work continues.
+- **`status: needs decision`** means a maintainer needs to approve a new feature or behavior change before work continues.
 - **`status: parked`** means the change is on hold until it fits into a larger plan.
 - **`status: waiting on author`** means a reviewer asked for changes. The label clears when the pull request author pushes an update.
 
-[Issues not sorted yet](https://github.com/grapedjuice/ytm-rs/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/grapedjuice/ytm-rs/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/grapedjuice/ytm-rs/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22)
+[Issues not sorted yet](https://github.com/korefs/Groova/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/korefs/Groova/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/korefs/Groova/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22)
 
 ## Translations
 
-Translations don't need Rust or a build. See [Translating ytm-rs](TRANSLATING.md).
+Translations don't need Rust or a build. See [Translating Groova](TRANSLATING.md).
 
 ## License
 
