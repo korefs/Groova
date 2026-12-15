@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Listen together · Groova</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at top, #273020, #101012 70%); color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center }
+    main { max-width: 27rem }
+    h1 { font-size: clamp(2rem, 8vw, 3rem); line-height: 1.1; margin: .5em 0 }
+    p { color: #ddcfd4 }
+    code { display: block; font-size: clamp(1.7rem, 9vw, 3rem); letter-spacing: .15em; padding: .3em 0; user-select: all }
+    a { display: inline-block; font-weight: 700; padding: .8em 1.6em; border-radius: 2rem; color: #101012; background: #bdfb61; text-decoration: none; margin: 1em 0 }
+    a:hover, a:focus-visible { background: #ff95c0 }
+  </style>
+</head>
+<body>
+  <main>
+    <strong>Groova</strong>
+    <h1>Listen together</h1>
+    <div id="invite" hidden>
+      <code></code>
+      <a>Open in Groova</a>
+      <p>On macOS, or if the app doesn’t open, enter this code under <strong>Listen together</strong>. Everyone needs a build connected to <strong id="relay"></strong>.</p>
+    </div>
+    <p id="invalid">Ask the host for a link with a six-character room code.</p>
+  </main>
+  <script>
+    document.querySelector('#relay').textContent = location.host;
+    const code = location.hash.slice(1).toUpperCase();
+    if (/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code)) {
+      document.querySelector('code').textContent = code;
+      document.querySelector('a').href = 'ytm-rs://jam/' + code;
+      document.querySelector('#invalid').hidden = true;
+      document.querySelector('#invite').hidden = false;
+    }
+  </script>
+</body>
+</html>

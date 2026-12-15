@@ -1,0 +1,57 @@
+<p align="center">
+  <img src="assets/icon/groova.svg" width="120" height="120" alt="Groova — a black cat wearing pink headphones">
+</p>
+
+<h1 align="center">Groova</h1>
+
+<p align="center">
+  A desktop player for YouTube Music. Listen together, share a queue, and take turns picking the next song.
+</p>
+
+<p align="center">
+  <a href="https://groova.cc/">Download Groova</a> ·
+  <a href="https://github.com/korefs/Groova/releases">Releases</a> ·
+  <a href="server/README.md">Host a relay</a>
+</p>
+
+## Listen together
+
+1. Open **Listen together**, start a room, and share the invitation link or six-character code.
+2. Friends join using the same server. Each person plays music from YouTube Music with their own account.
+3. Choose who can add songs, edit the shared queue, or control playback. You can hand the room to another listener without sharing your private queue.
+
+The room queue is temporary. Replacing it with an album or playlist never changes a saved playlist. After 15 minutes without guests, the room closes and local playback continues.
+
+Groova tries a direct WebRTC connection between the host and each guest. **Peers may see each other’s IP addresses.** A relay handles invitations, membership, and recovery. It also carries playback updates when a proxy is active or direct connections fail. Neither WebRTC nor the relay carries audio.
+
+The default relay is `jam.groova.cc`. Change it under **Settings → Advanced → Network**. Room codes are specific to each server.
+
+## Make it yours
+
+The **Classic** app icon is the Groova cat. The default theme is still **ytm-rs**. Choose **Groova** in Themes for charcoal backgrounds, lime controls, and a pink progress bar. Changing your theme does not change your icon.
+
+## Install
+
+[Download the portable ZIP](https://groova.cc/) for Windows x64, macOS Apple Silicon, or macOS Intel. Extract it into a writable folder and open `Groova.exe` or `Groova.app`. Updates are manual. Keep the `data` folder when upgrading.
+
+These builds have no Windows Authenticode signature or Apple Developer ID notarization. Apple Silicon uses an ad hoc signature. Compare your ZIP’s SHA-256 with `SHA256SUMS.txt` on the release page.
+
+## Build from source
+
+Install [Rust](https://rustup.rs/) and the native build tools for your platform (MSVC C++ Build Tools on Windows or Xcode Command Line Tools on macOS).
+
+```sh
+git clone https://github.com/korefs/Groova.git
+cd Groova
+cargo build --locked --release
+```
+
+The internal Cargo target is `ytm-rs` for compatibility. On macOS, run `sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release party` to package `Groova.app`. For Linux dependencies and platform packaging, see the [build workflows](.github/workflows/). Last.fm requires your own `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time.
+
+## License
+
+Groova is distributed under the [GNU General Public License, version 3](LICENSE), without warranty. It is an independent client, not affiliated with YouTube or Google.
+
+## Credits
+
+Groova is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs). Thanks to its authors and contributors for the native player and the original Jam feature. Groova adds collaborative queues, P2P-first synchronization, room recovery, and a new visual identity (December 2026).

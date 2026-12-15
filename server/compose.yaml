@@ -1,0 +1,30 @@
+services:
+  relay:
+    image: node:24.22.3-bookworm
+    entrypoint: ["/usr/local/bin/workerd", "serve", "/srv/jam/relay.capnp"]
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    expose:
+      - "8080"
+    volumes:
+      - /opt/ytm-jam/workerd-1.20261208.1:/usr/local/bin/workerd:ro
+      - /opt/ytm-jam/v6:/srv/jam:ro
+      - /opt/ytm-jam/state:/state:rw
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

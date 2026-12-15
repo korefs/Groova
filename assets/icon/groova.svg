@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Groova — cat with headphones</title>
+  <rect width="512" height="512" rx="115" fill="#bdfb61"/>
+  <g fill="#131416">
+    <path d="M426 97Q429 131 454 134Q429 137 426 171Q423 137 398 134Q423 131 426 97Z"/>
+    <path d="M119 426Q122 446 141 449Q122 452 119 475Q116 452 97 449Q116 446 119 426Z"/>
+    <g transform="rotate(-10 256 260)">
+      <!-- Ears and face -->
+      <path d="M107 247C81 191 96 65 124 59Q141 53 226 135H281Q362 54 382 60C405 66 418 184 398 247L439 282L408 283L439 318L407 316C405 403 342 449 250 449C148 449 100 387 99 322Z"/>
+      <path fill="#ff95c0" d="M129 176Q112 126 130 98Q141 98 184 147ZM323 146Q363 98 376 98Q390 123 380 175Z"/>
+      <!-- Headband -->
+      <g fill="none">
+        <path stroke="#131416" stroke-width="56" d="M83 300C81 56 391 51 410 283"/>
+        <path stroke="#bdfb61" stroke-width="9" stroke-linecap="round" d="M70 274C86 59 384 59 414 258"/>
+      </g>
+      <!-- Closed eyes, nose, cheeks and smile -->
+      <path d="M208 284Q234 320 262 279M325 273Q353 307 378 264" stroke="#fffcee" fill="none" stroke-width="18" stroke-linecap="round"/>
+      <path fill="#fffcee" d="M279 305Q279 297 312 299Q321 302 303 322Q295 330 279 305ZM228 350Q268 361 300 333Q331 357 370 332Q355 405 303 406Q259 407 228 350Z"/>
+      <path fill="#ff95c0" d="M264 391Q297 359 344 382Q311 424 264 391Z"/>
+      <g fill="#ff95c0">
+        <ellipse cx="224" cy="329" rx="23" ry="11"/>
+        <ellipse cx="377" cy="310" rx="19" ry="10"/>
+      </g>
+      <path d="M397 332L457 311M400 350L465 356M397 366L443 387" stroke="#131416" stroke-width="10" stroke-linecap="round"/>
+      <!-- Over-ear cushions with a sparkle on the cup -->
+      <g transform="rotate(-9 115 308)">
+        <rect x="77" y="215" width="104" height="188" rx="49" stroke="#bdfb61" stroke-width="10"/>
+        <rect x="39" y="222" width="105" height="168" rx="50" stroke="#bdfb61" stroke-width="9"/>
+        <ellipse cx="77" cy="304" rx="42" ry="73" fill="#ff95c0" stroke="#131416" stroke-width="9"/>
+        <ellipse cx="75" cy="304" rx="26" ry="53"/>
+        <path fill="#ff95c0" d="M75 268Q78 301 94 304Q78 307 75 340Q72 307 56 304Q72 301 75 268Z"/>
+      </g>
+    </g>
+  </g>
+</svg>
