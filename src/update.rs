@@ -61,7 +61,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 const ALL_RELEASES: &str = "https://api.github.com/repos/korefs/Groova/releases";
-const BY_TAG: &str = "https://api.github.com/repos/korefs/Groova/releases/tags/v";
+const BY_TAG: &str = "https://api.github.com/repos/korefs/Groova/releases/tags/groova-";
 pub const RELEASES: &str = "https://github.com/korefs/Groova/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
