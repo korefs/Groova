@@ -25,6 +25,13 @@ jobs:
           target-branch: develop
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # Release Please only marks numeric versions below 1.0 as prereleases.
+      - name: Keep develop releases in beta before packaging
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
 
   # Tags created with GITHUB_TOKEN don't trigger another push workflow.
   packages:
