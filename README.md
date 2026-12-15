@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://groova.cc/">Download Groova</a> ·
+  <a href="https://groova.cc/en/#video">Watch the demo</a> ·
   <a href="https://github.com/korefs/Groova/releases">Releases</a> ·
   <a href="server/README.md">Host a relay</a>
 </p>
@@ -26,20 +27,14 @@
 ## Listen together
 
 1. Open **Listen together**, start a room, and share the invitation link or six-character code.
-2. Friends join using the same server. Each person plays music from YouTube Music with their own account.
+2. Friends open the invitation, choose **Open in Groova**, then click **Join**. Each listener streams from YouTube Music with their own account.
 3. Choose who can add songs, edit the shared queue, or control playback. You can hand the room to another listener without sharing your private queue.
 
 The room queue is temporary. Replacing it with an album or playlist never changes a saved playlist. After 15 minutes without guests, the room closes and local playback continues.
 
 Groova tries a direct WebRTC connection between the host and each guest. **Peers may see each other’s IP addresses.** A relay handles invitations, membership, and recovery. It also carries playback updates when a proxy is active or direct connections fail. Neither WebRTC nor the relay carries audio.
 
-The default relay is `jam.groova.cc`. Change it under **Settings → Advanced → Network**. Room codes are specific to each server.
-
-Open an invite and click **Open in Groova**. The `groova://jam/` link fills in the code; click **Join** to connect. Open the extracted app once before using links. If your browser can't find Groova, enter the code under **Listen together**. Older `ytm-rs://jam/` invites still work.
-
-## Make it yours
-
-Groova starts with charcoal backgrounds, lime controls, and a pink progress bar. You can switch to **ytm-rs** or another theme in **Themes**. Changing your theme keeps your app icon, which defaults to the **Classic** Groova cat.
+**Trouble joining?** Open the extracted app once so your browser can find it. You can also enter the code in **Listen together**. Invitations fill in the code without changing your server. Everyone needs to select the same server under **Settings → Advanced → Network**. The default is `jam.groova.cc`.
 
 ## Install
 
@@ -61,7 +56,9 @@ cd Groova
 cargo build --locked --release
 ```
 
-The internal Cargo target is `ytm-rs` for compatibility. On macOS, run `sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release party` to package `Groova.app`. For Linux dependencies and platform packaging, see the [build workflows](.github/workflows/). Last.fm requires your own `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time.
+Run `cargo run --locked --release` to start the player. For Linux dependencies, see the [test workflow](.github/workflows/tests.yml). To package a portable build, follow the [Windows and macOS build steps](.github/workflows/party.yml). Last.fm requires your own `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time.
+
+See [Contributing](CONTRIBUTING.md) for checks and release instructions, or [the relay guide](server/README.md#develop-and-test) to test a room locally.
 
 ## License
 
@@ -69,4 +66,4 @@ Groova is distributed under the [GNU General Public License, version 3](LICENSE)
 
 ## Credits
 
-Groova is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs). Thanks to its authors and contributors for the native player and the original Jam feature. Groova adds collaborative queues, P2P-first synchronization, room recovery, and a new visual identity (December 2026).
+Groova is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs). Thanks to its authors and contributors for the native player and the original Jam feature.

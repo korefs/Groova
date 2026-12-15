@@ -1,17 +1,22 @@
-# Groova Jam server
+# Groova relay
 
-The relay behind Groova "Jam" (listen together). It's a Cloudflare Worker written in Rust
-with [workers-rs](https://github.com/cloudflare/workers-rs). Each room is one SQLite-backed
-Durable Object, which means it runs on the Workers free plan. Audio never passes through
-it. Every client streams from YouTube itself, and the server only relays small JSON control
-messages. It also keeps the host's last state so late joiners can catch up.
+Groova’s **Listen together** feature uses a Rust [Cloudflare Worker](https://github.com/cloudflare/workers-rs) for room membership, WebRTC signaling, and recovery. Each room has a SQLite-backed Durable Object. The host and guests exchange playback and queue updates directly when possible, with WebSocket fallback. **Audio never passes through the relay or between peers.** Each listener streams from YouTube Music independently.
+
+| Service | Address | Purpose |
+| --- | --- | --- |
+| Primary relay | `wss://jam.groova.cc` | Default server, hosted on Cloudflare Workers |
+| Secondary relay | `wss://jam-2.axurion.co` | Independent server running `workerd` on a VPS |
+| Website | [groova.cc](https://groova.cc/) | Downloads and demo video, separate from room data |
+
+## Invitations
+
+An invitation such as `https://jam.groova.cc/join#ABC234` opens [the invitation page](join.html). The browser keeps the fragment local. **Open in Groova** passes `groova://jam/ABC234` to the app, which fills in the code and waits for **Join**. Visiting the page neither creates a room nor joins one.
+
+Both listeners must select the same relay in **Settings → Advanced → Network**. The app link carries only the code, not a server address. The two relays do not share rooms or automatically switch users between them.
 
 ## Self-hosted relay (Coolify)
 
-The desktop default is `wss://jam.groova.cc`. The same Worker runs in a single
-`workerd` process behind the HTTPS reverse proxy. The page at `/join#ABC234` shows
-an invitation code and links to the app. It does not create a room or send the
-fragment to the server. Use the same relay on all devices.
+Run the same Worker in a single `workerd` process behind an HTTPS reverse proxy. The paths below match [the Compose service](compose.yaml). For a new host, substitute your own domain and keep the volume paths consistent with Compose.
 
 From `server/`, build the JavaScript and WebAssembly locally:
 
@@ -45,45 +50,42 @@ worker-build --release
   `JAM_URL=wss://jam-2.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
   This creates temporary test rooms. Use local tests for exact statistics.
 
-## Alternative: deploy on Cloudflare Workers
+## Cloudflare Workers
 
-You need Rust with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
-and Node (for `npx`). Wrangler runs the build for you through `worker-build`.
+**The `test` environment in [wrangler.jsonc](wrangler.jsonc) is production.** It serves `jam.groova.cc`. HTTP requests to `jam.axurion.co` get a temporary 307 redirect, but WebSocket connections still reach the same rooms. `jam-test.axurion.co` is a production alias, not a sandbox. Keep the existing `Room` and `Stats` SQLite namespaces when updating the Worker.
+
+From `server/`, use `npx wrangler@4 deploy --env test --dry-run` to check the production build without publishing it. For a separate deployment, choose your own top-level Worker name, leave out `--env test`, and use your own Cloudflare account:
 
 ```sh
-cd server
-npx wrangler login
-npx wrangler deploy
+rustup target add wasm32-unknown-unknown
+npx wrangler@4 login
+npx wrangler@4 deploy
 ```
 
-The worker comes up at `https://ytm-rs-jam.<your-subdomain>.workers.dev`.
+Wrangler prints the new Worker URL. Use the `wss://` form as the custom relay in Groova.
 
-### Primary Cloudflare relay
+## Download page
 
-`ytm-rs-jam-test` serves production at `jam.groova.cc`. During migration, HTTP requests
-on `jam.axurion.co` get a temporary 307 redirect to the new host. WebSocket upgrades still
-reach the same rooms for older clients. `jam-test.axurion.co` is an alias, not a sandbox.
-All three use the same Room and Stats SQLite namespaces.
-The Wrangler environment retains its original name: `npx wrangler deploy --env test --dry-run`
-checks the build; omitting `--dry-run` changes production. The VPS has independent data.
-
-### Download page
-
-The independent `ytm-rs-jam-landing` Worker handles `groova.cc/*` and serves only the
-home page and its assets. It has no bindings to the relay or room data. `/join`,
-`/jam/*`, and `/stats` are served separately on `jam.groova.cc`.
+The [website Worker](landing/wrangler.jsonc) handles `groova.cc/*` and has no access to room data. It serves the [demo video](https://groova.cc/en/#video) from the `ASSETS` binding with HTTP range support for seeking. The relay handles `/join`, `/jam/*`, and `/stats` on `jam.groova.cc`.
 The root chooses Brazilian Portuguese, Spanish, or US English from `Accept-Language`,
 falling back to Portuguese. `/pt/`, `/es/`, and `/en/` override the browser preference.
-From `server/landing`, use `node --test *.test.mjs`, `npx wrangler@4 dev`
-and `npx wrangler@4 deploy`. The page uses the newest complete `groova-*` release (or a legacy `party-*` release)
-from `korefs/Groova`, including prereleases. It refreshes after five minutes on
+From `server/landing/`, run `node --test *.test.mjs` and `npx wrangler@4 dev` locally. `npx wrangler@4 deploy` publishes the website to production.
+The page selects the newest complete set of Windows x64, macOS Apple Silicon, and macOS Intel ZIPs from [Groova releases](https://github.com/korefs/Groova/releases), including prereleases. It refreshes after five minutes on
 traffic and links back to Releases if GitHub is unavailable on a cold cache.
 
 ## Develop and test
 
+Install Rust, the `wasm32-unknown-unknown` target, and Node.js. From `server/`, run the unit tests and start a local Worker:
+
 ```sh
-npx wrangler dev              # serves ws://127.0.0.1:8787, no account needed
-cd smoke && cargo run         # end-to-end smoke test against it (JAM_URL overrides the address)
+cargo test --locked
+npx wrangler@4 dev --port 8787
+```
+
+In another terminal, also from `server/`, run the smoke test. It creates temporary rooms, so use the local address unless you intend to test a live deployment.
+
+```sh
+JAM_URL=ws://127.0.0.1:8787 cargo run --locked --manifest-path smoke/Cargo.toml
 ```
 
 To try collaborative editing, point both desktop instances at this relay. Run these
@@ -102,7 +104,7 @@ Existing relays without `party` continue to offer the original controls.
 
 ## Metrics
 
-The self-hosted relay exposes [its own statistics](https://jam-2.axurion.co/stats), separate from the upstream dashboard (`site/jam/stats/`).
+The [primary relay](https://jam.groova.cc/stats) and [secondary relay](https://jam-2.axurion.co/stats) maintain separate statistics.
 `GET /stats` returns aggregate JSON from a single `Stats` Durable Object: live rooms and
 listeners (and the biggest room), totals (rooms created, joins, guest joins, rooms ended,
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins
@@ -116,7 +118,7 @@ Workers Logs can query it.
 
 ## Protocol (v1)
 
-The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is a summary.
+See the desktop [connection code](../src/jam.rs), [playback coordination](../src/ui/jam.rs), and [relay implementation](src/lib.rs).
 
 - **Codes** are 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Input is case-insensitive.
   Anything else gets HTTP 400.
