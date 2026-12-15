@@ -1088,10 +1088,37 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     card_sized(ui, c, Vec2::splat(width), false, liked, pin, acts);
 }
 
+// Keep the caption anchored to the unanimated cover slot. Reserving both title rows
+// also keeps the subtitle and its menu level across a shelf.
+struct CardCaption {
+    title: Rect,
+    subtitle: Rect,
+    menu: Rect,
+    height: f32,
+}
+
+fn card_caption(width: f32, title_row: f32, subtitle_row: f32, framed: bool) -> CardCaption {
+    let pad = if framed { 12.0 } else { 0.0 };
+    let edge = if framed { 6.0 } else { 1.0 };
+    let title = Rect::from_min_size(pos2(pad, 10.0), vec2(width - 2.0 * pad, 2.0 * title_row.ceil()));
+    let row = subtitle_row.max(30.0);
+    let center = title.bottom() + 1.0 + row / 2.0;
+    let menu = Rect::from_center_size(pos2(width - edge - 15.0, center), Vec2::splat(30.0));
+    let subtitle = Rect::from_min_max(pos2(pad, center - subtitle_row / 2.0), pos2(menu.left() - 5.0, center + subtitle_row / 2.0));
+    CardCaption { title, subtitle, menu, height: center + row / 2.0 + edge }
+}
+
 /// [`card`] with an explicit image size (`size.x × size.y`), using 16:9 framing when `wide`.
 pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     let (width, img_h) = (size.x, size.y);
-    let height = img_h + 58.0;
+    let look = &crate::preset::active().app;
+    let cl = &look.card_look;
+    let color = crate::preset::hex(&look.card_color).filter(|_| !theme::light());
+    let framed = color.is_some() || look.card_fill > 0.0 || look.card_stroke > 0.0;
+    let title_font = theme::weighted(cl.title_weight, cl.title_px);
+    let sub_font = theme::regular(13.0);
+    let caption = ui.fonts_mut(|f| card_caption(width, f.row_height(&title_font), f.row_height(&sub_font), framed));
+    let height = img_h + caption.height;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -1100,22 +1127,21 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
-    let look = &crate::preset::active().app;
-    let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
     let press = if resp.is_pointer_button_down_on() { look.controls.press_cards } else { 1.0 };
     let img = Rect::from_center_size(rect.min + size / 2.0 - vec2(0.0, cl.lift_px * h), size * ((1.0 + (cl.hover_scale - 1.0) * h) * press));
-    let radius = if c.round { img_h / 2.0 } else { theme::card_radius().min(img_h / 2.0) };
+    let frame_radius = theme::card_radius().min(img_h / 2.0);
+    let radius = if c.round { img_h / 2.0 } else { frame_radius };
     if let Some([y, blur, a]) = cl.shadow.filter(|_| cl.shadow_rest || h > 0.0) {
         soft_shadow(ui, img.translate(vec2(0.0, y)), radius, blur, if cl.shadow_rest { a } else { a * h });
     }
-    if let Some(color) = crate::preset::hex(&look.card_color).filter(|_| !theme::light()) {
-        ui.painter().rect_filled(rect, radius, color);
+    if let Some(color) = color {
+        ui.painter().rect_filled(rect, frame_radius, color);
     } else if look.card_fill > 0.0 {
-        ui.painter().rect_filled(rect, radius, theme::glass(look.card_fill));
+        ui.painter().rect_filled(rect, frame_radius, theme::glass(look.card_fill));
     }
     if look.card_stroke > 0.0 {
-        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, frame_radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
     }
     let zoom = 1.0 + cl.image_zoom * h * theme::hover_k();
     if wide {
@@ -1164,19 +1190,17 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
-    let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
-    let title_h = title.size().y;
-    let title_pos = pos2(rect.left(), img.bottom() + 10.0);
-    galley_tipped(ui, title_pos, title, tcolor, &c.title);
-    let sub_y = img.bottom() + 14.0 + title_h;
+    let origin = rect.min.to_vec2() + vec2(0.0, img_h);
+    let title = galley_wrapped(ui, &c.title, title_font, tcolor, caption.title.width(), 2);
+    galley_tipped(ui, caption.title.min + origin, title, tcolor, &c.title);
+    let sub = caption.subtitle.translate(origin);
     // A playlist kept downloaded is marked at the start of its subtitle.
     let mark_w = if kept_downloaded(ui, &c.target) { DOWNLOAD_MARK_W } else { 0.0 };
     if mark_w > 0.0 {
-        download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
+        download_mark(ui, sub.left(), sub.center().y, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
-    // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    linked_text(ui, sub.min + vec2(mark_w, 0.0), &c.subtitle, &c.links, sub_font, theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), sub.width() - mark_w, acts);
+    let more_rect = caption.menu.translate(origin);
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -3047,6 +3071,35 @@ mod artist_link_tests {
         assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
         assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
         assert!(!super::has_namesake(&[link("Nova", None)], 0));
+    }
+}
+
+#[cfg(test)]
+mod card_caption_tests {
+    use super::{DOWNLOAD_MARK_W, card_caption};
+
+    #[test]
+    fn two_title_rows_leave_room_for_the_entire_menu_and_download_mark() {
+        for width in [148.0, 180.0, 320.0] {
+            let c = card_caption(width, 18.5, 16.0, true);
+            assert_eq!(c.title.left(), 12.0);
+            assert_eq!(c.title.right(), width - 12.0);
+            assert!(c.title.height() >= 37.0);
+            assert!(c.title.bottom() < c.menu.top());
+            assert_eq!(c.subtitle.left(), c.title.left());
+            assert!(c.subtitle.width() > DOWNLOAD_MARK_W);
+            assert!(c.subtitle.right() < c.menu.left());
+            assert_eq!(c.subtitle.center().y, c.menu.center().y);
+            assert!(c.menu.right() < width && c.menu.bottom() < c.height);
+        }
+    }
+
+    #[test]
+    fn unframed_captions_keep_the_full_cover_width() {
+        let c = card_caption(180.0, 18.0, 16.0, false);
+        assert_eq!(c.title.width(), 180.0);
+        assert_eq!(c.subtitle.left(), 0.0);
+        assert_eq!(c.subtitle.width(), 144.0);
     }
 }
 
