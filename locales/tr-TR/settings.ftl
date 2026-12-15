@@ -352,7 +352,7 @@ settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında Groova'ye 
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm için zamanında izin verilmedi
 settings-lastfm-desc = Oynattığınız şeyi Last.fm profilinize scrobble yapın.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = Last.fm bu Groova derlemesinde kullanılamıyor.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm oturumunuzu kapattı. Scrobble’a devam etmek için Ayarlar’dan yeniden bağlayın.
@@ -582,7 +582,7 @@ settings-copy = Kopyala
 settings-copy-version-tip = Sürümü kopyalamak için çift tıklayın
 settings-version-copied = Sürüm kopyalandı
 settings-log-files = Günlük dosyaları
-settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun ytm-rs.log ve önceki oturumun ytm-rs.prev.log dosyaları.
+settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun Groova.log ve önceki oturumun Groova.prev.log dosyaları.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics tema mağazasından uyarlanmıştır; her kart yaratıcılarına kredi verir
 settings-background = Arkaplan

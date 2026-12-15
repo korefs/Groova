@@ -103,7 +103,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Native YouTube Music client";
-    homepage = "https://github.com/grapedjuice/ytm-rs";
+    homepage = "https://groova.cc";
     license = lib.licenses.gpl3Only;
     mainProgram = "ytm-rs";
     platforms = lib.platforms.linux;

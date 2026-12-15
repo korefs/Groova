@@ -47,7 +47,7 @@ const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "YtmRsMenuTarget"]
+    #[name = "GroovaMenuTarget"]
     struct Target;
 
     unsafe impl NSObjectProtocol for Target {}

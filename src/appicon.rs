@@ -43,7 +43,7 @@ pub static ALL: &[Variant] = &[
 
 /// Only Classic differs from the original badges.
 const CLASSIC_BADGE: &str = "https://groova.cc/music/classic.png";
-const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
+const BADGE_BASE: &str = "https://raw.githubusercontent.com/korefs/Groova/main/site/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
     ALL.iter().find(|v| v.id == id).unwrap_or(&ALL[0])

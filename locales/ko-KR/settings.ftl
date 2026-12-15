@@ -352,7 +352,7 @@ settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 Groova
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 시간 내에 Last.fm 권한이 허용되지 않았습니다
 settings-lastfm-desc = 연주하는 내용을 Last.fm 프로필로 스크롤하세요.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = 이 Groova 빌드에서는 Last.fm을 사용할 수 없습니다.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크로블을 계속하려면 설정에서 다시 연결하세요.
@@ -582,7 +582,7 @@ settings-copy = 복사
 settings-copy-version-tip = 더블클릭하여 버전 복사
 settings-version-copied = 버전이 복사되었습니다
 settings-log-files = 로그 파일
-settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 ytm-rs.log와 이전 실행의 ytm-rs.prev.log입니다.
+settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 Groova.log와 이전 실행의 Groova.prev.log입니다.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
 settings-background = 배경

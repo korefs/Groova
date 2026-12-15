@@ -268,7 +268,7 @@ impl Channel {
 
     /// Opens a virtual connection to `to` (the device, or an app on it).
     fn connect(&mut self, to: &str) -> anyhow::Result<()> {
-        self.send(to, NS_CONNECTION, &json!({ "type": "CONNECT", "origin": {}, "userAgent": "ytm-rs" }))
+        self.send(to, NS_CONNECTION, &json!({ "type": "CONNECT", "origin": {}, "userAgent": crate::APP_NAME }))
     }
 
     fn send(&mut self, to: &str, namespace: &str, payload: &Value) -> anyhow::Result<()> {

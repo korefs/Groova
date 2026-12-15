@@ -352,7 +352,7 @@ settings-lastfm-allow = อนุญาต Groova บนเพจ Last.fm ที
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = ไม่ได้รับอนุญาต Last.fm ภายในเวลาที่กำหนด
 settings-lastfm-desc = เลื่อนสิ่งที่คุณเล่นไปยังโปรไฟล์ Last.fm ของคุณ
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = Last.fm ไม่พร้อมใช้งานในบิลด์นี้ของ Groova
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ออกจากระบบของคุณแล้ว เชื่อมต่ออีกครั้งในการตั้งค่าเพื่อสครอบเบิลต่อ
@@ -582,7 +582,7 @@ settings-copy = คัดลอก
 settings-copy-version-tip = ดับเบิลคลิกเพื่อคัดลอกเวอร์ชัน
 settings-version-copied = คัดลอกเวอร์ชันแล้ว
 settings-log-files = ไฟล์บันทึก
-settings-log-files-desc = ytm-rs.log ของรอบนี้ และ ytm-rs.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
+settings-log-files-desc = Groova.log ของรอบนี้ และ Groova.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou และ Better Lyrics TTML
 settings-about-themes-credit = ดัดแปลงมาจากที่เก็บธีม Better Lyrics การ์ดแต่ละใบให้เครดิตผู้สร้าง
 settings-background = พื้นหลัง

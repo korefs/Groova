@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .deb. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/deb.txt"
+echo "Installed from the .deb. This file has Groova tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/deb.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
 install -Dm644 "$root/linux/ytm-rs.desktop" "$pkg/usr/share/applications/ytm-rs.desktop"
@@ -66,13 +66,13 @@ cat > "$pkg/DEBIAN/control" <<EOF
 Package: ytm-rs
 Version: $epoch$debver
 Architecture: $arch
-Maintainer: grapedjuice <82706397+grapedjuice@users.noreply.github.com>
+Maintainer: Groova <33636512+korefs@users.noreply.github.com>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Depends: $depends
 Recommends: pulseaudio-utils
 Section: sound
 Priority: optional
-Homepage: https://github.com/grapedjuice/ytm-rs
+Homepage: https://groova.cc
 Description: Native YouTube Music client
  A fast, native YouTube Music client.
 EOF

@@ -49,7 +49,7 @@ pkgver=0.0.0
 pkgrel=1
 pkgdesc='Native YouTube Music client'
 arch=('x86_64')
-url='https://github.com/grapedjuice/ytm-rs'
+url='https://groova.cc'
 license=('GPL-3.0-only' 'Apache-2.0')
 # The libraries it links. The tray's appindicator is loaded at run time, and so are the
 # window's libraries: GTK brings Wayland's, EGL and most of X11's, but not
@@ -66,7 +66,7 @@ options=('!debug')
 package() {
   install -Dm755 /src/target/release/ytm-rs \
     "$pkgdir/usr/lib/ytm-rs/ytm-rs"
-  echo "Installed from the Arch package. This file has ytm-rs tell you about new versions instead of updating itself." \
+  echo "Installed from the Arch package. This file has Groova tell you about new versions instead of updating itself." \
     > "$pkgdir/usr/lib/ytm-rs/pacman.txt"
   chmod 644 "$pkgdir/usr/lib/ytm-rs/pacman.txt"
   install -d "$pkgdir/usr/bin"

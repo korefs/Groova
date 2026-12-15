@@ -310,7 +310,7 @@ fn session_setup(local: IpAddr, uuid: &str, clock_id: i64) -> Dictionary {
         ("groupContainsGroupLeader", Value::Boolean(false)),
         ("senderSupportsRelay", Value::Boolean(false)),
         ("statsCollectionEnabled", Value::Boolean(false)),
-        ("model", Value::String("ytm-rs".into())),
+        ("model", Value::String(crate::APP_NAME.into())),
         ("name", Value::String(crate::APP_NAME.into())),
         ("osName", Value::String(std::env::consts::OS.into())),
         ("osVersion", Value::String(env!("CARGO_PKG_VERSION").into())),

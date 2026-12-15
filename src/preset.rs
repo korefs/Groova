@@ -11,7 +11,7 @@ use egui::Color32;
 use serde::Deserialize;
 
 /// Id of the app's own look, used when a saved theme no longer exists.
-pub const DEFAULT_ID: &str = "ytm-rs";
+pub const DEFAULT_ID: &str = "groova";
 
 // ------------------------------------------------------------------ background
 
@@ -2148,11 +2148,13 @@ mod tests {
 
     #[test]
     fn groova_has_a_fixed_palette_and_cover() {
-        let p = get("groova");
+        let p = get(DEFAULT_ID);
+        assert_eq!(p.id, "groova");
         assert_eq!(p.name, "Groova");
         assert!(p.background.mode == BgMode::Solid && p.app.page_bg == PageBg::Solid);
         assert_eq!(p.background.solid, "#101012");
         assert_eq!(p.app.card_color, "#1a1a1d");
+        assert_eq!(p.accent(crate::theme::RED), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.accent(Color32::WHITE), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.chrome.progress_color, "#ff95c0");
         assert_eq!(p.app.text_color, "#f9f9f7");

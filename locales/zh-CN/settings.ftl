@@ -352,7 +352,7 @@ settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 G
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm 未在规定时间内获得授权
 settings-lastfm-desc = 将您播放的内容记录到您的 Last.fm 个人资料中。
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = 此 Groova 构建中无法使用 Last.fm。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm 已将您退出登录。请在设置中重新连接以继续记录听歌记录。
@@ -582,7 +582,7 @@ settings-copy = 复制
 settings-copy-version-tip = 双击以复制版本
 settings-version-copied = 已复制版本
 settings-log-files = 日志文件
-settings-log-files-desc = 本次运行的 ytm-rs.log 和上次运行的 ytm-rs.prev.log，可用于附在错误报告中。
+settings-log-files-desc = 本次运行的 Groova.log 和上次运行的 Groova.prev.log，可用于附在错误报告中。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou 和 Better Lyrics TTML
 settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都归功于其创造者
 settings-background = 背景

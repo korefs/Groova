@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .rpm. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
+echo "Installed from the .rpm. This file has Groova tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
 chmod 644 "$pkg/usr/lib/ytm-rs/rpm.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
@@ -72,7 +72,7 @@ Version: $rpmver
 Release: 1
 Summary: Native YouTube Music client
 License: GPL-3.0-only
-URL: https://github.com/grapedjuice/ytm-rs
+URL: https://groova.cc
 Requires: (libayatana-appindicator3.so.1()(64bit) or libappindicator3.so.1()(64bit))
 Suggests: libayatana-appindicator3.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit) libxkbcommon-x11.so.0()(64bit) libwayland-client.so.0()(64bit) libwayland-egl.so.1()(64bit) libEGL.so.1()(64bit)

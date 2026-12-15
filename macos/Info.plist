@@ -7,9 +7,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Groova</string>
 	<key>CFBundleExecutable</key>
-	<string>ytm-rs</string>
+	<string>Groova</string>
 	<key>CFBundleIconFile</key>
-	<string>ytm-rs</string>
+	<string>Groova</string>
 	<key>CFBundleIdentifier</key>
 	<string>cc.groova.desktop</string>
 	<key>CFBundleInfoDictionaryVersion</key>

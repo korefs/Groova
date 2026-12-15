@@ -352,7 +352,7 @@ settings-lastfm-allow = Autorize o Groova na página do Last.fm que abriu no nav
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = O Last.fm não foi autorizado a tempo
 settings-lastfm-desc = Scrobble o que você toca no seu perfil do Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = O Last.fm não está disponível nesta compilação do Groova.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = O Last.fm encerrou sua sessão. Conecte-o novamente em Configurações para continuar o scrobbling.
@@ -593,7 +593,7 @@ settings-copy = Copiar
 settings-copy-version-tip = Clique duas vezes para copiar a versão
 settings-version-copied = Versão copiada
 settings-log-files = Arquivos de log
-settings-log-files-desc = O ytm-rs.log desta execução e o ytm-rs.prev.log da execução anterior, para anexar a um relato de bug.
+settings-log-files-desc = O Groova.log desta execução e o Groova.prev.log da execução anterior, para anexar a um relato de bug.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou e Better Lyrics TTML
 settings-about-themes-credit = Adaptado da loja de temas Better Lyrics; cada cartão credita seus criadores
 settings-background = Fundo

@@ -17,8 +17,8 @@ app="$out/Groova.app"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/ytm-rs"
-chmod 755 "$app/Contents/MacOS/ytm-rs"
+cp "$bin" "$app/Contents/MacOS/Groova"
+chmod 755 "$app/Contents/MacOS/Groova"
 # macOS wants numbers only: a nightly (0.2.34-nightly.20261110) shows as its base version.
 sed "s/@VERSION@/${version%%-*}/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 
@@ -26,12 +26,12 @@ sed "s/@VERSION@/${version%%-*}/g" "$here/Info.plist" > "$app/Contents/Info.plis
 # the classic icon shrunk to sit among the Dock's other icons, like the one src/appicon.rs draws.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-set=$tmp/ytm-rs.iconset
+set=$tmp/Groova.iconset
 mkdir "$set"
 for spec in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x 256:256x256; do
     sips -z "${spec%%:*}" "${spec%%:*}" "$icon" --out "$set/icon_${spec#*:}.png" >/dev/null
 done
-iconutil -c icns "$set" -o "$app/Contents/Resources/ytm-rs.icns"
+iconutil -c icns "$set" -o "$app/Contents/Resources/Groova.icns"
 
 # Before signing: the signature seals everything in Resources.
 [ "$kind" = portable ] && cp "$here/portable.txt" "$app/Contents/Resources/portable.txt"
@@ -40,7 +40,7 @@ if [ "$kind" = party ]; then
     echo 'Keep this file in Resources for portable data. Update this build manually.' > "$app/Contents/Resources/portable.txt"
 fi
 # Apple silicon requires at least an ad hoc signature. Leave Intel party builds unsigned.
-if [ "$kind" != party ] || lipo -archs "$app/Contents/MacOS/ytm-rs" | grep -qw arm64; then
+if [ "$kind" != party ] || lipo -archs "$app/Contents/MacOS/Groova" | grep -qw arm64; then
     codesign --force --sign - "$app"
 fi
 echo "Made $app"

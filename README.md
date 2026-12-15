@@ -37,7 +37,7 @@ The default relay is `jam.groova.cc`. Change it under **Settings â†’ Advanced â†
 
 ## Make it yours
 
-The **Classic** app icon is the Groova cat. The default theme is still **ytm-rs**. Choose **Groova** in Themes for charcoal backgrounds, lime controls, and a pink progress bar. Changing your theme does not change your icon.
+Groova starts with charcoal backgrounds, lime controls, and a pink progress bar. You can switch to **ytm-rs** or another theme in **Themes**. Changing your theme keeps your app icon, which defaults to the **Classic** Groova cat.
 
 ## Install
 

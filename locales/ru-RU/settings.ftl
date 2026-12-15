@@ -352,7 +352,7 @@ settings-lastfm-allow = Разрешите доступ для Groova на ст�
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm не получил разрешение вовремя
 settings-lastfm-desc = Записывает прослушивания в ваш профиль Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = Last.fm недоступен в этой сборке Groova.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm завершил ваш сеанс. Подключите его снова в настройках, чтобы продолжить скробблинг.
@@ -587,7 +587,7 @@ settings-copy = Копировать
 settings-copy-version-tip = Дважды нажмите, чтобы скопировать версию
 settings-version-copied = Версия скопирована
 settings-log-files = Файлы журнала
-settings-log-files-desc = ytm-rs.log этого запуска и ytm-rs.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
+settings-log-files-desc = Groova.log этого запуска и Groova.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou и Better Lyrics TTML
 settings-about-themes-credit = Адаптировано из магазина тем Better Lyrics. Авторы указаны на карточках тем.
 settings-background = Фон

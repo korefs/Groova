@@ -352,7 +352,7 @@ settings-lastfm-allow = ブラウザーで開いた Last.fm のページで Groo
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm の承認が時間内に完了しませんでした
 settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+# When this copy of Groova was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = この Groova のビルドでは Last.fm を利用できません。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm からサインアウトされました。スクロブルを続けるには、設定でもう一度接続してください。
@@ -584,7 +584,7 @@ settings-copy = コピー
 settings-copy-version-tip = ダブルクリックでバージョンをコピー
 settings-version-copied = バージョンをコピーしました
 settings-log-files = ログファイル
-settings-log-files-desc = バグ報告に添付するための、今回の ytm-rs.log と前回の ytm-rs.prev.log。
+settings-log-files-desc = バグ報告に添付するための、今回の Groova.log と前回の Groova.prev.log。
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景

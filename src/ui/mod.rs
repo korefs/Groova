@@ -1177,6 +1177,25 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     parts.next().is_none().then_some(out)
 }
 
+fn initial_theme(preview: Option<&str>, saved: Option<&str>, legacy_classic: bool) -> &'static crate::preset::Preset {
+    // The old Classic switch predates the saved preset id.
+    let id = preview.or(legacy_classic.then_some("classic")).or(saved).unwrap_or(crate::preset::DEFAULT_ID);
+    crate::preset::get(id)
+}
+
+#[test]
+fn initial_theme_resolves_the_selected_id() {
+    for saved in [None, Some(""), Some("removed-theme")] {
+        assert_eq!(initial_theme(None, saved, false).id, "groova");
+    }
+    assert_eq!(initial_theme(None, Some("ytm-rs"), false).id, "ytm-rs");
+    assert_eq!(initial_theme(None, None, true).id, "classic");
+    assert_eq!(initial_theme(Some("classic"), Some("ytm-rs"), false).id, "classic");
+    for p in crate::preset::all() {
+        assert_eq!(initial_theme(None, Some(&p.id), false).id, p.id);
+    }
+}
+
 impl App {
     /// While the window is hidden, when the next thing that goes by the clock is due.
     /// `None`: nothing is, and only an event (the audio thread's, a click on the tray)
@@ -1224,6 +1243,9 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
+        // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
+        let look = initial_theme(std::env::var("YTM_THEME").ok().as_deref(), get("theme").as_deref(), get("default_theme").as_deref() == Some("1"));
+        crate::preset::set_active(&look.id);
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
@@ -1538,9 +1560,7 @@ impl App {
             art_changed: -10.0,
             art_brightness: 0.0,
             accent: theme::RED,
-            // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
-            // The old "Classic theme" switch is the Classic theme now.
-            theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
+            theme_id: look.id.clone(),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
@@ -2329,6 +2349,10 @@ impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
+        }
+        // Clear solid pages to their own color even before the first frame is painted.
+        if self.look().app.page_bg == crate::preset::PageBg::Solid {
+            return shell::base_color(self).to_normalized_gamma_f32();
         }
         // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
         let [r, g, b, _] = Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
@@ -3223,12 +3247,12 @@ impl App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
-        storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());
             storage.set_string("custom_accent", self.accent_source.key());
         }
         if std::env::var_os("YTM_THEME").is_none() {
+            storage.set_string("default_theme", b(false));
             storage.set_string("theme", self.theme_id.clone());
         }
         if dev_var("YTM_FONT").is_none() {

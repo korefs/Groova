@@ -6,11 +6,11 @@
 #
 # Run it from the extracted download, or straight from the web, which fetches the
 # latest release first:
-#   curl -fsSL https://raw.githubusercontent.com/grapedjuice/ytm-rs/main/linux/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/korefs/Groova/main/linux/install.sh | sh
 # `install.sh --uninstall` removes it again.
 set -e
 
-repo=grapedjuice/ytm-rs
+repo=korefs/Groova
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 lib=$HOME/.local/lib/ytm-rs
 bin=$HOME/.local/bin
@@ -29,7 +29,7 @@ if [ "$1" = "--uninstall" ]; then
     rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/ytm-rs.desktop"
     [ -L "$bin/ytm-rs" ] && rm -f "$bin/ytm-rs"
     refresh
-    echo "ytm-rs is uninstalled. Settings are still in $data/ytm-rs, and sign-ins in your keyring."
+    echo "Groova is uninstalled. Settings are still in $data/ytm-rs, and sign-ins in your keyring."
     exit 0
 fi
 
@@ -54,7 +54,7 @@ chmod 755 "$lib/ytm-rs.new"
 mv -f "$lib/ytm-rs.new" "$lib/ytm-rs"
 cp "$here/install.sh" "$lib/install.sh"
 chmod 755 "$lib/install.sh"
-echo "Installed by install.sh. This file lets ytm-rs update itself." > "$lib/install.txt"
+echo "Installed by install.sh. This file identifies a local Groova installation." > "$lib/install.txt"
 ln -sf "$lib/ytm-rs" "$bin/ytm-rs"
 sed "s|^Exec=ytm-rs|Exec=$lib/ytm-rs|" "$here/ytm-rs.desktop" > "$desktop"
 cp "$here/ytm-rs.png" "$icon"
@@ -88,7 +88,7 @@ fi
 if [ -n "$missing" ]; then
     sudo=""
     [ "$(id -u)" = 0 ] || sudo=sudo
-    echo "ytm-rs needs these, which aren't installed: $missing"
+    echo "Groova needs these, which aren't installed: $missing"
     installed=1
     if [ -e /run/ostree-booted ] && command -v rpm-ostree >/dev/null; then
         # Fedora Atomic (Silverblue, Kinoite, Bazzite...): dnf can't change the system,
@@ -118,11 +118,11 @@ if [ -n "$missing" ]; then
         installed=0
     fi
     if [ "$installed" = 0 ]; then
-        echo "Couldn't install them: install them with your package manager, then open ytm-rs."
+        echo "Couldn't install them: install them with your package manager, then open Groova."
     fi
     # The MIME cache, now that update-desktop-database may be there.
     refresh
 fi
 
-echo "ytm-rs is installed. Open YT Music from your app menu, or run ytm-rs."
+echo "Groova is installed. Open Groova from your app menu, or run ytm-rs."
 echo "To uninstall: $lib/install.sh --uninstall"
