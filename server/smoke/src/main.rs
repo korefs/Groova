@@ -443,6 +443,38 @@ async fn main() -> R {
         send(&mut again, json!({ "t": "end" })).await
     }.await);
 
+    step!("P2P-first routing preserves relay guests and durable checkpoints", async {
+        let room = new_code();
+        let direct = |create| connect_async(format!("{}/jam/{room}?create={create}&p2p=1&first=1&v=1", base()));
+        let mut h = direct(1).await?.0;
+        check(expect(&mut h, "welcome").await?["p2pFirst"] == true, "relay capability")?;
+        let mut g = direct(0).await?.0;
+        let w = expect(&mut g, "welcome").await?;
+        let peer = &w["members"][1];
+        check(peer["p2pFirst"] == true, "playback ACK capability")?;
+        let mut legacy = connect(&room, false, "Legacy").await?;
+        expect(&mut legacy, "welcome").await?;
+        let skip = json!([peer["connection"]]);
+        send(&mut h, json!({"t":"state","direct":skip,"queue":[],"index":0,"vid":"","pos":10,"playing":false,"by":{}})).await?;
+        check(expect(&mut legacy, "state").await?.get("direct").is_none(), "routing hints stripped")?;
+        expect_none(&mut g, "state").await?;
+        send(&mut h, json!({"t":"tick","direct":skip,"vid":"","pos":20,"playing":false})).await?;
+        check(expect(&mut legacy, "tick").await?["pos"] == 20, "mixed relay")?;
+        expect_none(&mut g, "tick").await?;
+        send(&mut legacy, json!({"t":"bye"})).await?;
+        expect_close(&mut legacy, 1000).await?;
+        send(&mut h, json!({"t":"tick","checkpoint":true,"vid":"","pos":30,"playing":false})).await?;
+        expect_none(&mut g, "tick").await?;
+        let mut late = connect(&room, false, "Late").await?;
+        let w = expect(&mut late, "welcome").await?;
+        check(w["tick"]["pos"] == 30 && w["state"].get("direct").is_none(), "clean snapshot with latest position")?;
+        send(&mut h, json!({"t":"tick","vid":"","pos":40,"playing":false})).await?;
+        check(expect(&mut g, "tick").await?["pos"] == 40, "fallback delivery")?;
+        send(&mut h, json!({"t":"end"})).await?;
+        expect(&mut g, "ended").await?;
+        R::Ok(())
+    }.await);
+
     step!("direct links require opt-in and only connect guests to their host", async {
         let room = new_code();
         let direct = |create| connect_async(format!("{}/jam/{room}?create={create}&p2p=1&v=1", base()));

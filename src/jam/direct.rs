@@ -1,6 +1,6 @@
 //! Optional host-to-guest data channels. WebSocket membership is authoritative:
 //! each socket gets a fresh connection number, even when resuming a member ID.
-//! Playback is mirrored to the relay for late joiners and non-WebRTC listeners.
+//! The relay keeps snapshots for recovery; confirmed links carry routine ticks.
 
 use super::{Cmd, Event, Member, MAX_FRAME};
 use serde::Deserialize;
@@ -17,6 +17,7 @@ use webrtc::peer_connection::{PeerConnection, PeerConnectionBuilder, PeerConnect
 const MAX_DIRECT: usize = 16 * 1024;
 const LABEL: &str = "jam-v1";
 const RETRY: Duration = Duration::from_millis(900);
+const CHECKPOINT: Duration = Duration::from_secs(120);
 
 pub(super) enum Action {
     Relay(String),
@@ -38,6 +39,9 @@ struct Peer {
     send: mpsc::Sender<String>,
     description: mpsc::Sender<String>,
     last_request: u64,
+    first: bool,
+    // One deadline per peer, never extended by sending more frames.
+    awaiting: Option<(u64, Instant)>,
 }
 
 struct Pending {
@@ -58,21 +62,28 @@ pub(super) struct Links {
     request_id: u64,
     serial: u64,
     state_serial: u64,
+    first: bool,
+    listeners: usize,
+    checkpoint: Instant,
 }
 
 impl Links {
     pub fn new(enabled: bool) -> Self {
         let (updates, incoming) = mpsc::channel(64);
-        Self { enabled, you: String::new(), host: String::new(), peers: HashMap::new(), updates, incoming, pending: VecDeque::new(), generation: None, request_id: 0, serial: 0, state_serial: 0 }
+        Self { enabled, you: String::new(), host: String::new(), peers: HashMap::new(), updates, incoming, pending: VecDeque::new(), generation: None, request_id: 0, serial: 0, state_serial: 0, first: false, listeners: 0, checkpoint: Instant::now() }
     }
 
-    pub fn welcome(&mut self, you: &str, host: &str, members: &[Member], generation: Option<u32>) {
+    pub fn welcome(&mut self, you: &str, host: &str, members: &[Member], generation: Option<u32>, first: bool) {
+        self.first = first && generation.is_some();
         self.enabled &= generation.is_some() && members.iter().any(|m| m.id == you && m.p2p);
         self.you = you.to_owned();
         self.members(host, members, generation);
     }
 
-    pub fn members(&mut self, host: &str, members: &[Member], generation: Option<u32>) {
+    pub fn members(&mut self, host: &str, members: &[Member], generation: Option<u32>) -> bool {
+        let listeners = members.iter().filter(|m| m.id != self.you).count();
+        let refresh = self.first && host == self.you && listeners > self.listeners;
+        self.listeners = listeners;
         if self.host != host || self.generation != generation {
             self.generation = generation;
             self.peers.clear();
@@ -85,7 +96,7 @@ impl Links {
             self.state_serial = 0;
             self.host = host.to_owned();
         }
-        if !self.enabled { return; }
+        if !self.enabled { return refresh; }
         if !members.iter().any(|m| m.id == host) {
             self.pending.clear();
         }
@@ -105,8 +116,9 @@ impl Links {
                 }
                 link.notify(Update::Closed).await;
             });
-            self.peers.insert(member.id.clone(), Peer { name: member.name.clone(), connection: member.connection, open: false, send, description, last_request: 0 });
+            self.peers.insert(member.id.clone(), Peer { name: member.name.clone(), connection: member.connection, open: false, send, description, last_request: 0, first: self.first && member.p2p_first, awaiting: None });
         }
+        refresh
     }
 
     pub fn count(&self) -> usize {
@@ -153,6 +165,9 @@ impl Links {
             _ => return false,
         }
         self.serial = h.serial;
+        if direct && let Some(p) = self.peers.get(&self.host) && p.first {
+            let _ = p.send.try_send(json!({"played":h.serial}).to_string());
+        }
         true
     }
 
@@ -160,6 +175,10 @@ impl Links {
         let Some(generation) = self.generation else { return Some(text) };
         let Ok(mut v) = serde_json::from_str::<Value>(&text) else { return Some(text) };
         v["generation"] = generation.into();
+        let jumped = v.as_object_mut()?.remove("jumped") == Some(Value::Bool(true));
+        if self.first && self.you == self.host && self.listeners == 0 && v["t"] == "tick" && !jumped {
+            return None;
+        }
         if !self.enabled { return Some(v.to_string()); }
         match v["t"].as_str() {
             Some("state" | "tick") if self.host == self.you => {
@@ -171,12 +190,25 @@ impl Links {
                 v["ts"] = (crate::unix_ms() as i64).saturating_add(offset).into();
                 let stamped = v.to_string();
                 if stamped.len() > MAX_FRAME { return Some(text); }
-                if stamped.len() <= MAX_DIRECT {
-                    for p in self.peers.values().filter(|p| p.open) {
-                        let _ = p.send.try_send(stamped.clone());
+                if v["t"] == "state" { self.checkpoint = Instant::now(); }
+                if stamped.len() > MAX_DIRECT { return Some(stamped); }
+                let mut direct = Vec::new();
+                for peer in self.peers.values_mut().filter(|p| p.open) {
+                    if peer.send.try_send(stamped.clone()).is_ok() && peer.first {
+                        let since = peer.awaiting.map_or_else(Instant::now, |(_, at)| at);
+                        peer.awaiting = Some((self.serial, since));
+                        direct.push(peer.connection);
                     }
                 }
-                Some(stamped)
+                if direct.is_empty() { return Some(stamped); }
+                if v["t"] == "tick" && direct.len() == self.listeners {
+                    if !jumped && self.checkpoint.elapsed() < CHECKPOINT { return None; }
+                    self.checkpoint = Instant::now();
+                    v["checkpoint"] = true.into();
+                } else {
+                    v["direct"] = direct.into();
+                }
+                Some(v.to_string())
             }
             Some("req") if self.peers.get(&self.host).is_some_and(|p| p.open) && text.len() + 128 <= MAX_DIRECT && self.pending.len() < 16 => {
                 self.request_id += 1;
@@ -196,9 +228,21 @@ impl Links {
 
     pub async fn next(&mut self) -> Action {
         loop {
-            let update = if let Some(first) = self.pending.front() {
-                let remaining = RETRY.saturating_sub(first.at.elapsed());
+            let oldest = self.peers.values().filter_map(|p| p.awaiting.map(|(_, at)| at)).min();
+            let deadline = self.pending.front().map(|p| p.at).into_iter().chain(oldest).min();
+            let update = if let Some(at) = deadline {
+                let remaining = RETRY.saturating_sub(at.elapsed());
                 if remaining.is_zero() {
+                    if oldest == Some(at) {
+                        for peer in self.peers.values_mut() {
+                            if peer.awaiting.is_some_and(|(_, since)| since.elapsed() >= RETRY) {
+                                peer.awaiting = None;
+                                peer.first = false;
+                            }
+                        }
+                        log::info!("jam: missing playback acknowledgment, restoring relay delivery");
+                        return Action::Event(Box::new(Event::Resync));
+                    }
                     log::debug!("jam: retrying direct request over relay");
                     return Action::Relay(self.pending.pop_front().unwrap().text);
                 }
@@ -223,6 +267,14 @@ impl Links {
                     return Action::Event(Box::new(Event::Direct(self.count())));
                 }
                 Update::Message(text) if peer.open && self.you == self.host => {
+                    #[derive(Deserialize)]
+                    struct Played { played: u64 }
+                    if let Ok(ack) = serde_json::from_str::<Played>(&text) {
+                        if peer.awaiting.is_some_and(|(serial, _)| ack.played == serial) {
+                            peer.awaiting = None;
+                        }
+                        continue;
+                    }
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]
                     struct Request { t: String, host: String, generation: u32, request_id: u64, cmd: Cmd }

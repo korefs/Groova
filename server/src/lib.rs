@@ -15,7 +15,9 @@ const RESUME_MS: i64 = 15_000;
 const BURST: f64 = 20.0;
 const RATE_PER_SEC: f64 = 5.0;
 /// Bound the gap between the last durable playhead and a process crash.
-const BEAT_MS: i64 = 30_000;
+const CHECKPOINT_MS: i64 = 2 * 60 * 1000;
+const SOLO_MS: i64 = 15 * 60 * 1000;
+const BEAT_MS: i64 = 10 * 60 * 1000;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -51,6 +53,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 /// Room-wide settings, kept in storage under "meta".
 #[derive(Serialize, Deserialize, Default)]
 struct Meta {
+    /// A delayed close from an earlier use of the same room code is harmless.
+    #[serde(default)]
+    incarnation: String,
     host: String,
     #[serde(default)]
     generation: u32,
@@ -67,6 +72,11 @@ struct Meta {
     /// A process restart can lose every socket without running leave().
     #[serde(default)]
     last_occupied: Option<f64>,
+    /// Keep the original deadline even while the last socket reconnects.
+    #[serde(default)]
+    solo_since: Option<f64>,
+    #[serde(default)]
+    last_report: Option<f64>,
     #[serde(default)]
     reservations: Vec<Reservation>,
 }
@@ -85,25 +95,50 @@ impl Meta {
         self.reservations.iter().find(|r| r.id == self.host)
     }
 
-    /// An empty room has a fixed deadline. On a crash there was no final
-    /// leave event: use the next expected checkpoint, not a new grace period
-    /// on every restart. A connected socket always takes precedence.
-    fn observe(&mut self, occupied: bool, now: f64) -> bool {
-        if occupied {
+    fn solo_expired(&self, now: f64) -> bool {
+        self.solo_since.is_some_and(|at| now >= at + SOLO_MS as f64)
+    }
+
+    /// Observe before admitting a newcomer, then again with the final count.
+    /// A socket replacement must not look like a departure followed by a join.
+    fn observe(&mut self, count: usize, now: f64) -> bool {
+        if count == 0 {
+            // No close callback after a crash. Shared rooms were due for a
+            // checkpoint; solo rooms had no such wakeup, but retain their cap.
+            let since = self.empty_since.get_or_insert_with(|| {
+                if self.solo_since.is_some() {
+                    now
+                } else {
+                    self.last_occupied.map_or(now, |at| (at + CHECKPOINT_MS as f64).min(now))
+                }
+            });
+            if now >= *since + GRACE_MS as f64 {
+                return true;
+            }
+        } else {
             self.last_occupied = Some(now);
             self.empty_since = None;
-            return false;
+            if count == 1 {
+                self.solo_since.get_or_insert(now);
+            } else {
+                self.solo_since = None;
+            }
         }
-        let since = self.empty_since.get_or_insert_with(|| {
-            self.last_occupied.map_or(now, |at| (at + BEAT_MS as f64).min(now))
-        });
-        now - *since >= GRACE_MS as f64
+        self.solo_expired(now)
     }
 
     fn alarm_delay(&self, now: f64) -> i64 {
-        let deadline = self.waiting_host().map(|r| r.until)
-            .or_else(|| self.empty_since.map(|at| at + GRACE_MS as f64));
-        deadline.map_or(BEAT_MS, |at| ((at - now).ceil() as i64).max(1))
+        let deadlines = [
+            self.waiting_host().map(|r| r.until),
+            self.empty_since.map(|at| at + GRACE_MS as f64),
+            self.solo_since.map(|at| at + SOLO_MS as f64),
+        ];
+        deadlines.into_iter().flatten().reduce(f64::min)
+            .map_or(CHECKPOINT_MS, |at| ((at - now).ceil() as i64).max(1))
+    }
+
+    fn beat_due(&self, count: usize, now: f64) -> bool {
+        count >= 2 && self.last_report.is_none_or(|at| now >= at + BEAT_MS as f64)
     }
 
     fn expire(&mut self, now: f64, first: Option<&str>) -> bool {
@@ -154,6 +189,8 @@ impl Meta {
 /// Per-socket data, kept in the socket attachment so it survives hibernation.
 #[derive(Serialize, Deserialize)]
 struct Member {
+    #[serde(default)]
+    incarnation: String,
     id: String,
     name: String,
     joined: u32,
@@ -161,6 +198,8 @@ struct Member {
     connection: u32,
     #[serde(default)]
     p2p: bool,
+    #[serde(default)]
+    first: bool,
     #[serde(default)]
     resume_token: Option<String>,
     // token bucket for rate limiting
@@ -173,6 +212,24 @@ struct Member {
     /// here (attachments survive hibernation) instead of costing a storage write each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tick: Option<Value>,
+    #[serde(default)]
+    tick_saved: bool,
+}
+
+impl Member {
+    async fn save_tick(&mut self, storage: &Storage) -> Result<()> {
+        if !self.tick_saved {
+            if let Some(tick) = &self.tick {
+                storage.put("tick", tick.to_string()).await?;
+                self.tick_saved = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn receives_relay(&self, direct: &[u32]) -> bool {
+        !self.p2p || !direct.contains(&self.connection)
+    }
 }
 
 #[durable_object]
@@ -204,6 +261,7 @@ impl DurableObject for Room {
         let mut members = self.members(None);
         let resume = param("resume").as_deref() == Some("1");
         let credential = req.headers().get("X-Jam-Resume")?;
+        let mut lost_sockets = false;
         let mut meta = match storage.get::<Meta>("meta").await? {
             old if create.as_deref() == Some("1") => {
                 if !members.is_empty() || old.as_ref().and_then(Meta::waiting_host).is_some_and(|r| r.until > now) {
@@ -211,13 +269,21 @@ impl DurableObject for Room {
                 }
                 // Nobody is here, so whatever an abandoned room left behind can go.
                 storage.delete_all().await?;
-                Meta::default()
+                Meta { incarnation: new_token()?, ..Default::default() }
             }
             Some(mut m) => {
-                if m.observe(!members.is_empty(), now) {
+                lost_sockets = members.is_empty() && m.empty_since.is_none();
+                if m.observe(members.len(), now) {
                     // A request can beat a delayed alarm after downtime.
-                    storage.delete_alarm().await?;
-                    storage.delete_all().await?;
+                    if m.solo_expired(now) {
+                        self.end(true).await?;
+                    } else {
+                        storage.delete_alarm().await?;
+                        storage.delete_all().await?;
+                        if lost_sockets {
+                            self.report("leave", 0).await;
+                        }
+                    }
                     return self.reject(pair, "not_found", "no such room");
                 }
                 m
@@ -236,11 +302,15 @@ impl DurableObject for Room {
                 m.gone = true;
                 old.serialize_attachment(&m)?;
                 let _ = old.close(Some(4000), Some("replaced"));
-                if let Some(tick) = m.tick {
-                    storage.put("tick", tick.to_string()).await?;
-                }
+                m.save_tick(&storage).await?;
                 identity = Some((m.id, m.joined));
             } else {
+                if lost_sockets {
+                    // Even an invalid resume must pin the recovered grace period.
+                    storage.put("meta", &meta).await?;
+                    storage.set_alarm(meta.alarm_delay(now)).await?;
+                    self.report("leave", 0).await;
+                }
                 return self.reject(pair, "expired", "session expired");
             }
         }
@@ -251,6 +321,9 @@ impl DurableObject for Room {
         let resumed = identity.is_some();
         let (id, joined) = identity.unwrap_or_else(|| (random_id(), meta.seq));
         let me = Member {
+            incarnation: meta.incarnation.clone(),
+            first: param("first").as_deref() == Some("1"),
+            tick_saved: false,
             id,
             name: clean_name(&param("name").unwrap_or_default()),
             joined,
@@ -268,7 +341,8 @@ impl DurableObject for Room {
         } else if members.is_empty() && meta.waiting_host().is_none() {
             meta.set_host(&me.id);
         }
-        meta.observe(true, now);
+        meta.observe(members.len() + 1, now);
+        meta.last_report = Some(now);
         storage.put("meta", &meta).await?;
         storage.set_alarm(meta.alarm_delay(now)).await?;
 
@@ -287,7 +361,7 @@ impl DurableObject for Room {
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
             "party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
-            "resumeToken": me.resume_token,
+            "resumeToken": me.resume_token, "p2pFirst": true,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
                 Some(t) => Some(t),
@@ -334,6 +408,12 @@ impl DurableObject for Room {
 
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
+        if me.incarnation != meta.incarnation {
+            return Ok(());
+        }
+        if meta.solo_expired(now) {
+            return self.end(true).await;
+        }
         let is_host = meta.host == me.id;
         if matches!(t.as_str(), "state" | "tick" | "control" | "reject" | "transfer" | "end") && !is_host {
             return error(&ws, "denied", "only the host can do that");
@@ -346,31 +426,35 @@ impl DurableObject for Room {
         }
         match t.as_str() {
             "ping" => send(&ws, &json!({ "t": "pong", "c": m.get("c"), "s": now as u64 })),
-            "state" => {
-                if !valid_state(&mut m) {
+            "state" | "tick" => {
+                let state = t == "state";
+                if state && !valid_state(&mut m) {
                     return error(&ws, "bad", "malformed state");
                 }
-                m.insert("ts".into(), (now as u64).into());
-                m.insert("host".into(), me.id.clone().into());
-                // A full state also resets the playhead late joiners see.
-                let tick = json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 });
-                storage.put("state", serde_json::to_string(&m)?).await?;
-                storage.put("tick", tick.to_string()).await?;
-                me.tick = Some(tick);
-                ws.serialize_attachment(&me)?;
-                m.insert("t".into(), "state".into());
-                self.broadcast(&Value::Object(m), Some(&ws));
-            }
-            "tick" => {
-                if !valid_tick(&m) {
+                if !state && !valid_tick(&m) {
                     return error(&ws, "bad", "malformed tick");
                 }
+                let relay = playback_relay(&mut m, state);
                 m.insert("ts".into(), (now as u64).into());
                 m.insert("host".into(), me.id.clone().into());
+                if state {
+                    storage.put("state", serde_json::to_string(&m)?).await?;
+                }
                 me.tick = Some(json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 }));
+                me.tick_saved = false;
+                if state || relay.is_none() {
+                    me.save_tick(&storage).await?;
+                }
                 ws.serialize_attachment(&me)?;
-                m.insert("t".into(), "tick".into());
-                self.broadcast(&Value::Object(m), Some(&ws));
+                if let Some(direct) = relay {
+                    m.insert("t".into(), t.into());
+                    let msg = Value::Object(m);
+                    for (peer, member) in self.members(Some(&ws)) {
+                        if member.receives_relay(&direct) {
+                            send(&peer, &msg);
+                        }
+                    }
+                }
             }
             "control" => {
                 let Some(on) = m.get("on").and_then(Value::as_bool) else {
@@ -393,24 +477,15 @@ impl DurableObject for Room {
                     send(guest, &json!({ "t": "error", "code": reason }));
                 }
             }
-            "end" => {
-                storage.delete_alarm().await?;
-                storage.delete_all().await?;
-                for (other, mut member) in self.members(None) {
-                    member.gone = true;
-                    let _ = other.serialize_attachment(&member);
-                    send(&other, &json!({ "t": "ended" }));
-                    let _ = other.close(Some(1000), Some("ended"));
-                }
-                self.report("end", 0).await;
-            }
+            "end" => self.end(false).await?,
             "transfer" => {
                 let members = self.members(None);
                 let Some((_, next)) = members.iter().find(|(_, x)| x.id != me.id && m.get("to").and_then(Value::as_str) == Some(&x.id)) else {
                     return error(&ws, "unavailable", "member left");
                 };
-                if let Some(tick) = me.tick.take() {
-                    storage.put("tick", tick.to_string()).await?;
+                if me.tick.is_some() {
+                    me.save_tick(&storage).await?;
+                    me.tick = None;
                     ws.serialize_attachment(&me)?;
                 }
                 meta.set_host(&next.id);
@@ -484,12 +559,16 @@ impl DurableObject for Room {
     }
 
     async fn alarm(&self) -> Result<Response> {
-        let members = self.members(None);
+        let mut members = self.members(None);
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Response::ok("ok") };
         let now = now();
         let lost_sockets = members.is_empty() && meta.empty_since.is_none();
-        if meta.observe(!members.is_empty(), now) {
+        if meta.observe(members.len(), now) {
+            if meta.solo_expired(now) {
+                self.end(true).await?;
+                return Response::ok("ok");
+            }
             storage.delete_all().await?;
             if lost_sockets {
                 self.report("leave", 0).await;
@@ -498,8 +577,13 @@ impl DurableObject for Room {
             let promoted = meta.expire(now, members.first().map(|(_, m)| m.id.as_str()));
             // Live ticks are socket attachments. Checkpoint only the current
             // leader's position, without rewriting the full queue every tick.
-            if let Some(tick) = members.iter().find(|(_, m)| m.id == meta.host).and_then(|(_, m)| m.tick.as_ref()) {
-                storage.put("tick", tick.to_string()).await?;
+            if let Some((ws, host)) = members.iter_mut().find(|(_, m)| m.id == meta.host && m.tick.is_some() && !m.tick_saved) {
+                host.save_tick(&storage).await?;
+                ws.serialize_attachment(host)?;
+            }
+            let beat = meta.beat_due(members.len(), now);
+            if beat {
+                meta.last_report = Some(now);
             }
             storage.put("meta", &meta).await?;
             storage.set_alarm(meta.alarm_delay(now)).await?;
@@ -508,7 +592,7 @@ impl DurableObject for Room {
             }
             if lost_sockets {
                 self.report("leave", 0).await;
-            } else if !members.is_empty() {
+            } else if beat {
                 self.report("beat", members.len()).await;
             }
         }
@@ -517,6 +601,21 @@ impl DurableObject for Room {
 }
 
 impl Room {
+    async fn end(&self, solo: bool) -> Result<()> {
+        let storage = self.state.storage();
+        storage.delete_alarm().await?;
+        storage.delete_all().await?;
+        let ended = if solo { json!({"t":"ended", "reason":"solo"}) } else { json!({"t":"ended"}) };
+        for (ws, mut member) in self.members(None) {
+            member.gone = true;
+            let _ = ws.serialize_attachment(&member);
+            send(&ws, &ended);
+            let _ = ws.close(Some(1000), Some("ended"));
+        }
+        self.report("end", 0).await;
+        Ok(())
+    }
+
     /// Refuse a connection: accept it just long enough to say why, then close.
     /// Hibernation-accepted with no attachment, so it never counts as a member
     /// and the runtime cleans up quietly if the client drops mid-close.
@@ -583,10 +682,10 @@ impl Room {
 
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
-        if let Some(tick) = &me.tick {
-            // The playhead lives on the socket, so save it for whoever joins next.
-            storage.put("tick", tick.to_string()).await?;
+        if me.incarnation != meta.incarnation {
+            return Ok(());
         }
+        me.save_tick(&storage).await?;
         let rest = self.members(Some(ws));
         // Finish the handoff before awaiting an external stats request: another
         // join or command can run while that request is in flight.
@@ -608,9 +707,11 @@ impl Room {
         }
         if rest.is_empty() {
             meta.empty_since = Some(now);
-        } else {
-            meta.observe(true, now);
         }
+        if meta.observe(rest.len(), now) {
+            return self.end(true).await;
+        }
+        meta.last_report = Some(now);
         storage.put("meta", &meta).await?;
         storage.set_alarm(meta.alarm_delay(now)).await?;
         let update = json!({ "t": "members", "host": meta.host, "generation": meta.generation, "edit": meta.edit, "members": member_list(&rest) });
@@ -644,6 +745,9 @@ fn public_member(member: &Member) -> Value {
     let mut m = json!({ "id": member.id, "name": member.name });
     if member.p2p {
         m["p2p"] = true.into();
+        if member.first {
+            m["p2pFirst"] = true.into();
+        }
         m["connection"] = member.connection.into();
     }
     m
@@ -673,6 +777,16 @@ fn clean_name(raw: &str) -> String {
 
 fn is_num(v: Option<&Value>) -> bool {
     v.is_some_and(Value::is_number)
+}
+
+/// Routing hints are per transport, never part of a snapshot. On malformed
+/// input relay to everyone rather than silently dropping a playback update.
+fn playback_relay(m: &mut Map<String, Value>, state: bool) -> Option<Vec<u32>> {
+    let direct = m.remove("direct");
+    if m.remove("checkpoint") == Some(Value::Bool(true)) && !state {
+        return None;
+    }
+    Some(direct.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
 }
 
 fn valid_tick(m: &Map<String, Value>) -> bool {
@@ -759,8 +873,8 @@ fn stats_stub(env: &Env) -> Result<Stub> {
     env.durable_object("STATS")?.id_from_name("global")?.get_stub()
 }
 
-/// A room that hasn't reported in this long is presumed gone (rooms with
-/// people in them report every BEAT_MS).
+/// A room that hasn't reported in this long is presumed gone. Longer than
+/// both the shared-room heartbeat and the entire solo waiting period.
 const STALE_MS: i64 = 25 * 60 * 1000;
 /// How often Stats looks for stale rooms. A room can therefore linger in the
 /// live counts for up to STALE_MS + SWEEP_MS (30 minutes) after it vanished.
@@ -930,11 +1044,16 @@ impl Stats {
             _ => {}
         }
         self.store(live);
-        self.peak("peak_rooms", live.rooms)?;
-        self.peak("peak_listeners", live.listeners)?;
+        if prev_members.is_none() && new_members.is_some() {
+            self.peak("peak_rooms", live.rooms)?;
+        }
+        if new_members > prev_members {
+            self.peak("peak_listeners", live.listeners)?;
+        }
+        // A steady room may be the first report of a new UTC day.
         self.sql.exec(
-            "UPDATE daily SET peak_listeners = max(peak_listeners, ?) WHERE day = ?",
-            vec![live.listeners.into(), day.as_str().into()],
+            "UPDATE daily SET peak_listeners = ? WHERE day = ? AND peak_listeners < ?",
+            vec![live.listeners.into(), day.as_str().into(), live.listeners.into()],
         )?;
         Ok(())
     }
@@ -1039,7 +1158,7 @@ impl Stats {
 
     fn peak(&self, k: &str, val: i64) -> Result<()> {
         self.sql.exec(
-            "INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = max(v, excluded.v)",
+            "INSERT INTO counters (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v < excluded.v",
             vec![k.into(), val.into()],
         )?;
         Ok(())
@@ -1059,30 +1178,113 @@ mod tests {
     const REVISION: &str = "99bf7124-3641-4cca-8be4-b1e2c920d531";
 
     #[test]
+    fn solo_wait_survives_replacement_disconnect_resume_and_reload() {
+        let mut meta = Meta::default();
+        assert!(!meta.observe(1, 0.0));
+        assert_eq!(meta.alarm_delay(0.0), 900_000);
+        assert!(!meta.observe(1, 600_000.0));
+        assert!(!meta.beat_due(1, 600_000.0));
+        meta.empty_since = Some(895_000.0);
+        meta.reservations.push(Reservation { id: meta.host.clone(), token: "token".into(), joined: 1, until: 910_000.0 });
+        assert!(!meta.observe(0, 895_000.0));
+        assert_eq!(meta.alarm_delay(895_000.0), 5_000);
+        let mut meta: Meta = serde_json::from_value(serde_json::to_value(meta).unwrap()).unwrap();
+        meta.reservations.clear();
+        assert!(!meta.observe(1, 899_999.0));
+        assert_eq!(meta.alarm_delay(899_999.0), 1);
+        assert!(meta.observe(1, 900_000.0));
+    }
+
+    #[test]
+    fn shared_rooms_checkpoint_without_a_timeout_and_restart_wait_on_last_guest_exit() {
+        let mut meta: Meta = serde_json::from_value(json!({"host":"a", "control":true, "seq":1})).unwrap();
+        assert!(!meta.observe(1, 0.0));
+        assert!(!meta.observe(2, 1.0));
+        meta.last_report = Some(1.0);
+        for i in 1..=5 {
+            let now = 1.0 + f64::from(i) * 120_000.0;
+            assert_eq!(meta.alarm_delay(now), 120_000);
+            assert!(!meta.observe(2, now));
+            assert_eq!(meta.beat_due(2, now), i == 5);
+        }
+        assert!(!meta.observe(3, 10_000_000.0));
+        assert!(!meta.observe(2, 11_000_000.0));
+        assert!(!meta.observe(1, 12_000_000.0));
+        assert_eq!(meta.alarm_delay(12_000_000.0), SOLO_MS);
+        assert!(meta.observe(1, 12_900_000.0));
+    }
+
+    #[test]
+    fn lost_solo_socket_never_gets_grace_past_the_solo_deadline() {
+        let mut meta = Meta::default();
+        meta.observe(1, 0.0);
+        assert!(!meta.observe(0, 800_000.0));
+        assert_eq!(meta.alarm_delay(800_000.0), 100_000);
+        assert!(meta.observe(0, 900_000.0));
+        let mut late = Meta::default();
+        late.observe(1, 0.0);
+        assert!(late.observe(0, 950_000.0));
+    }
+
+    #[test]
+    fn first_is_opt_in_and_direct_targets_only_the_current_p2p_connection() {
+        let mut peer: Member = serde_json::from_value(json!({
+            "id":"a", "name":"A", "joined":1, "connection":7, "tokens":1.0, "last":0.0
+        })).unwrap();
+        assert!(!peer.first);
+        peer.first = true;
+        assert!(public_member(&peer).get("p2pFirst").is_none());
+        assert!(peer.receives_relay(&[7]));
+        peer.p2p = true;
+        assert_eq!(public_member(&peer)["p2pFirst"], true);
+        peer.first = false;
+        assert!(public_member(&peer).get("p2pFirst").is_none());
+        assert!(!peer.receives_relay(&[7]));
+        peer.connection += 1;
+        assert!(peer.receives_relay(&[7]));
+    }
+
+    #[test]
+    fn playback_hints_are_transient_and_only_checkpoint_ticks_suppress_relay() {
+        for state in [false, true] {
+            let mut msg = json!({"direct":[1, 4294967295u32], "pos":42});
+            assert_eq!(playback_relay(msg.as_object_mut().unwrap(), state), Some(vec![1, u32::MAX]));
+            assert_eq!(msg, json!({"pos":42}));
+            let mut msg = json!({"checkpoint":true});
+            assert_eq!(playback_relay(msg.as_object_mut().unwrap(), state), state.then(Vec::new));
+            for bad in [json!([4294967296u64]), json!([1, -1]), json!("1")] {
+                let mut msg = json!({"direct":bad, "checkpoint":"true"});
+                assert_eq!(playback_relay(msg.as_object_mut().unwrap(), state), Some(vec![]));
+                assert_eq!(msg, json!({}));
+            }
+        }
+    }
+
+    #[test]
     fn empty_deadline_survives_reload_and_is_canceled_on_rejoin() {
         let mut meta = Meta { empty_since: Some(100.0), ..Default::default() };
         let deadline = 100.0 + GRACE_MS as f64;
-        assert!(!meta.observe(false, deadline - 1.0));
+        assert!(!meta.observe(0, deadline - 1.0));
         assert_eq!(meta.alarm_delay(deadline - 1.0), 1);
         let mut reloaded: Meta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
-        assert!(reloaded.observe(false, deadline));
-        assert!(!meta.observe(true, deadline - 1.0));
+        assert!(reloaded.observe(0, deadline));
+        assert!(!meta.observe(2, deadline - 1.0));
         assert_eq!(meta.empty_since, None);
-        assert!(!meta.observe(true, deadline + GRACE_MS as f64));
+        assert!(!meta.observe(2, deadline + GRACE_MS as f64));
     }
 
     #[test]
     fn a_restart_without_close_events_cannot_revive_a_stale_room() {
         let mut meta = Meta::default();
-        meta.observe(true, 100.0);
-        let checkpoint = 100.0 + BEAT_MS as f64;
+        meta.observe(2, 100.0);
+        let checkpoint = 100.0 + CHECKPOINT_MS as f64;
         let expired = checkpoint + GRACE_MS as f64;
         let mut stale: Meta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();
-        assert!(stale.observe(false, expired));
-        assert!(!meta.observe(false, checkpoint));
+        assert!(stale.observe(0, expired));
+        assert!(!meta.observe(0, checkpoint));
         assert_eq!(meta.alarm_delay(checkpoint), GRACE_MS);
-        assert!(!meta.observe(false, expired - 1.0));
-        assert!(meta.observe(false, expired));
+        assert!(!meta.observe(0, expired - 1.0));
+        assert!(meta.observe(0, expired));
     }
 
     #[test]
@@ -1092,7 +1294,7 @@ mod tests {
         meta.set_control(true, Some(true), true);
         let reserve = |id: &str, until| Reservation { id: id.into(), token: id.into(), joined: 1, until };
         meta.reservations.push(reserve("guest", 900.0));
-        assert_eq!(meta.alarm_delay(100.0), BEAT_MS);
+        assert_eq!(meta.alarm_delay(100.0), CHECKPOINT_MS);
         meta.reservations.push(reserve("a", 500.0));
         assert_eq!(meta.alarm_delay(100.0), 400);
         assert!(!meta.expire(499.0, Some("b")));

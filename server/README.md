@@ -25,7 +25,7 @@ worker-build --release
   `@cloudflare/workerd-linux-64@1.20261208.1` as `/opt/ytm-jam/workerd-1.20261208.1`
   (executable, read-only to the service). The Node image supplies system libraries
   and curl for the health check. No npm install or build runs at startup.
-- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v4/`,
+- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v5/`,
   retaining the `build/` subdirectory. `join.html` is embedded at compile time.
 - In Coolify use `compose.yaml` as a Compose service and route `https://jam-2.axurion.co:8080`
   to `relay` (internal port 8080, public port 443). No host port is published.
@@ -104,8 +104,8 @@ listeners (and the biggest room), totals (rooms created, joins, guest joins, roo
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins
 and peak listeners (UTC). It never includes room codes or names.
 
-Rooms report on every join, leave and end, plus a heartbeat every 30 seconds while people
-are in them. A room that stops reporting for 25 minutes drops out of the live counts (Stats sweeps every
+Rooms report on every join, leave and end, plus a heartbeat about every 10 minutes
+with two or more listeners. Solo rooms need no periodic heartbeat. A room that stops reporting for 25 minutes drops out of the live counts (Stats sweeps every
 5 minutes, so it can take up to 30), and `/stats` answers are reused for 20 seconds. Each
 report is also logged without the room code (`{"jam": "create", "members": ...}`), so
 Workers Logs can query it.
@@ -133,7 +133,8 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
     treat missing `party` and `edit` as false when connecting to an older relay.
   - `members {host, members, edit}` goes out on every join, leave and host change.
   - `control {on, queue, edit}` tells everyone the effective guest permissions.
-  - `state` and `tick` are stamped with `ts` and go to everyone except the sender.
+  - `state` and `tick` are stamped with `ts` and normally go to everyone except the sender.
+    See the P2P-first routing exceptions below.
     Extra state fields, including a queue `revision`, pass through to late joiners too.
   - `req {from, name, cmd}` reaches the host only.
   - `pong`, `error`, and `ended` round out the set.
@@ -152,7 +153,13 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
   socket open.
 - **Rules**:
   - When the host leaves without ending the room, the earliest-joined member becomes host after any reconnection grace period.
-  - When the room empties, the storage alarm wipes it 5 minutes later unless someone rejoins.
+  - A host alone has 15 minutes from creation or the last guest's departure. Playback,
+    pings and reconnects do not renew this deadline. Expiration sends `ended {reason:"solo"}`.
+    No periodic alarm runs while alone, except for a pending host reservation.
+  - When the room empties, the storage alarm wipes it after 5 minutes or at the existing
+    solo deadline, whichever comes first. If a crash loses all sockets without a close
+    event, the solo deadline still applies. Shared rooms use their next expected
+    two-minute checkpoint as the latest possible start of the empty grace period.
   - Each socket is rate-limited to a burst of 20 messages, refilling at 5/s.
   - Frames are capped at 256 KB.
 
@@ -186,8 +193,19 @@ network blocks direct connectivity, WebSocket playback and queue controls still 
   (guest) and the recipient's `connection` number. The relay supplies `from`, replaces
   `connection` with the sender's number and forwards the SDP with gathered ICE candidates
   only to that peer. No audio, account credentials or playlist access tokens are sent.
-- The host mirrors playback over WebSocket for fallback and late joins. `serial` orders
-  updates across transports; `base` identifies the snapshot a tick belongs to. Direct
+- `welcome.p2pFirst` enables selective routing. Clients supporting playback acknowledgments
+  advertise `first=1` alongside `p2p=1`; look for `p2pFirst` on the individual member too.
+  Older relays and guests retain mirrored playback. Solo hosts skip routine ticks and
+  send fresh state on a new guest's arrival. Full snapshots still reach SQLite for recovery.
+- `direct` on a WebSocket state or tick lists the socket connection numbers already served
+  directly, not member IDs. The relay omits those direct peers and strips routing hints.
+  With all guests direct, normal ticks stay off the relay. Seeks and a checkpoint about
+  every two minutes use `tick {checkpoint:true}` for storage without a broadcast.
+  Mixed rooms keep regular WebSocket ticks for the remaining listeners.
+- `serial` orders updates across transports; `base` identifies the snapshot a tick belongs
+  to. Guests acknowledge accepted direct playback with `{played: serial}`. If the latest
+  frame isn't acknowledged within 900 ms, the host sends fresh state and resumes relay
+  delivery for that connection. A full outbound channel falls back immediately. Direct
   requests carry `host`, `generation`, `requestId` and `cmd`. The host acknowledges
   receipt with `{ack: requestId}` and deduplicates retries. If no ACK arrives in 900 ms,
   the guest retries over WebSocket. An ACK is not permission to change local playback:

@@ -82,6 +82,8 @@ pub struct Member {
     pub name: String,
     #[serde(default)]
     p2p: bool,
+    #[serde(default, rename = "p2pFirst")]
+    p2p_first: bool,
     #[serde(default)]
     connection: u32,
 }
@@ -254,7 +256,7 @@ impl Cmd {
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, restore: Option<Box<RoomState>> },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
     /// What guests may do: control playback, add songs, edit the queue.
     Control { on: bool, queue: bool, edit: bool },
@@ -266,6 +268,8 @@ pub enum Event {
     /// A request the server turned down (`denied`, `rate`), the room keeps going.
     Notice(String),
     Direct(usize),
+    /// A peer joined or missed a direct update. Publish the current state via the relay.
+    Resync,
     /// The connection is gone for good: a reason to show.
     Closed(String),
     Reconnecting,
@@ -341,9 +345,10 @@ impl Jam {
         }
     }
 
-    pub fn send_tick(&self, t: &Tick) {
+    pub fn send_tick(&self, t: &Tick, jumped: bool) {
         let mut v = serde_json::to_value(t).unwrap_or_default();
         v["t"] = "tick".into();
+        if jumped { v["jumped"] = true.into(); }
         self.send(v);
     }
 
@@ -411,6 +416,8 @@ enum In {
         edit: bool,
         members: Vec<Member>,
         generation: Option<u32>,
+        #[serde(default, rename = "p2pFirst")]
+        p2p_first: bool,
         #[serde(rename = "resumeToken")]
         resume_token: Option<String>,
         state: Option<Stamped<RoomState>>,
@@ -431,7 +438,7 @@ enum In {
     Signal { from: String, kind: String, sdp: String, generation: Option<u32>, connection: u32 },
     Pong { c: i64, s: i64 },
     Error { code: String, msg: Option<String> },
-    Ended,
+    Ended { reason: Option<String> },
 }
 
 impl In {
@@ -439,13 +446,13 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token } => {
+            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first } => {
                 let state = match state {
                     Some(s) => Some(Stamped { v: s.v.checked()?, ..s }),
                     None => None,
                 };
                 let tick = tick.filter(|s| s.v.valid());
-                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token }
+                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first }
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ..s }),
             In::Tick(ref s) if !s.v.valid() => return None,
@@ -615,7 +622,7 @@ impl Conn {
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = &self.server;
         let create = if self.create { "1" } else { "0" };
-        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("p2p", if self.p2p { "1" } else { "0" })]);
+        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1"), ("resume", "1"), ("first", "1"), ("p2p", if self.p2p { "1" } else { "0" })]);
         // Through the proxy setting, like everything else.
         let connect = async {
             let u = url?;
@@ -713,7 +720,7 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token } => {
+                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first } => {
                             // A first guess until the pings answer.
                             self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
@@ -726,11 +733,11 @@ impl Conn {
                             });
                             self.create = false;
                             self.resume_token = resume_token;
-                            direct.welcome(&you, &host, &members, generation);
+                            direct.welcome(&you, &host, &members, generation, p2p_first);
                             // A guest may be promoted before the first host snapshot.
                             // Never publish that guest's previous, private queue.
                             let empty = you != host && state.is_none();
-                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), restore });
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, restore });
                             if empty {
                                 self.emit(Event::State(RoomState::default(), Instant::now()));
                             }
@@ -745,8 +752,9 @@ impl Conn {
                             }
                         }
                         In::Members { host, members, generation } => {
-                            direct.members(&host, &members, generation);
+                            let refresh = direct.members(&host, &members, generation);
                             self.emit(Event::Members { host, members });
+                            if refresh { self.emit(Event::Resync); }
                             self.emit(Event::Direct(direct.count()));
                         }
                         In::Signal { from, kind, sdp, generation, connection } => direct.signal(from, kind, sdp, generation, connection),
@@ -801,7 +809,10 @@ impl Conn {
                                 return End::Refused(text);
                             }
                         }
-                        In::Ended => return End::Done(Some(crate::tr!("jam-host-ended").to_owned())),
+                        In::Ended { reason } => {
+                            let message = if reason.as_deref() == Some("solo") { crate::tr!("jam-solo-ended") } else { crate::tr!("jam-host-ended") };
+                            return End::Done(Some(message.to_owned()));
+                        }
                     }
                 }
             }

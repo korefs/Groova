@@ -80,6 +80,7 @@ pub struct Session {
     /// An older relay rejects new commands, which the app treats as fatal.
     party: bool,
     transfer: bool,
+    p2p_first: bool,
     edit: bool,
     revision: Option<String>,
     queue_sig: u64,
@@ -377,8 +378,9 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer, restore } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, restore } => {
             s.transfer = transfer;
+            s.p2p_first = p2p_first;
             s.party = party;
             s.edit = edit;
             s.revision = None;
@@ -479,6 +481,11 @@ fn on_event(app: &mut App, e: Event) {
         Event::Notice(m) => {
             log::info!("jam: {m}");
             app.toast(m);
+        }
+        Event::Resync => {
+            if s.is_host() {
+                s.sent_sig = 0;
+            }
         }
         Event::Direct(count) => s.direct = count,
         Event::Reconnecting => {
@@ -605,7 +612,7 @@ fn host_send(app: &mut App) {
     let jumped = expected.abs_diff(tick.pos) > MAX_DRIFT.as_millis() as u64;
     if jumped || (tick.playing && at.elapsed() >= TICK_EVERY) {
         log::debug!("jam: sending tick at {} ms", tick.pos);
-        conn.send_tick(&tick);
+        conn.send_tick(&tick, jumped);
         s.sent = Some((tick, now));
     }
 }
@@ -1303,6 +1310,9 @@ fn room(app: &mut App, ui: &mut Ui) {
             } else {
                 dim(ui, &crate::tr!("jam-direct-count", count = app.jam.direct));
             }
+        }
+        if status.is_none() && host && app.jam.p2p_first && app.jam.members.len() == 1 {
+            dim(ui, crate::tr!("jam-no-guests-expiry"));
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {

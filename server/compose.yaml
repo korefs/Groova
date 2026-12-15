@@ -15,7 +15,7 @@ services:
       - "8080"
     volumes:
       - /opt/ytm-jam/workerd-1.20261208.1:/usr/local/bin/workerd:ro
-      - /opt/ytm-jam/v4:/srv/jam:ro
+      - /opt/ytm-jam/v5:/srv/jam:ro
       - /opt/ytm-jam/state:/state:rw
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/"]
