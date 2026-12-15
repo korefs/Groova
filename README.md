@@ -14,6 +14,15 @@
   <a href="server/README.md">Host a relay</a>
 </p>
 
+<p align="center">
+  <a href="https://groova.cc/music/groova.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/groova-still.webp">
+      <img src="docs/readme/groova.webp" width="900" alt="Watch the 32-second Groova intro: start a room, listen in sync, and share a queue">
+    </picture>
+  </a>
+</p>
+
 ## Listen together
 
 1. Open **Listen together**, start a room, and share the invitation link or six-character code.

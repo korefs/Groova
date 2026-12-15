@@ -5,6 +5,7 @@ import badge from '../../site/badge/classic.png';
 import inter from './inter.woff2';
 import license from './OFL.txt';
 import { findRelease, render } from './releases.mjs';
+import { videoResponse } from './video.mjs';
 
 const files = new Map([
   ['/music/cover.svg', [cover, 'image/svg+xml']],
@@ -53,6 +54,9 @@ export default {
     const url = new URL(request.url);
     const head = request.method === 'HEAD';
     if (!head && request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+    if (url.pathname === '/music/groova.mp4') {
+      return videoResponse(request, await env.ASSETS.fetch(request));
+    }
     if (files.has(url.pathname)) {
       const [asset, type] = files.get(url.pathname);
       return new Response(head ? null : asset, { headers: { ...headers, 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' } });

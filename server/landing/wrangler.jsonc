@@ -5,6 +5,11 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/music/groova.mp4"]
+  },
   "routes": [
     { "pattern": "groova.cc/*", "zone_name": "groova.cc" }
   ],
