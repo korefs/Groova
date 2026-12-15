@@ -1,0 +1,23 @@
+name: Main branch policy
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Require Groova develop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch and repository
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$HEAD_BRANCH" != develop ]]; then
+            echo '::error::Only develop in this repository can merge into main.'
+            exit 1
+          fi

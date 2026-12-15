@@ -47,7 +47,7 @@ Your own builds have Last.fm off, since the API key isn't in the source. To work
 
 ## Releases
 
-[Release Please](https://github.com/googleapis/release-please) maintains a release PR on `main`. `fix:` bumps the patch, `feat:` the minor, and `!` or a `BREAKING CHANGE:` footer the major. `docs:` and `chore:` alone don't trigger a release. Don't edit version numbers or create tags by hand.
+[Release Please](https://github.com/googleapis/release-please) maintains a release PR on `develop`. Target `develop` for contributions. Only a PR from this repository's `develop` branch can merge into `main`. Merging the release PR into `develop` triggers packaging before promotion to `main`. `fix:` bumps the patch, `feat:` the minor, and `!` or a `BREAKING CHANGE:` footer the major. `docs:` and `chore:` alone don't trigger a release. Don't edit version numbers or create tags by hand.
 
 Review and merge the release PR when ready. It updates Cargo.toml, Cargo.lock, the installer, the release manifest, and CHANGELOG.md. The workflow tags `groova-X.Y.Z` and attaches Windows x64, macOS Apple Silicon, and macOS Intel ZIPs plus SHA256SUMS.txt. Versions before 1.0 are GitHub prereleases. The website keeps the previous downloads until the new set is complete.
 
