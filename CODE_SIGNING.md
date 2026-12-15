@@ -1,18 +1,19 @@
-# Code signing policy
+# Groova code signing policy
 
-Windows releases are built from this repository by [GitHub Actions](.github/workflows/release.yml); nothing is built or signed on a personal machine.
+Groova is independently maintained at [korefs/Groova](https://github.com/korefs/Groova). The [release workflow](.github/workflows/release-please.yml) uses Release Please to tag releases. The [build workflow](.github/workflows/party.yml) builds the portable ZIPs on GitHub Actions and publishes them with `SHA256SUMS.txt`.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+## Current signing status
 
-What is signed: the Windows app (`ytm-rs.exe`) and its installer, for x64 and ARM64, in tagged releases only. Nightly builds are not signed.
+| Package | Signing status |
+| --- | --- |
+| Windows x64 | `Groova.exe` is not signed with Authenticode. |
+| macOS Intel | `Groova.app` is unsigned. |
+| macOS Apple Silicon | `Groova.app` has an ad hoc signature, not a Developer ID signature. |
 
-## Team
+Neither macOS package is notarized. Groova does not currently use SignPath. No external project or maintainer approves Groova releases on our behalf.
 
-- Committers and reviewers: [grapedjuice](https://github.com/grapedjuice)
-- Approvers: [grapedjuice](https://github.com/grapedjuice)
+## Verify a download
 
-Everyone on the team uses multi-factor authentication on GitHub and SignPath.
+Download the ZIP and `SHA256SUMS.txt` from the same [Groova release](https://github.com/korefs/Groova/releases). In the download directory, run `Get-FileHash .\Groova-*.zip -Algorithm SHA256` in PowerShell or `shasum -a 256 Groova-*.zip` on macOS. Compare the result with the entry for that exact filename. If it differs, do not open the ZIP.
 
-## Privacy
-
-See [PRIVACY.md](PRIVACY.md).
+A matching checksum verifies integrity against the published file list. It does not authenticate the publisher. Report unexpected files or mismatches through [Groova’s security reporting channel](SECURITY.md).

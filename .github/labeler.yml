@@ -72,11 +72,11 @@
           - "src/{autostart,update}.rs"
           - src/update/**
           - src/ui/notes.rs
-          - "{installer/**,linux/**,macos/**,flake.nix,.github/workflows/release.yml}"
+          - "{installer/**,linux/**,macos/**,flake.nix,.github/workflows/party.yml,.github/workflows/release-please.yml}"
 
 "area: website":
   - changed-files:
-      - any-glob-to-any-file: [site/**, .github/workflows/pages.yml]
+      - any-glob-to-any-file: [server/landing/**, site/badge/**]
 
 # A feature that also updates the README is still a feature.
 documentation:

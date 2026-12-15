@@ -17,16 +17,6 @@
 			"bucket_name": "ytm-rs-lyrics"
 		}
 	],
-	"kv_namespaces": [
-		// The production KV namespace that held the cache before the bucket. It is only read, so what it still
-		// holds is served until it expires (see "Moving from KV" in README.md). Remove this block 30 days after
-		// the first deploy with the bucket. A fork starting fresh leaves it out.
-		{
-			"binding": "LYRICS",
-			"id": "ad84c6d6583d4d569b5d14c3e1698871",
-			"remote": true
-		}
-	],
 	// Per-IP limits. MISS_LIMIT: cache misses (the only requests that cost the upstream anything).
 	// ALL_LIMIT: every POST /v2/lyrics, hits included, so one machine can't run up Worker and storage costs.
 	"ratelimits": [

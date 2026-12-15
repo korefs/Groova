@@ -19,8 +19,7 @@ function isTranslatedLocale(path) {
 function skipped(path, translationsOnly) {
   return (
     /(^|\/)(Cargo|flake)\.lock$/.test(path) ||
-    (!translationsOnly && isTranslatedLocale(path)) ||
-    path.startsWith('site/vendor/')
+    (!translationsOnly && isTranslatedLocale(path))
   );
 }
 

@@ -1,17 +1,18 @@
-# ytm-rs lyrics proxy
+# Groova lyrics proxy
+
+This is an optional self-hosted cache. Deploying it does not change the desktop client’s default server. Set `YTM_LYRICS_SERVER` to your own endpoint to use it.
 
 A caching proxy in front of the Better Lyrics API. It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Clients call this worker, which
 answers from its own memory, the location's edge cache or an R2 bucket and only calls the API when
 it has nothing stored. It sends the API
-our key, so clients don't need the API's token. It is a separate worker from the Jam relay
+the operator-provided key, so clients don't need the API's token. It is a separate worker from the Jam relay
 (`server/`), so the two deploy and fail on their own.
 
 The response body is the API's own `text/event-stream` text, unchanged, so the client's
 parser needs no change.
 
-It needs the Workers **Paid** plan, with R2 turned on for the account. The free plan's daily
-request limit is far below what the app's users send. When a write to the bucket fails the worker
+Enable R2 on your Cloudflare account and size your Workers plan for the expected request volume. When a write to the bucket fails the worker
 only logs it and goes on, so on an account where writes are refused the caching would silently stop.
 
 ## Endpoints
@@ -308,8 +309,8 @@ Secrets:
 
 | Name | Meaning |
 |---|---|
-| `BL_API_KEY` | The API key the operator gave us. Sent upstream as `x-api-key`. |
-| `INVALIDATE_SECRET` | The second secret the operator gave us: the bearer token their `/invalidate` callbacks send. |
+| `BL_API_KEY` | The API key provided by the API operator. Sent upstream as `x-api-key`. |
+| `INVALIDATE_SECRET` | The second secret provided by the API operator: the bearer token their `/invalidate` callbacks send. |
 
 The API key is sent upstream in a plain `x-api-key: <key>` header on `POST /v2/lyrics` (no
 `Bearer` prefix, no `Authorization` header). It is set in `attach_api_key` in `src/lib.rs`. A
@@ -319,10 +320,7 @@ limits a key per minute and per day and answers 429 with `Retry-After` over eith
 on (capped at 3600 seconds). If the API refuses the key (401 or 403), the worker answers 503 and
 logs "upstream auth rejected".
 
-User-Agent: the API requires a `ytm-rs/...` one. If the client's `User-Agent` starts with
-`ytm-rs/`, it is forwarded (printable ASCII only, at most 200 characters). Otherwise the worker
-sends `ytm-rs/lyrics-proxy-<version> (+https://github.com/grapedjuice/ytm-rs)`
-(`upstream_user_agent` in `src/lib.rs`).
+The API requires a specific User-Agent prefix. The Worker forwards matching client headers (printable ASCII only, at most 200 characters). Otherwise it uses the compatibility prefix and Groova’s repository URL. See `upstream_user_agent` in [the Worker](src/lib.rs).
 
 ## Deploy (going live)
 
@@ -332,8 +330,9 @@ and Node (for `npx`). Wrangler runs the build for you through `worker-build`.
 ```sh
 cd lyrics-server
 npx wrangler login                          # once
-npx wrangler r2 bucket create ytm-rs-lyrics # the bucket_name in wrangler.jsonc
-npx wrangler r2 bucket lifecycle add ytm-rs-lyrics expire-old --expire-days 31 --force
+bucket=$(awk -F'"' '/"bucket_name":/ {print $4; exit}' wrangler.jsonc)
+npx wrangler r2 bucket create "$bucket"
+npx wrangler r2 bucket lifecycle add "$bucket" expire-old --expire-days 31 --force
 npx wrangler secret put BL_API_KEY          # the API key from the operator, sent as x-api-key
 npx wrangler secret put INVALIDATE_SECRET   # the operator's second secret
 npx wrangler deploy
@@ -344,12 +343,7 @@ serving an object at its own expiry and deletes it when it is asked for again; t
 the ones nobody asks for again, so the bucket doesn't grow without end. Keep it at least a day
 longer than `CACHE_TTL_SECS`.
 
-A fork deploying its own copy picks its own bucket name in `wrangler.jsonc` and removes the
-`kv_namespaces` block (it holds the production namespace the cache is moving out of).
-
-The worker (`ytm-rs-lyrics`) comes up at `https://ytm-rs-lyrics.<your-subdomain>.workers.dev`.
-Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers.dev/invalidate`
-(here `https://ytm-rs-lyrics.<your-subdomain>.workers.dev/invalidate`).
+Use your own R2 bucket. A new deployment needs no legacy KV binding. Give the API operator the deployed Worker URL with `/invalidate` appended.
 
 ## Develop and test
 
@@ -365,7 +359,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 To try the whole worker locally, with no account, run a small mock of the API (anything that
-answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-api-key: testkey` and a `ytm-rs/` User-Agent), put dummy values in
+answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-api-key: testkey` and the required User-Agent prefix), put dummy values in
 `.dev.vars` (it is gitignored), and start wrangler (the rate limit bindings work locally too):
 
 ```

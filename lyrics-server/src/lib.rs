@@ -1,4 +1,4 @@
-//! ytm-rs lyrics proxy. Sits in front of the Better Lyrics API: clients call this
+//! Groova lyrics proxy. Sits in front of the Better Lyrics API: clients call this
 //! worker, which answers from its caches (memory, the edge, and an R2 bucket) and only calls
 //! the API on a miss. See README.md.
 
@@ -64,7 +64,7 @@ const MAX_RETRY_AFTER_SECS: u64 = 3600;
 /// The upstream only accepts keyed requests whose User-Agent starts with this.
 const USER_AGENT_PREFIX: &str = "ytm-rs/";
 /// Sent upstream when the client's own User-Agent isn't a `ytm-rs/` one.
-const FALLBACK_USER_AGENT: &str = concat!("ytm-rs/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)");
+const FALLBACK_USER_AGENT: &str = concat!("ytm-rs/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/korefs/Groova)");
 const MAX_USER_AGENT_LEN: usize = 200;
 /// Spicy Lyrics' terms allow keeping its lyrics for 30 days from the upstream's fetch of them.
 const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
@@ -73,7 +73,7 @@ const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     let path = req.url()?.path().to_owned();
     match (req.method(), path.as_str()) {
-        (Method::Get, "/") => Response::ok("ytm-rs lyrics proxy"),
+        (Method::Get, "/") => Response::ok("Groova lyrics proxy"),
         (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env, &ctx).await,
         (Method::Post, "/invalidate") => invalidate(&mut req, &env).await,
         _ => Response::error("not found", 404),

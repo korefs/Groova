@@ -69,12 +69,7 @@ body:
       description: |
         Paste the part of `Groova.log` from around when it happened. If you've restarted the app since, it's in `Groova.prev.log` instead. Have a look through it before posting and take out anything you'd rather keep private.
 
-        Settings › About › Log files › Open opens the folder they're in. In versions without it:
-
-        - Windows: `%APPDATA%\ytm-rs\data`
-        - macOS: `~/Library/Application Support/ytm-rs`
-        - Linux: `~/.local/share/ytm-rs`
-        - Portable: the `data` folder beside the app
+        Choose Settings › About › Log files › Open. In a portable build, you can also find the logs in the `data` folder beside `Groova.exe` or `Groova.app`.
       render: text
   - type: textarea
     id: more

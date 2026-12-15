@@ -1,7 +1,6 @@
 name: Tests
 
 # Runs the tests and clippy on every pull request and on main, on Windows and Linux.
-# (macOS runs the tests in the release job, before a release is published.)
 # Not for changes only to the README and its screenshots, which the code doesn't use.
 on:
   pull_request:
@@ -58,11 +57,6 @@ jobs:
 
       - name: Test
         run: cargo test --locked
-
-      # How the release workflow names a nightly, against a throwaway repo's tags.
-      - name: Test the nightly version
-        if: runner.os == 'Linux'
-        run: bash .github/scripts/nightly-version.test.sh
 
       # Also when a test failed, so one run shows both.
       - name: Clippy

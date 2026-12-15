@@ -10,7 +10,7 @@
 //! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
 //! - The original's LRCLib lyrics, retimed for a speed edit with no synced lyrics.
 //!
-//! Better Lyrics is asked through the maintainer's caching proxy, which needs no token. Only
+//! Better Lyrics is asked through the third-party caching proxy, which needs no token. Only
 //! with `YTM_LYRICS_DIRECT=1` is the API itself the fallback: it needs a JWT, obtained by
 //! exchanging a Cloudflare Turnstile token (see turnstile.rs). JWTs last 24 h and are cached
 //! on disk.
@@ -25,7 +25,7 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 const API: &str = "https://lyrics.api.dacubeking.com/";
-/// The maintainer's caching proxy in front of `API`, asked first for the Better Lyrics
+/// The third-party caching proxy in front of `API`, asked first for the Better Lyrics
 /// stream. `YTM_LYRICS_SERVER` overrides it (e.g. `http://127.0.0.1:8787/` for `wrangler
 /// dev`); empty or `off` skips it, so `API` is used only with `YTM_LYRICS_DIRECT`.
 const LYRICS_PROXY: &str = "https://ytm-rs-lyrics.grapedjuice.workers.dev/";

@@ -37,7 +37,7 @@
 //! Two legacy channels, both picked from the list of releases: stable takes the newest
 //! published release; nightly also takes the prereleases built from main every night
 //! there are new changes (tagged `v<version>-nightly.<date>`, named after the version
-//! they lead up to; see .github/scripts/nightly-version.sh), whichever is newer. A
+//! they lead up to), whichever is newer. A
 //! nightly build knows its version from `YTM_VERSION`, set when it was built. Switching
 //! back to stable from a nightly installs the latest stable release, though its version
 //! is lower.
@@ -1164,7 +1164,7 @@ mod tests {
         assert!(!in_flatpak(&info, false));
         assert!(in_flatpak(&info, true));
         std::fs::write(&info, "[Application]
-name=io.github.grapedjuice.ytm-rs
+name=cc.groova.desktop
 ").unwrap();
         assert!(in_flatpak(&info, false));
         // A folder by that name isn't the file.

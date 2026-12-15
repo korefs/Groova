@@ -1,18 +1,11 @@
-# Security Policy
+# Groova security policy
 
-## Supported Versions
+## Supported releases
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.3.x   | :white_check_mark: |
-| < 0.3   | :x:                |
+Security fixes target the latest [Groova release](https://github.com/korefs/Groova/releases), including prereleases before 1.0. Older builds are not maintained separately. See [Code signing](CODE_SIGNING.md) for package verification.
 
-## Reporting a Vulnerability
+## Report a vulnerability
 
-Please don't report security vulnerabilities through public GitHub issues, discussions or pull requests.
+Use [GitHub’s private vulnerability reporting for Groova](https://github.com/korefs/Groova/security/advisories/new). Please do not post security-sensitive details in public issues, discussions, or pull requests.
 
-Instead, report them through GitHub's [private vulnerability reporting](https://github.com/grapedjuice/ytm-rs/security/advisories/new). You can find out more about the process [here](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability).
-
-You should get a reply within 7 days. If the vulnerability is accepted, a fix will be released and a security advisory published, crediting you unless you ask not to be. If it's declined, you'll be told why.
-
-Please don't disclose the vulnerability publicly until a fix has been released.
+Include the Groova version, operating system, affected feature, and steps to reproduce the issue. Remove cookies, tokens, private room codes, and personal information from logs and screenshots before sharing them.
