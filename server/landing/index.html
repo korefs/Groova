@@ -1,11 +1,15 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="{{locale}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101012">
-  <title>Groova — Ouça junto no YouTube Music</title>
-  <meta name="description" content="Crie uma sala, monte a fila com seus amigos e ouça o YouTube Music em sincronia. Baixe o Groova para Windows e macOS.">
+  <title>Groova — {{title}}</title>
+  <meta name="description" content="{{lead}} {{platforms}}">
+  <link rel="alternate" hreflang="pt-BR" href="https://groova.cc/pt/">
+  <link rel="alternate" hreflang="es" href="https://groova.cc/es/">
+  <link rel="alternate" hreflang="en-US" href="https://groova.cc/en/">
+  <link rel="alternate" hreflang="x-default" href="https://groova.cc/">
   <link rel="icon" href="/music/groova.svg" type="image/svg+xml">
   <link rel="preload" href="/music/inter.woff2" as="font" type="font/woff2" crossorigin>
   <style>
@@ -43,7 +47,7 @@
     .art:before{content:'';position:absolute;inset:-16% -4%;z-index:-1;background:radial-gradient(ellipse,#adff4226,transparent 70%);filter:blur(16px)}
     .sleeve,.record,.label{position:absolute;aspect-ratio:1;border-radius:50%}
     .sleeve{width:67%;height:auto;transform:rotate(-7deg);left:3%;top:-1%;border-radius:1%;box-shadow:6px 12px 30px #000b,1px 1px 1px #999}
-    .record{width:65%;right:0;top:3%;background:repeating-radial-gradient(circle,#08080a33 0 1px,#fff1 1px 1.6px,#0003 1.6px 3.2px),conic-gradient(from 25deg,#111113,#404044 9%,#141416 17%,#0a0a0b 21%,#535356 32%,#0d0d0e 42%,#121214 57%,#39393e 65%,#101013 78%,#49494e 87%,#0b0b0b);box-shadow:0 0 0 3px #090909,0 0 0 4px #48484a,7px 15px 26px #0009}
+    .record{width:65%;right:0;top:3%;box-shadow:0 0 0 3px #090909,0 0 0 4px #48484a,7px 15px 26px #0009}
     .record:after{content:'';position:absolute;inset:5%;border:2px solid #0a0a0bd9;border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff18,0 0 0 1px #ffffff21}
     .label{inset:32%;background:#ff96bf;border:5px solid #151517;box-shadow:0 0 0 7px #08080a,0 0 0 8px #fff3;display:grid;place-items:center;transform:rotate(15deg)}
     .label:before{content:'';position:absolute;inset:5%;border:1px solid #15151777;border-radius:50%}
@@ -76,6 +80,27 @@
     @media(max-width:1000px){.wrap{width:91%}.platforms{gap:10px}.download{padding:19px 15px;gap:12px}.arrow{width:34px;height:34px}.download small{font-size:12px}.lead{max-width:95%}.os{width:25px}}
     @media(max-width:800px){.wrap{max-width:560px;width:89%}header{height:74px}.brand{font-size:20px;gap:7px}.brand img{width:30px}nav{gap:16px;font-size:13px}nav a{padding:8px 11px}.hero{grid-template-columns:1fr;padding:40px 0 44px;gap:46px}.art{width:80%;max-width:364px;margin:auto}.lead{max-width:430px;font-size:17px}h1{font-size:clamp(52px,12vw,72px);margin:18px 0}.platforms{grid-template-columns:1fr}.download{padding:16px 21px;gap:18px}.download small{font-size:13px}.os{width:28px}.arrow{width:40px;height:40px}h2{font-size:21px}.heading{margin-bottom:14px}.meta,footer{align-items:flex-start;flex-direction:column;gap:12px}footer{margin-top:30px}.meta{font-size:12px}}
     @media(max-width:450px){nav a span{display:none}nav a{padding:9px}nav a svg{width:18px;height:18px}nav{gap:14px}.brand{font-size:19px}nav button,.heading .link{font-size:12px}.download{padding:15px 16px;gap:12px}.lead{font-size:16px}.heading{flex-wrap:wrap}}
+    .languages{display:flex;padding:3px;background:#1a1a1d;border:1px solid #37373b;border-radius:32px}
+    .languages a{font-size:12px;padding:6px 10px;border:0;color:var(--soft);font-weight:650}
+    .languages a[aria-current=page]{background:var(--green);color:var(--ink)}
+    .languages a:hover:not([aria-current=page]){color:#fff;background:#363639}
+    :lang(es) h1{font-size:clamp(48px,6.45vw,82px)}
+    .record{background:#121214}
+    .platter{position:absolute;inset:0;border-radius:50%;background:repeating-radial-gradient(circle,#08080a33 0 1px,#fff1 1px 1.6px,#0003 1.6px 3.2px),conic-gradient(from 25deg,#111113,#404044 9%,#141416 17%,#0a0a0b 21%,#535356 32%,#0d0d0e 42%,#121214 57%,#39393e 65%,#101013 78%,#49494e 87%,#0b0b0b)}
+    .label svg{position:absolute;right:10%;width:24%;height:auto;color:#131315}
+    @media(max-width:800px){:lang(es) h1{font-size:clamp(39px,12vw,72px)}.languages a{padding:6px 8px}}
+    @media(max-width:555px){header{height:auto;flex-wrap:wrap;padding:16px 0;gap:14px}nav{width:100%;justify-content:space-between;gap:6px}nav .link{position:absolute;right:5.5%;top:12px}.hero{padding-top:30px}}
+    @media(max-width:360px){.download{padding:14px 12px;gap:10px}.download small{font-size:12px}.arrow{width:34px;height:34px}}
+    @media(prefers-reduced-motion:no-preference){
+      .record{animation:unsleeve 1.25s cubic-bezier(.16,.88,.25,1) both;transition:translate .6s cubic-bezier(.2,.8,.2,1)}
+      .platter{animation:spin 8s linear infinite}
+      .spark{animation:twinkle 3s ease-in-out infinite}
+      .art:hover .record{translate:5% 0}
+      .art:active .platter{animation-play-state:paused}
+    }
+    @keyframes unsleeve{from{transform:translateX(-48%)}to{transform:translateX(0)}}
+    @keyframes spin{to{transform:rotate(1turn)}}
+    @keyframes twinkle{50%{transform:translateY(-8%) rotate(-6deg) scale(.8);opacity:.7}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}.download:hover{transform:none}}
   </style>
 </head>
@@ -89,8 +114,9 @@
   <div class="wrap">
     <header>
       <div class="brand"><img src="/music/groova.svg" width="38" height="38" alt="">Groova</div>
-      <nav aria-label="Links">
-        <button id="help" popovertarget="instructions" aria-haspopup="dialog">Como funciona?</button>
+      <nav aria-label="{{links}}">
+        <div class="languages" role="group" aria-label="{{language}}">{{languageLinks}}</div>
+        <button id="help" popovertarget="instructions" aria-haspopup="dialog">{{help}}</button>
         <a class="link" aria-label="GitHub" href="https://github.com/korefs/Groova"><svg aria-hidden="true"><use href="#github"/></svg><span>GitHub</span></a>
       </nav>
     </header>
@@ -98,17 +124,17 @@
       <section class="hero">
         <div>
           <a class="version" href="{{release}}">Groova<span>{{version}}</span></a>
-          <h1>Dê o play.<em>Ouça junto.</em></h1>
-          <p class="lead">Crie uma sala, monte a fila com seus amigos e ouça o YouTube Music em sincronia.</p>
+          <h1>{{play}}<em>{{together}}</em></h1>
+          <p class="lead">{{lead}}</p>
         </div>
         <div class="art" aria-hidden="true">
-          <div class="record"><div class="label"></div></div>
+          <div class="record"><div class="platter"><div class="label"><svg viewBox="0 0 32 32"><path d="M16 0Q17 15 32 16Q17 17 16 32Q15 17 0 16Q15 15 16 0"/></svg></div></div></div>
           <img class="sleeve" src="/music/cover.svg" alt="" width="500" height="500">
           <svg class="spark" viewBox="0 0 64 64"><path d="M30 0Q31 28 54 32Q31 34 29 64Q27 35 4 32Q26 29 30 0M53 0Q54 12 64 13Q54 14 53 26Q52 14 42 13Q53 12 53 0"/></svg>
         </div>
       </section>
       <section aria-labelledby="download">
-        <div class="heading"><h2 id="download">Baixe o app</h2><a class="link" href="https://github.com/korefs/Groova/releases">Todas as versões <svg aria-hidden="true"><use href="#external"/></svg></a></div>
+        <div class="heading"><h2 id="download">{{download}}</h2><a class="link" href="https://github.com/korefs/Groova/releases">{{releases}} <svg aria-hidden="true"><use href="#external"/></svg></a></div>
         <div class="platforms">
           <a class="download" href="{{windows-x64}}">
             <svg class="os" aria-hidden="true" viewBox="0 0 24 24"><path d="M0 0h11.3v11.3H0zm12.7 0H24v11.3H12.7zM0 12.7h11.3V24H0zm12.7 0H24V24H12.7z"/></svg>
@@ -123,17 +149,17 @@
             <div><strong>macOS</strong><small>Intel · ZIP{{macos-intel-size}}</small></div><span class="arrow"><svg aria-hidden="true"><use href="#down"/></svg></span>
           </a>
         </div>
-        <div class="meta"><p>Versões portáteis, sem assinatura de desenvolvedor.</p><a class="link" id="checksums" href="{{checksums}}">Verificar SHA-256 <svg aria-hidden="true"><use href="#external"/></svg></a></div>
+        <div class="meta"><p>{{portable}}</p><a class="link" id="checksums" href="{{checksums}}">{{verify}} <svg aria-hidden="true"><use href="#external"/></svg></a></div>
       </section>
     </main>
-    <footer><span>Groova · Uma versão independente do ytm-rs</span><div><a class="link" href="https://github.com/korefs/Groova#readme">Código-fonte <svg aria-hidden="true"><use href="#external"/></svg></a></div></footer>
+    <footer><span>Groova · {{footer}}</span><div><a class="link" href="https://github.com/korefs/Groova#readme">{{source}} <svg aria-hidden="true"><use href="#external"/></svg></a></div></footer>
   </div>
   <dialog popover id="instructions" aria-labelledby="guide">
-    <div class="heading"><h2 id="guide">Como funciona?</h2><button popovertarget="instructions" popovertargetaction="hide" aria-label="Fechar"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m5 5 14 14m0-14L5 19"/></svg></button></div>
+    <div class="heading"><h2 id="guide">{{help}}</h2><button popovertarget="instructions" popovertargetaction="hide" aria-label="{{close}}"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m5 5 14 14m0-14L5 19"/></svg></button></div>
     <ol>
-      <li>Baixe o ZIP para o seu computador, extraia a pasta e abra o Groova. Cada pessoa usa a própria conta do YouTube Music.</li>
-      <li>Em <strong>Ouvir juntos</strong>, crie uma sala e envie o código para seus amigos. Todos precisam usar o mesmo servidor.</li>
-      <li>Escolha uma música e dê o play. Você decide quem pode editar a fila e controlar a reprodução.</li>
+      <li>{{install}}</li>
+      <li>{{invite}}</li>
+      <li>{{control}}</li>
     </ol>
   </dialog>
 </body>

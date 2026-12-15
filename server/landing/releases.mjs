@@ -1,3 +1,5 @@
+import { languages } from './languages.mjs';
+
 const repo = 'https://github.com/korefs/Groova/releases';
 const platforms = ['windows-x64', 'macos-apple-silicon', 'macos-intel'];
 
@@ -22,14 +24,19 @@ export function findRelease(releases) {
   return null;
 }
 
-export function render(html, release) {
+export function render(html, release, language = 'pt') {
+  const text = languages[language];
   const base = release && `${repo}/download/${release.tag}`;
   const fields = {
-    version: release ? `v${release.version}` : 'Versões no GitHub',
+    ...text,
+    languageLinks: Object.entries(languages).map(([code, { locale }]) =>
+      `<a href="/${code}/" hreflang="${locale}" lang="${locale}" aria-current="${code === language ? 'page' : 'false'}">${code.toUpperCase()}</a>`
+    ).join(''),
+    version: release ? `v${release.version}` : text.fallback,
     release: release ? `${repo}/tag/${release.tag}` : repo,
     checksums: release ? `${base}/SHA256SUMS.txt` : repo,
   };
-  const size = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+  const size = new Intl.NumberFormat(text.locale, { maximumFractionDigits: 1 });
   for (const key of platforms) {
     const file = release?.files[key];
     fields[key] = file ? `${base}/${file.name}` : repo;

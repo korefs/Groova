@@ -1,6 +1,6 @@
-# ytm-rs Jam server
+# Groova Jam server
 
-The relay behind ytm-rs "Jam" (listen together). It's a Cloudflare Worker written in Rust
+The relay behind Groova "Jam" (listen together). It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Each room is one SQLite-backed
 Durable Object, which means it runs on the Workers free plan. Audio never passes through
 it. Every client streams from YouTube itself, and the server only relays small JSON control
@@ -72,7 +72,9 @@ checks the build; omitting `--dry-run` changes production. The VPS has independe
 The independent `ytm-rs-jam-landing` Worker handles `groova.cc/*` and serves only the
 home page and its assets. It has no bindings to the relay or room data. `/join`,
 `/jam/*`, and `/stats` are served separately on `jam.groova.cc`.
-From `server/landing`, use `node --test releases.test.mjs`, `npx wrangler@4 dev`
+The root chooses Brazilian Portuguese, Spanish, or US English from `Accept-Language`,
+falling back to Portuguese. `/pt/`, `/es/`, and `/en/` override the browser preference.
+From `server/landing`, use `node --test *.test.mjs`, `npx wrangler@4 dev`
 and `npx wrangler@4 deploy`. The page uses the newest complete `groova-*` release (or a legacy `party-*` release)
 from `korefs/Groova`, including prereleases. It refreshes after five minutes on
 traffic and links back to Releases if GitHub is unavailable on a cold cache.

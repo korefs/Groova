@@ -5,6 +5,7 @@ import badge from '../../site/badge/classic.png';
 import inter from './inter.woff2';
 import license from './OFL.txt';
 import { findRelease, render } from './releases.mjs';
+import { languageFor, languages } from './languages.mjs';
 import { videoResponse } from './video.mjs';
 
 const files = new Map([
@@ -61,8 +62,12 @@ export default {
       const [asset, type] = files.get(url.pathname);
       return new Response(head ? null : asset, { headers: { ...headers, 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' } });
     }
-    if (url.pathname !== '/') return new Response(null, { status: 404 });
+    const language = languageFor(url.pathname, request.headers.get('Accept-Language'));
+    if (!language) return new Response(null, { status: 404 });
     const release = await downloads(url, ctx).catch(() => null);
-    return new Response(head ? null : render(page, release), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60' } });
+    const cache = url.pathname === '/' ? { Vary: 'Accept-Language', 'Cache-Control': 'private, max-age=60' } : { 'Cache-Control': 'public, max-age=60' };
+    return new Response(head ? null : render(page, release, language), {
+      headers: { ...headers, ...cache, 'Content-Type': 'text/html; charset=utf-8', 'Content-Language': languages[language].locale },
+    });
   },
 };
