@@ -17,7 +17,6 @@ permissions:
   contents: read
 
 env:
-  YTM_PARTY_BUILD: '1'
   RELEASE_TAG: ${{ inputs.tag }}
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
@@ -68,7 +67,7 @@ jobs:
           Copy-Item "target\$env:TARGET\release\ytm-rs.exe" "$dir\Groova.exe"
           Copy-Item README.md, LICENSE $dir
           if ((Get-AuthenticodeSignature "$dir\Groova.exe").Status -ne 'NotSigned') { throw 'Expected an unsigned executable' }
-          'Keep this file beside Groova.exe for portable data. Update this build manually.' | Set-Content "$dir\portable.txt"
+          'Keep this file beside Groova.exe for portable data and in-app updates.' | Set-Content "$dir\portable.txt"
           Compress-Archive $dir "Groova-$env:YTM_VERSION-$env:PLATFORM.zip"
       - name: Package macOS without a developer identity
         if: runner.os == 'macOS'

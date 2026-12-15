@@ -70,6 +70,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{autostart,update}.rs"
+          - src/update/**
           - src/ui/notes.rs
           - "{installer/**,linux/**,macos/**,flake.nix,.github/workflows/release.yml}"
 

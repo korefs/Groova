@@ -3591,10 +3591,6 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// package or a Flatpak (which only say a new version is out): updates only apply there.
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
-    // Party packages must not replace themselves with a build for a different relay.
-    if option_env!("YTM_PARTY_BUILD").is_some() {
-        return false;
-    }
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
 }

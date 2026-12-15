@@ -31,7 +31,10 @@
 //! finds, and any other on request ([`Updater::notes`]), for the update dialog, the
 //! card shown after updating and Settings.
 //!
-//! Two channels, both picked from the list of releases: stable takes the newest
+//! Groova ZIPs use a single channel of published `groova-X.Y.Z` releases, including
+//! versions below 1.0. Other package formats keep the legacy channel selection.
+//!
+//! Two legacy channels, both picked from the list of releases: stable takes the newest
 //! published release; nightly also takes the prereleases built from main every night
 //! there are new changes (tagged `v<version>-nightly.<date>`, named after the version
 //! they lead up to; see .github/scripts/nightly-version.sh), whichever is newer. A
@@ -49,6 +52,8 @@
 //! same IP address (a VPN, a proxy, a carrier's NAT). `YTM_GITHUB_TOKEN` sends a token
 //! with them for 5,000 an hour ([`github_api`]); a check turned down for the limit
 //! tries again when it ends ([`State::RateLimited`]).
+
+mod groova;
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -82,7 +87,7 @@ pub enum State {
     Checking,
     UpToDate,
     Downloading { version: String, percent: u8 },
-    /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
+    /// `installer` is the setup exe or the new executable inside the staged package.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
     /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
@@ -303,6 +308,15 @@ fn rpm_package(version: &str, arch: &str) -> String {
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/Groova`).
 pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
+}
+
+/// Only the portable packages we actually ship use the Groova ZIP format.
+pub fn groova_platform() -> Option<&'static str> {
+    static PLATFORM: std::sync::OnceLock<Option<&str>> = std::sync::OnceLock::new();
+    *PLATFORM.get_or_init(|| {
+        portable_dir()?;
+        groova::platform(std::env::consts::OS, std::env::consts::ARCH)
+    })
 }
 
 /// The release asset this copy updates from.
@@ -694,21 +708,26 @@ impl Updater {
 
     async fn run(&self, nightly: bool) -> anyhow::Result<State> {
         let http = client()?;
-        // The list, on stable too: GitHub's latest release is the one copies before 2.0.3
-        // read, so it can stay the 2.0.3 that brings 2.0.2 back to 0.x while 0.x goes on.
-        let feed = std::env::var("YTM_UPDATE_FEED").unwrap_or_else(|_| format!("{ALL_RELEASES}?per_page=30"));
+        // /latest omits GitHub prereleases, including every Groova version before 1.0.
+        let platform = groova_platform();
+        let feed = if platform.is_some() && !cfg!(debug_assertions) { None } else { std::env::var("YTM_UPDATE_FEED").ok() };
+        let feed = feed.unwrap_or_else(|| format!("{ALL_RELEASES}?per_page=30"));
         let feed: serde_json::Value = github_api(&http, &feed).await?.json().await?;
-        let release = pick_release(feed, nightly).ok_or_else(|| anyhow::anyhow!("no releases found"))?;
+        let release = match platform {
+            Some(p) => groova::pick(feed, p),
+            None => pick_release(feed, nightly),
+        }.ok_or_else(|| anyhow::anyhow!("no published releases found for this platform"))?;
         let tag = release["tag_name"].as_str().unwrap_or_default();
+        let version = tag.strip_prefix("groova-").unwrap_or_else(|| tag.trim_start_matches('v')).to_owned();
         if let Some(body) = release["body"].as_str() {
-            self.notes.lock().unwrap().insert(tag.trim_start_matches('v').to_owned(), Some(body.to_owned()));
+            self.notes.lock().unwrap().insert(version.clone(), Some(body.to_owned()));
         }
         let current = current_version();
-        if !wanted(tag, &current, nightly) {
-            log::info!("update: {current} is current (latest {tag}, {} channel)", if nightly { "nightly" } else { "stable" });
+        let update = if platform.is_some() { groova::newer(&version, &current) } else { wanted(tag, &current, nightly) };
+        if !update {
+            log::info!("update: {current} is current (latest {tag})");
             return Ok(State::UpToDate);
         }
-        let version = tag.trim_start_matches('v').to_owned();
         // A Flatpak downloads nothing, so it doesn't wait for an asset (and there's none
         // for every architecture it may run on): the link is to the release's page.
         if flatpak() {
@@ -716,13 +735,16 @@ impl Updater {
             return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
         }
         let portable = portable_dir().is_some();
-        let want = asset_name(&version);
+        let want = platform.map_or_else(|| asset_name(&version), |p| groova::name(&version, p));
         // A release published before its installer was built: nothing to install
         // yet, so this isn't an error. The next check picks it up.
         let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == want.as_str())) else {
             log::info!("update: release {tag} has no {want} yet");
             return Ok(State::UpToDate);
         };
+        if platform.is_some() {
+            groova::validate(asset, tag, &want)?;
+        }
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
         if packaged() {
             log::info!("update: {version} is out");
@@ -740,8 +762,9 @@ impl Updater {
             let mut file = std::io::BufWriter::new(std::fs::File::create(&part)?);
             let (mut got, mut shown) = (0u64, 0u8);
             while let Some(chunk) = resp.chunk().await? {
-                std::io::Write::write_all(&mut file, &chunk)?;
                 got += chunk.len() as u64;
+                anyhow::ensure!(size == 0 || got <= size, "download exceeds expected size");
+                std::io::Write::write_all(&mut file, &chunk)?;
                 let percent = (got * 100).checked_div(size).map_or(0, |p| p.min(100) as u8);
                 if percent != shown {
                     shown = percent;
@@ -778,7 +801,9 @@ impl Updater {
             }
         }
         let unpacked = self.dir.join(format!("ytm-rs-{version}"));
-        let ready = if cfg!(target_os = "macos") && !portable {
+        let ready = if let Some(p) = platform {
+            groova::unpack(&path, &self.dir.join(format!("Groova-{version}")), p)?
+        } else if cfg!(target_os = "macos") && !portable {
             open_dmg(&path, &unpacked)?
         } else if appimage_file().is_some() {
             // The AppImage is the whole app, nothing to unpack.

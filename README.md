@@ -43,7 +43,11 @@ Groova starts with charcoal backgrounds, lime controls, and a pink progress bar.
 
 ## Install
 
-[Download the portable ZIP](https://groova.cc/) for Windows x64, macOS Apple Silicon, or macOS Intel. Extract it into a writable folder and open `Groova.exe` or `Groova.app`. Updates are manual. Keep the `data` folder when upgrading.
+[Download the portable ZIP](https://groova.cc/) for Windows x64, macOS Apple Silicon, or macOS Intel. Extract it into a writable folder and open `Groova.exe` or `Groova.app`.
+
+Starting with 0.2.0, Groova checks for updates on startup and every six hours. It downloads the matching ZIP from [Groova releases](https://github.com/korefs/Groova/releases), verifies its SHA-256, and installs it when you quit. You can also choose **Restart to update** or change **Automatic updates** in Settings. Closing a window to the tray doesn't quit the app.
+
+**Upgrading from 0.1.0?** That build cannot update itself. Quit it and replace `Groova.exe` or `Groova.app` once with the new one. Keep `portable.txt` and the `data` folder in place.
 
 These builds have no Windows Authenticode signature or Apple Developer ID notarization. Apple Silicon uses an ad hoc signature. Compare your ZIP’s SHA-256 with `SHA256SUMS.txt` on the release page.
 
