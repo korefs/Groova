@@ -77,7 +77,7 @@ use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::unbounded;
 
-/// Display name only. The desktop ID, data directory and URL scheme stay `ytm-rs`.
+/// The desktop ID and data directory stay `ytm-rs` for existing profiles.
 pub const APP_NAME: &str = "Groova";
 
 /// Window size on first launch, and the smallest it may be (points).
@@ -211,6 +211,8 @@ fn main() -> eframe::Result {
     // Set once the window and GPU context are up: a GL error after that (a failed
     // `swap_buffers` an hour in) isn't one at start-up and shouldn't switch renderers.
     let started = std::cell::Cell::new(false);
+    #[cfg(target_os = "macos")]
+    macos::listen_for_urls();
     let run = eframe::run_native(
         APP_NAME,
         options,
@@ -247,9 +249,8 @@ fn main() -> eframe::Result {
             theme::follow_system_scheme(wake);
             // Whether song notifications can show here (Windows: a Start menu entry).
             notify::look_up();
-            // Keep `ytm-rs:` links pointing at this copy; dev builds leave it alone
-            // (even with YTM_UPDATE_FORCE).
-            if update::installed() && !cfg!(debug_assertions) {
+            // Windows ZIP builds have no installer to register the URL schemes.
+            if !cfg!(debug_assertions) && (update::installed() || update::portable_dir().is_some()) {
                 deeplink::register_protocol();
             }
 

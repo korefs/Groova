@@ -1,4 +1,4 @@
-//! ytm-rs Jam relay. One Durable Object per room relays small JSON control
+//! Groova Jam relay. One Durable Object per room relays small JSON control
 //! messages between a host and its guests; audio never passes through here.
 //! See README.md for the protocol.
 
@@ -31,7 +31,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         return Response::redirect_with_status(url, 307);
     }
     if url.path() == "/" {
-        return Response::ok("ytm-rs jam server");
+        return Response::ok("Groova jam server");
     }
     if matches!(url.path(), "/join" | "/join/") {
         let mut res = Response::from_html(include_str!("../join.html"))?;

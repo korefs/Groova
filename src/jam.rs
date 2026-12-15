@@ -47,7 +47,7 @@ pub const CODE_LEN: usize = 6;
 /// Link that opens the app (through the website) and joins the room.
 pub fn share_link(server: &str, code: &str) -> String {
     // Never copy credentials or an insecure development endpoint from the environment.
-    let Some(origin) = server_origin(server) else { return format!("ytm-rs://jam/{code}") };
+    let Some(origin) = server_origin(server) else { return format!("groova://jam/{code}") };
     format!("{}/join#{code}", origin.replacen("wss://", "https://", 1))
 }
 
@@ -969,7 +969,7 @@ mod tests {
             assert!(server_origin(input).is_none(), "{input}");
         }
         assert_eq!(share_link("wss://example.org:8443", "ABC234"), "https://example.org:8443/join#ABC234");
-        assert_eq!(share_link("wss://user:pass@host", "ABC234"), "ytm-rs://jam/ABC234");
+        assert_eq!(share_link("wss://user:pass@host", "ABC234"), "groova://jam/ABC234");
     }
 
     #[test]

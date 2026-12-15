@@ -1,4 +1,4 @@
-//! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
+//! Links the app is launched with: jam links (`groova://jam/CODE`,
 //! `https://jam.groova.cc/join#CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
 //!
@@ -30,7 +30,7 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]`, the HTTPS invite with `#CODE`, or a legacy `?c=CODE` link.
+/// `groova://jam/CODE[/]`, the HTTPS invite with `#CODE`, or a legacy `?c=CODE` link.
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
@@ -39,7 +39,7 @@ pub fn parse(arg: &str) -> Option<String> {
     if scheme.eq_ignore_ascii_case("https") && INVITES.iter().any(|path| rest.trim_end_matches('/').eq_ignore_ascii_case(path)) {
         return normalize(fragment);
     }
-    if scheme.eq_ignore_ascii_case("ytm-rs") {
+    if scheme.eq_ignore_ascii_case("groova") || scheme.eq_ignore_ascii_case("ytm-rs") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -436,16 +436,19 @@ mod win {
         }
     }
 
-    /// Register the `ytm-rs:` URL protocol for this user, pointing at this exe.
-    /// Call only from an installed copy, so dev builds don't take the protocol over.
+    /// Register Groova and the original invite scheme for this user. Refresh on each
+    /// launch because portable copies can move after extraction.
     pub fn register_protocol() {
         match std::env::current_exe() {
             Ok(exe) => {
-                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\ytm-rs", &exe.to_string_lossy()) {
-                    log::warn!("registering the ytm-rs: protocol: {e}");
+                for scheme in ["groova", "ytm-rs"] {
+                    let key = format!(r"Software\Classes\{scheme}");
+                    if let Err(e) = register_at(HKEY_CURRENT_USER, &key, &exe.to_string_lossy()) {
+                        log::warn!("registering the {scheme}: protocol: {e}");
+                    }
                 }
             }
-            Err(e) => log::warn!("registering the ytm-rs: protocol: {e}"),
+            Err(e) => log::warn!("registering URL protocols: {e}"),
         }
     }
 
@@ -479,6 +482,11 @@ mod tests {
 
     #[test]
     fn app_protocol() {
+        assert_eq!(parse("groova://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("GROOVA://JAM/aBc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("groova://jam/ABC0I1"), None);
+        assert_eq!(parse("groova://other/ABC234"), None);
+        assert_eq!(parse("groova://jam/ABC234/extra"), None);
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));

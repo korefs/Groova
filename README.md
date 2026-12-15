@@ -35,6 +35,8 @@ Groova tries a direct WebRTC connection between the host and each guest. **Peers
 
 The default relay is `jam.groova.cc`. Change it under **Settings → Advanced → Network**. Room codes are specific to each server.
 
+Open an invite and click **Open in Groova**. The `groova://jam/` link fills in the code; click **Join** to connect. Open the extracted app once before using links. If your browser can't find Groova, enter the code under **Listen together**. Older `ytm-rs://jam/` invites still work.
+
 ## Make it yours
 
 Groova starts with charcoal backgrounds, lime controls, and a pink progress bar. You can switch to **ytm-rs** or another theme in **Themes**. Changing your theme keeps your app icon, which defaults to the **Classic** Groova cat.

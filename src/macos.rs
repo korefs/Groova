@@ -43,6 +43,8 @@ pub fn take() -> Vec<Cmd> {
 // 'aevt' and 'rapp': the Apple event the Dock sends a running app when its icon is clicked.
 const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
 const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
+const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
+const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -68,12 +70,43 @@ define_class!(
             push(Cmd::Quit);
         }
 
+        #[unsafe(method(handleURL:withReplyEvent:))]
+        fn handle_url(&self, event: &NSAppleEventDescriptor, _reply: Option<&NSAppleEventDescriptor>) {
+            // Launch Services sends the URL as the direct object, not as argv.
+            let url: Option<Retained<NSAppleEventDescriptor>> = unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT] };
+            if let Some(value) = url.and_then(|d| d.stringValue())
+                && let Some(code) = crate::deeplink::parse(&value.to_string())
+            {
+                crate::deeplink::push(crate::link::Link::Jam(code));
+                if let Some(wake) = WAKE.get() {
+                    wake();
+                }
+            }
+        }
+
         #[unsafe(method(handleReopen:withReplyEvent:))]
         fn handle_reopen(&self, _event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
             push(Cmd::Reopen);
         }
     }
 );
+
+/// Install before the event loop: a cold launch delivers GURL before the first window.
+pub fn listen_for_urls() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let target: Retained<Target> = unsafe { msg_send![super(Target::alloc(mtm).set_ivars(())), init] };
+    let manager = NSAppleEventManager::sharedAppleEventManager();
+    let _: () = unsafe {
+        msg_send![
+            &manager,
+            setEventHandler: &*target,
+            andSelector: sel!(handleURL:withReplyEvent:),
+            forEventClass: GET_URL,
+            andEventID: GET_URL
+        ]
+    };
+    std::mem::forget(target);
+}
 
 /// Add the items to winit's menu and listen for the Dock. Once, on the main thread, after
 /// the app has finished launching (winit's menu exists by then).

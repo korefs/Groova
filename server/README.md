@@ -25,7 +25,7 @@ worker-build --release
   `@cloudflare/workerd-linux-64@1.20261208.1` as `/opt/ytm-jam/workerd-1.20261208.1`
   (executable, read-only to the service). The Node image supplies system libraries
   and curl for the health check. No npm install or build runs at startup.
-- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v6/`,
+- Copy `relay.capnp`, `build/index.js` and `build/index_bg.wasm` to `/opt/ytm-jam/v7/`,
   retaining the `build/` subdirectory. `join.html` is embedded at compile time.
 - In Coolify use `compose.yaml` as a Compose service and route `https://jam-2.axurion.co:8080`
   to `relay` (internal port 8080, public port 443). No host port is published.
@@ -41,7 +41,7 @@ worker-build --release
   saved position. A reconnecting leader keeps the full local queue. After five minutes
   empty, the relay deletes the room data, not the aggregate statistics. Explicitly
   ending a room deletes it immediately. SQLite may retain empty database headers.
-- Check `https://jam-2.axurion.co/` for `ytm-rs jam server`, then run
+- Check `https://jam-2.axurion.co/` for `Groova jam server`, then run
   `JAM_URL=wss://jam-2.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
   This creates temporary test rooms. Use local tests for exact statistics.
 
