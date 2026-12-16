@@ -1919,8 +1919,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let track_rect = full.shrink2(vec2(inset, 0.0));
     let (progress_px, progress_r, progress_thumb) = (look.chrome.progress_px, look.chrome.progress_radius, look.chrome.progress_thumb);
     let at_bottom = look.chrome.progress_at == crate::preset::ProgressAt::Bottom;
-    let progress_color = crate::preset::paint(&look.chrome.progress_color, app.accent_color());
-    let progress_color = if look.chrome.progress_color == "white" { theme::text() } else { progress_color };
+    let progress_color = match look.chrome.progress_color.as_str() {
+        "cover" => app.accent,
+        "white" => theme::text(),
+        color => crate::preset::paint(color, app.accent_color()),
+    };
     // A fill meant for a dark bar has to show on a light one: at least 3:1 on its track.
     let progress_track = theme::over(theme::glass(look.chrome.progress_track), theme::bg());
     let readable = |c: Color32| if theme::light() { theme::deepen(c, progress_track, 3.0) } else { c };

@@ -2147,17 +2147,17 @@ mod tests {
     }
 
     #[test]
-    fn groova_has_a_fixed_palette_and_cover() {
+    fn groova_keeps_lime_controls_with_cover_background_and_progress() {
         let p = get(DEFAULT_ID);
         assert_eq!(p.id, "groova");
         assert_eq!(p.name, "Groova");
-        assert!(p.background.mode == BgMode::Solid && p.app.page_bg == PageBg::Solid);
+        assert!(p.background.mode == BgMode::Kawarp && p.app.page_bg == PageBg::Same);
         assert_eq!(p.background.solid, "#101012");
         assert!(p.app.card_color.is_empty());
         assert_eq!((p.app.card_fill, p.app.card_stroke), (0.0, 0.0));
         assert_eq!(p.accent(crate::theme::RED), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.accent(Color32::WHITE), Color32::from_rgb(189, 251, 97));
-        assert_eq!(p.chrome.progress_color, "#ff95c0");
+        assert_eq!(p.chrome.progress_color, "cover");
         assert_eq!(p.app.text_color, "#f9f9f7");
         assert!(cover(&p.id).is_some());
     }
