@@ -58,10 +58,10 @@ pub enum MediaControlEvent {
     SetVolume(f64),
     /// Open the URI in the media player.
     OpenUri(String),
-    /// ytm-rs: turn shuffle on or off (MPRIS's `Shuffle`). Once handled, the app tells
+    /// groova: turn shuffle on or off (MPRIS's `Shuffle`). Once handled, the app tells
     /// `MediaControls::set_shuffle` what it is now. (*MPRIS only*)
     SetShuffle(bool),
-    /// ytm-rs: the repeat mode asked for (MPRIS's `LoopStatus`). Once handled, the app
+    /// groova: the repeat mode asked for (MPRIS's `LoopStatus`). Once handled, the app
     /// tells `MediaControls::set_loop_status` what it is now. (*MPRIS only*)
     SetLoopStatus(LoopStatus),
 
@@ -71,7 +71,7 @@ pub enum MediaControlEvent {
     Quit,
 }
 
-/// ytm-rs: what repeats, as MPRIS's `LoopStatus` has it.
+/// groova: what repeats, as MPRIS's `LoopStatus` has it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LoopStatus {
     None,

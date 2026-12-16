@@ -1673,7 +1673,7 @@ mod tests {
 
     #[test]
     fn an_album_goes_in_its_artists_folder() {
-        let root = std::env::temp_dir().join(format!("ytm-rs-artist-dir-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("groova-artist-dir-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let album = |id: &str, name: &str, artist: Option<&str>| ListFolder { id: id.into(), name: name.into(), artist: artist.map(str::to_owned) };
@@ -1703,7 +1703,7 @@ mod tests {
 
     #[test]
     fn each_list_gets_a_folder_of_its_own() {
-        let root = std::env::temp_dir().join(format!("ytm-rs-list-dir-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("groova-list-dir-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let list = |id: &str, name: &str| ListFolder { id: id.into(), name: name.into(), artist: None };
@@ -1805,7 +1805,7 @@ mod tests {
     /// Downloads takes on, in a folder of its own.
     #[test]
     fn saved_files_are_linked_listed_and_playable() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-downloads-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-downloads-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         init(&dir, &dir.join("music").display().to_string(), false, FileLyrics::Synced, FileFormat::Aac, false);
@@ -1998,7 +1998,7 @@ mod tests {
 
     #[test]
     fn opus_files_are_tagged_and_retagged_leaving_the_audio_as_it_is() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-opus-tags-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-opus-tags-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("song.opus");
@@ -2036,7 +2036,7 @@ mod tests {
     #[test]
     fn fragmented_downloads_are_laid_out_plain_keeping_their_date() {
         use crate::m4a::tests::{fragmented, samples};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-unfragment-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-unfragment-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (old, other) = (dir.join("old.m4a"), dir.join("other.webm"));
@@ -2086,7 +2086,7 @@ mod tests {
 
     #[test]
     fn lyrics_saved_with_a_later_date_than_now_are_of_unknown_age() {
-        let file = std::env::temp_dir().join(format!("ytm-rs-lyrics-age-test-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("groova-lyrics-age-test-{}.json", std::process::id()));
         std::fs::write(&file, b"{}").unwrap();
         let set_mtime = |t| std::fs::File::options().write(true).open(&file).unwrap().set_modified(t).unwrap();
         let day = std::time::Duration::from_secs(24 * 3600);
@@ -2101,7 +2101,7 @@ mod tests {
     #[test]
     fn a_new_source_order_retags_the_file_without_a_lookup_and_only_then() {
         use crate::lyrics::{Line, Lyrics, Sync};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-tag-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-lyrics-tag-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // Not an .m4a or .opus: the tag itself is left alone, what's noted is what's checked.
@@ -2135,7 +2135,7 @@ mod tests {
     #[test]
     fn a_tag_that_couldnt_be_written_isnt_noted() {
         use crate::lyrics::{Line, Lyrics, Sync};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-tag-fail-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-lyrics-tag-fail-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // An .m4a that isn't one: its tag can't be read or written.
@@ -2156,7 +2156,7 @@ mod tests {
     #[test]
     fn a_reset_with_no_automatic_lyrics_clears_the_saved_ones_and_only_the_lyrics_tag() {
         use crate::lyrics::{Line, Lyrics, Sync};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-reset-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-lyrics-reset-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (audio, file) = (dir.join("song.opus"), dir.join("lyrics").join("o.json"));
@@ -2199,7 +2199,7 @@ mod tests {
 
     #[test]
     fn saved_lyrics_that_cant_be_removed_fail_the_reset() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-reset-error-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-lyrics-reset-error-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // A folder where the lyrics file should be: removing it as a file fails.
         let (audio, file) = (dir.join("song.mp3"), dir.join("lyrics").join("o.json"));

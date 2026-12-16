@@ -253,7 +253,7 @@ mod tests {
     const NONE: u64 = 100;
 
     fn cache(name: &str) -> DiskCache {
-        let root = std::env::temp_dir().join(format!("ytm-rs-lyrics-cache-test-{name}"));
+        let root = std::env::temp_dir().join(format!("groova-lyrics-cache-test-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         DiskCache::new(root.join("lyrics_cache"), root.join("lyrics_custom"), FOUND, NONE)
     }

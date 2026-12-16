@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn an_account_taken_at_an_old_epoch_is_refused() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-account-at-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("groova-account-at-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let api = Api::new(&dir);
         let epoch = api.epoch();
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn stray_refusals_dont_pause_everything() {
-        let api = Api::new(&std::env::temp_dir().join("ytm-rs-pause-test"));
+        let api = Api::new(&std::env::temp_dir().join("groova-pause-test"));
         for _ in 0..5 {
             api.refused("search");
         }
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn sign_in_and_out_reset_session_state() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-reset-session-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-reset-session-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let api = Api::new(&dir);
         api.signed_out.store(true, Relaxed);

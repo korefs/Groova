@@ -22,7 +22,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>groova</string>
-				<string>ytm-rs</string>
+				<string>groova</string>
 			</array>
 		</dict>
 	</array>

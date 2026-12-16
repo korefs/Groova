@@ -848,7 +848,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ytm-rs-lyrics"
+name = "groova-lyrics"
 version = "0.1.0"
 dependencies = [
  "flate2",

@@ -57,13 +57,13 @@ pub(crate) struct WindowState {
 
     pub dragging: bool,
 
-    // ytm-rs: modal size/move loop state, grouped into one field to keep vendored winit diffs small.
+    // groova: modal size/move loop state, grouped into one field to keep vendored winit diffs small.
     pub size_move: SizeMoveState,
 
     pub skip_taskbar: bool,
 }
 
-// ytm-rs: state for Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
+// groova: state for Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
 // While moving (not resizing), `Moved` is deferred until the move ends and `WM_PAINT` is
 // throttled to ~30 fps so DWM drags at the monitor's refresh rate without freezing
 // picture-in-picture video, lyrics, or the progress bar.

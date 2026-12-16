@@ -1,5 +1,5 @@
 [package]
-name = "ytm-rs"
+name = "groova"
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
@@ -149,28 +149,28 @@ tokio = { version = "1.53.2", features = ["test-util"] }
 [build-dependencies]
 winresource = "0.1.31"
 
-# egui's text layout with one change for right-to-left text (#141): see the ytm-rs notes
+# egui's text layout with one change for right-to-left text (#141): see the groova notes
 # in vendor/epaint/src/text/text_layout.rs. Emoji (😀, ❤️, 1️⃣) are drawn by a color emoji
 # font wherever it is in the fallback order, and plain symbols (♥ ▶ ✔) keep their text
 # font; a font that maps a char it has no outline or bitmap for is skipped: see the
-# ytm-rs notes in vendor/epaint/src/text/family.rs and font_face.rs. Its font atlas is at
-# most 4096 px wide: see the ytm-rs note in vendor/epaint/src/text/glyph_atlas.rs.
+# groova notes in vendor/epaint/src/text/family.rs and font_face.rs. Its font atlas is at
+# most 4096 px wide: see the groova note in vendor/epaint/src/text/glyph_atlas.rs.
 # souvlaki with its Linux media controls sending changes as they happen, not one a
-# second (#144), and advancing MPRIS Position while playing (#735): see the ytm-rs notes
+# second (#144), and advancing MPRIS Position while playing (#735): see the groova notes
 # in vendor/souvlaki/src/platform/mpris/dbus/controls.rs and interfaces.rs.
-# They also show and set shuffle and repeat (MPRIS Shuffle and LoopStatus): see the ytm-rs
+# They also show and set shuffle and repeat (MPRIS Shuffle and LoopStatus): see the groova
 # notes in vendor/souvlaki/src/lib.rs and vendor/souvlaki/src/platform/mpris/dbus/interfaces.rs.
 # On Windows, detaching removes the seek handler too, so turning the media controls off
-# and on doesn't stack them (#884): see the ytm-rs note in vendor/souvlaki/src/platform/windows/mod.rs.
+# and on doesn't stack them (#884): see the groova note in vendor/souvlaki/src/platform/windows/mod.rs.
 # winit with X11 windows taking a scale that changes after they open (#208) and Windows
 # throttling move repaints (~30 fps) and skipping duplicate resize paints in the size/move
 # loop so dragging and resizing run at the monitor's refresh rate without freezing video:
-# see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/window.rs and
+# see the groova notes in vendor/winit/src/platform_impl/linux/x11/window.rs and
 # vendor/winit/src/platform_impl/windows/event_loop.rs.
 # The X11 backend also requests saved window positions explicitly on KWin so the
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
-# from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# from them (#326): see the groova notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }

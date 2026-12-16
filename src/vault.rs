@@ -10,13 +10,13 @@
 
 use std::path::Path;
 
-const SERVICE: &str = "ytm-rs";
+const SERVICE: &str = "groova";
 
 /// The credential names for `name`, scoped to the data folder when it isn't the
 /// default one (`YTM_DATA_DIR` dev profiles, tests), so those never share or touch
 /// the real sign-ins.
 fn key(name: &str, data_dir: &Path) -> String {
-    let default = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
+    let default = directories::ProjectDirs::from("", "", "groova").map(|d| d.data_dir().to_path_buf());
     if default.as_deref() == Some(data_dir) {
         name.to_owned()
     } else {
@@ -295,7 +295,7 @@ pub fn delete(name: &str, data_dir: &Path) {
 mod tests {
     #[test]
     fn round_trip_across_chunks() {
-        let key = &format!("ytm-rs vault test {}", std::process::id());
+        let key = &format!("groova vault test {}", std::process::id());
         for len in [0, 10, 2560, 2561, 6000, 100] {
             let secret: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             super::store::set(key, &secret).unwrap();
@@ -309,7 +309,7 @@ mod tests {
     /// as it lies there, and comes back whole.
     #[test]
     fn a_file_secret_is_encrypted() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-file-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-vault-file-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for len in [0, 10, 2560, 6000] {
             let secret: Vec<u8> = (0..len).map(|i| b"SAPISID=abc; "[i % 13]).collect();
@@ -334,7 +334,7 @@ mod tests {
     /// the file goes.
     #[test]
     fn a_save_the_store_refused_wins_over_its_older_copy() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-refused-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-vault-refused-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let key = &super::key("test", &dir);
         super::store::set(key, b"old session").unwrap();
@@ -360,7 +360,7 @@ mod stress {
             .map(|t| {
                 std::thread::spawn(move || {
                     for round in 0..15 {
-                        let key = format!("ytm-rs stress {pid} {t}");
+                        let key = format!("groova stress {pid} {t}");
                         super::store::set(&key, &vec![7u8; 6000]).unwrap();
                         super::store::set(&key, &[7u8; 100]).unwrap();
                         assert_eq!(super::store::get(&key).unwrap().unwrap().len(), 100, "round {round}");
@@ -382,7 +382,7 @@ mod stress {
 mod unix_tests {
     #[test]
     fn round_trip_in_keyring_or_file() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-vault-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for len in [0, 10, 2560, 2561, 6000, 100] {
             let secret: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
@@ -411,7 +411,7 @@ mod unix_tests {
     fn a_file_secret_is_replaced_whole() {
         use std::io::Read;
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-file-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-vault-file-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         super::file::set("test", &dir, b"old session").unwrap();
         let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
@@ -437,7 +437,7 @@ mod unix_tests {
             eprintln!("YTM_TEST_KEYRING not set: skipped");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-refused-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-vault-refused-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let key = &super::key("test", &dir);
         if super::store::set(key, b"old session").is_err() {
@@ -465,7 +465,7 @@ mod unix_tests {
             eprintln!("YTM_TEST_KEYRING not set: skipped");
             return;
         }
-        let key = &format!("ytm-rs vault parts test {}", std::process::id());
+        let key = &format!("groova vault parts test {}", std::process::id());
         let old: Vec<u8> = (0..2660).map(|i| (i % 251) as u8).collect();
         let (first, second) = old.split_at(2560);
         let part = |i| super::store::tests_entry(key, i);

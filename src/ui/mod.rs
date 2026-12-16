@@ -868,7 +868,7 @@ pub struct App {
     theme_id: String,
     /// Preset whose chrome (glass, corner radius) is installed in the egui style.
     chrome_applied: Option<String>,
-    /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
+    /// Light or dark pages (the groova theme's; see `light_pages`).
     appearance: theme::Appearance,
     /// The theme's accent colour, the system's or the listener's own.
     accent_source: AccentSource,
@@ -1188,9 +1188,9 @@ fn initial_theme_resolves_the_selected_id() {
     for saved in [None, Some(""), Some("removed-theme")] {
         assert_eq!(initial_theme(None, saved, false).id, "groova");
     }
-    assert_eq!(initial_theme(None, Some("ytm-rs"), false).id, "ytm-rs");
+    assert_eq!(initial_theme(None, Some("groova"), false).id, "groova");
     assert_eq!(initial_theme(None, None, true).id, "classic");
-    assert_eq!(initial_theme(Some("classic"), Some("ytm-rs"), false).id, "classic");
+    assert_eq!(initial_theme(Some("classic"), Some("groova"), false).id, "classic");
     for p in crate::preset::all() {
         assert_eq!(initial_theme(None, Some(&p.id), false).id, p.id);
     }

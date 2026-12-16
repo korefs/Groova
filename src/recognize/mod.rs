@@ -341,13 +341,13 @@ mod tests {
     use super::*;
 
     /// Fingerprints 12 s of a downloaded song, resampled as the app does, and asks Shazam. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored recognize::tests::shazam_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored recognize::tests::shazam_live --exact --nocapture`
     /// (`YTM_RECOGNIZE_FILE` picks the file; else the first song in downloads.json).
     #[tokio::test]
     #[ignore]
     async fn shazam_live() {
         let path = std::env::var("YTM_RECOGNIZE_FILE").unwrap_or_else(|_| {
-            let list = std::env::var("APPDATA").unwrap() + r"\ytm-rs\data\downloads.json";
+            let list = std::env::var("APPDATA").unwrap() + r"\groova\data\downloads.json";
             let v: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
             v.as_object().unwrap().values().next().unwrap()["path"].as_str().unwrap().to_owned()
         });
@@ -365,7 +365,7 @@ mod tests {
         let heard = shazam::identify(&http, &sig).await.unwrap();
         println!("Shazam heard: {heard:?}");
         let h = heard.unwrap();
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-recognize-test"));
         let song = crate::ytm::recognized_song(&api, &h.title, &h.artist).await.unwrap();
         // Ok: a sure match; Err: the top hit, if any.
         println!("YouTube Music: {:?}", song.map(|t| (t.id, t.title)).map_err(|top| top.map(|t| (t.id, t.title))));
@@ -373,7 +373,7 @@ mod tests {
 
     /// Recognizes what plays the way the app does, off the recording: `YTM_RECOGNIZE_FILE`
     /// played out loud (quietly, from its middle), or else whatever is playing. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored recognize::tests::listen_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored recognize::tests::listen_live --exact --nocapture`
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn listen_live() {
@@ -390,7 +390,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let recording = stop.clone();
         std::thread::spawn(move || capture::record(&recording, &tx));
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-recognize-test"));
         let t = Instant::now();
         let phase = r.listen(0, rx, Duration::ZERO, &stop, &api, &crate::proxy::http()).await;
         stop.store(true, Ordering::Relaxed);

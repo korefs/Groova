@@ -1,4 +1,4 @@
-"""ytm-rs: makes the tiny fonts the font fallback tests in `family.rs` use.
+"""groova: makes the tiny fonts the font fallback tests in `family.rs` use.
 
     python make.py   (needs fontTools)
 

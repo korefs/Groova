@@ -39,7 +39,7 @@ pub fn parse(arg: &str) -> Option<String> {
     if scheme.eq_ignore_ascii_case("https") && INVITES.iter().any(|path| rest.trim_end_matches('/').eq_ignore_ascii_case(path)) {
         return normalize(fragment);
     }
-    if scheme.eq_ignore_ascii_case("groova") || scheme.eq_ignore_ascii_case("ytm-rs") {
+    if scheme.eq_ignore_ascii_case("groova") || scheme.eq_ignore_ascii_case("groova") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -56,7 +56,7 @@ pub fn parse(arg: &str) -> Option<String> {
         let (path, query) = rest.split_once('?')?;
         let lower = path.to_ascii_lowercase();
         let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "grapedjuice.github.io/ytm-rs/jam" {
+        if path != "grapedjuice.github.io/groova/jam" {
             return None;
         }
         return query_param(query, "c").and_then(normalize);
@@ -132,7 +132,7 @@ fn pipe_name() -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    format!(r"\\.\pipe\ytm-rs-jam-{user}{}", profile_suffix())
+    format!(r"\\.\pipe\groova-jam-{user}{}", profile_suffix())
 }
 
 /// Empty, or `-HASH` of a dev profile's `YTM_DATA_DIR`.
@@ -156,7 +156,7 @@ fn profile_suffix() -> String {
 fn runtime_dir(xdg: Option<std::ffi::OsString>, tmp: &std::path::Path, uid: u32) -> std::path::PathBuf {
     match xdg.map(std::path::PathBuf::from) {
         Some(dir) if dir.has_root() => dir,
-        _ => tmp.join(format!("ytm-rs-{uid}")),
+        _ => tmp.join(format!("groova-{uid}")),
     }
 }
 
@@ -215,7 +215,7 @@ mod unix {
 
     /// The socket and its lock file in `dir`.
     pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
-        let name = format!("ytm-rs-jam{}", super::profile_suffix());
+        let name = format!("groova-jam{}", super::profile_suffix());
         (dir.join(format!("{name}.sock")), dir.join(format!("{name}.lock")))
     }
 
@@ -444,7 +444,7 @@ mod win {
         }
         match std::env::current_exe() {
             Ok(exe) => {
-                for scheme in ["groova", "ytm-rs"] {
+                for scheme in ["groova", "groova"] {
                     let key = format!(r"Software\Classes\{scheme}");
                     if let Err(e) = register_at(HKEY_CURRENT_USER, &key, &exe.to_string_lossy()) {
                         log::warn!("registering the {scheme}: protocol: {e}");
@@ -490,12 +490,12 @@ mod tests {
         assert_eq!(parse("groova://jam/ABC0I1"), None);
         assert_eq!(parse("groova://other/ABC234"), None);
         assert_eq!(parse("groova://jam/ABC234/extra"), None);
-        assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
-        assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        assert_eq!(parse("groova://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("groova://jam/JMAB-C234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("groova://jam/abc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("groova://JAM/aBc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("\"groova://jam/ABC234\"").as_deref(), Some("ABC234"));
+        assert_eq!(parse("groova://jam/?c=xyz789").as_deref(), Some("XYZ789"));
     }
 
     #[test]
@@ -509,9 +509,9 @@ mod tests {
             assert_eq!(parse(&format!("https://{host}/join#ABC234/extra")), None);
             assert_eq!(parse(&format!("http://{host}/join#ABC234")), None);
         }
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/groova/jam/?c=ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/groova/jam?c=abc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/groova/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
     }
 
     #[test]
@@ -520,15 +520,15 @@ mod tests {
             "",
             "%1",
             "ABC234",
-            "ytm-rs://jam/",
-            "ytm-rs://jam/ABC23",      // too short
-            "ytm-rs://jam/ABC2345",    // too long
-            "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
-            "ytm-rs://jam/ABC234/xyz", // extra path
-            "ytm-rs://room/ABC234",
-            "https://example.com/ytm-rs/jam/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/jam/",
+            "groova://jam/",
+            "groova://jam/ABC23",      // too short
+            "groova://jam/ABC2345",    // too long
+            "groova://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
+            "groova://jam/ABC234/xyz", // extra path
+            "groova://room/ABC234",
+            "https://example.com/groova/jam/?c=ABC234",
+            "https://grapedjuice.github.io/groova/?c=ABC234",
+            "https://grapedjuice.github.io/groova/jam/",
             "--login",
         ] {
             assert_eq!(parse(bad), None, "{bad}");
@@ -564,7 +564,7 @@ mod tests {
         assert_eq!(runtime_dir(Some("/run/user/1000".into()), tmp, 1000), std::path::Path::new("/run/user/1000"));
         // Unset, empty or relative: our own directory in the temp dir, never the working one.
         for xdg in [None, Some("".into()), Some("run".into())] {
-            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/ytm-rs-1000"));
+            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/groova-1000"));
         }
     }
 
@@ -573,7 +573,7 @@ mod tests {
     fn single_instance_socket() {
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::{UnixListener, UnixStream};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-deeplink-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-deeplink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let uid = unsafe { libc::getuid() };
@@ -614,8 +614,8 @@ mod tests {
     fn register_under_scratch_key() {
         use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW};
         use windows::core::HSTRING;
-        let key = format!(r"Software\ytm-rs-deeplink-test-{}", std::process::id());
-        win::register_at(HKEY_CURRENT_USER, &key, r"C:\x\ytm-rs.exe").unwrap();
+        let key = format!(r"Software\groova-deeplink-test-{}", std::process::id());
+        win::register_at(HKEY_CURRENT_USER, &key, r"C:\x\groova.exe").unwrap();
         let read = |sub: &str, name: &str| -> String {
             let mut buf = [0u16; 256];
             let mut len = (buf.len() * 2) as u32;
@@ -641,7 +641,7 @@ mod tests {
         }
         assert_eq!(results.0, "URL:Groova Protocol");
         assert_eq!(results.1, "");
-        assert_eq!(results.2, r#""C:\x\ytm-rs.exe",0"#);
-        assert_eq!(results.3, r#""C:\x\ytm-rs.exe" "%1""#);
+        assert_eq!(results.2, r#""C:\x\groova.exe",0"#);
+        assert_eq!(results.3, r#""C:\x\groova.exe" "%1""#);
     }
 }
