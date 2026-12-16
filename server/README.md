@@ -10,11 +10,11 @@ Groova’s **Listen together** feature uses a Rust [Cloudflare Worker](https://g
 
 ## Invitations
 
-An invitation such as `https://jam.groova.cc/join#ABC234` opens [the invitation page](join.html). The browser keeps the fragment local. **Open in Groova** passes `groova://jam/ABC234` to the app, which fills in the code and waits for **Join**. Visiting the page neither creates a room nor joins one.
+An invitation such as `https://jam.groova.cc/join#ABC234` opens [the invitation page](join.html). The browser keeps the fragment local. **Open in Groova** passes the code and relay to the app, which asks for confirmation before connecting. Visiting the page neither creates a room nor joins one. Older app versions receive only the code.
 
-The invitation page uses the browser’s language preferences. It includes English, Portuguese, Spanish and French. For other preferred languages it tries the browser’s on-device Translator API when the model is already available. Otherwise it keeps the first supported language in the browser list, or English. Only static labels are translated, never the invitation code or relay address.
+The invitation page uses the browser’s language preferences. It includes English, Portuguese, Spanish and French. For other preferred languages it tries the browser’s on-device Translator API when the model is already available. Otherwise it keeps the first supported language in the browser list, or English. Only static labels are translated, never the invitation code.
 
-Both listeners must select the same relay in **Settings → Advanced → Network**. The app link carries only the code, not a server address. The two relays do not share rooms or automatically switch users between them.
+Invitations use the host's relay for that room without changing the saved server preference. With older apps or a manually entered code, both listeners must select the same relay in **Settings → Advanced → Network**. The two relays do not share rooms.
 
 ## Self-hosted relay (Coolify)
 
@@ -68,7 +68,7 @@ Wrangler prints the new Worker URL. Use the `wss://` form as the custom relay in
 
 ## Download page
 
-The [website Worker](landing/wrangler.jsonc) handles `groova.cc/*` and has no access to room data. It serves the [demo video](https://groova.cc/en/#video) from the `ASSETS` binding with HTTP range support for seeking. The relay handles `/join`, `/jam/*`, and `/stats` on `jam.groova.cc`.
+The [website Worker](landing/wrangler.jsonc) handles `groova.cc/*` and has no access to room data. It serves the [demo video](https://groova.cc/en/#video) from the `ASSETS` binding with HTTP range support for seeking. The relay handles `/join`, `/jam/*`, and `/stats` on `jam.groova.cc`; its root redirects to `https://groova.cc/`.
 The root chooses Brazilian Portuguese, Spanish, or US English from `Accept-Language`,
 falling back to Portuguese. `/pt/`, `/es/`, and `/en/` override the browser preference.
 From `server/landing/`, run `node --test *.test.mjs` and `npx wrangler@4 dev` locally. `npx wrangler@4 deploy` publishes the website to production.

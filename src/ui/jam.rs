@@ -71,6 +71,7 @@ impl ServerSetting {
 #[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
+    server: Option<String>,
     /// We started the room (until the server says who the host is).
     created: bool,
     welcomed: bool,
@@ -128,6 +129,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub(super) fn server(&self) -> Option<&str> {
+        self.server.as_deref()
+    }
+
     pub fn active(&self) -> bool {
         self.conn.is_some()
     }
@@ -214,18 +219,24 @@ pub fn start(app: &mut App) {
 fn start_with(app: &mut App, code: String) {
     leave(app);
     fresh(app, true);
-    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam_server.effective()));
+    app.jam.server = Some(app.jam_server.effective().to_owned());
+    app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app), app.jam.server.as_deref().unwrap()));
     // Guests get the host's exact upload: a song version standing in for a music video
     // goes back to the video, from the same point.
     app.play_listed_upload();
 }
 
 pub fn join(app: &mut App, code: &str) {
+    join_on(app, code, None);
+}
+
+fn join_on(app: &mut App, code: &str, server: Option<String>) {
     let Some(code) = crate::jam::normalize_code(code) else {
         app.jam.error = Some(crate::tr!("jam-code-length").into());
         return;
     };
-    if app.jam.conn.as_ref().is_some_and(|c| c.code == code) {
+    let target = server.as_deref().unwrap_or_else(|| app.jam_server.effective());
+    if app.jam.conn.as_ref().is_some_and(|c| c.code == code) && app.jam.server.as_deref() == Some(target) {
         return;
     }
     leave(app);
@@ -234,7 +245,8 @@ pub fn join(app: &mut App, code: &str) {
     app.left_from = None;
     fresh(app, false);
     discard_local_requests(app);
-    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam_server.effective()));
+    app.jam.server = Some(server.unwrap_or_else(|| app.jam_server.effective().to_owned()));
+    app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app), app.jam.server.as_deref().unwrap()));
     app.play_listed_upload();
 }
 
@@ -328,18 +340,37 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     }
 }
 
-/// A link (or a code from another launch) asked to join a room: its code is filled in on
-/// the page, and joining waits for Join, so a web page can't put anyone in a room.
-pub fn open_link(app: &mut App, code: String) {
-    app.go(Page::Jam);
-    let normalized = crate::jam::normalize_code(&code);
-    if normalized.is_some() && app.jam.conn.as_ref().map(|c| Some(&c.code)) == Some(normalized.as_ref()) {
-        return;
+/// Ask before connecting to an invitation, including links from another launch.
+pub fn open_link(app: &mut App, code: String, server: Option<String>) {
+    if let Some(code) = crate::jam::normalize_code(&code) {
+        app.jam_invite = Some((code, server));
     }
-    app.jam.code_input = normalized.unwrap_or(code);
-    app.jam.error = None;
-    if app.jam.conn.is_some() {
-        app.toast(crate::tr!("jam-leave-before-joining"));
+}
+
+pub(super) fn draw_invite(app: &mut App, ctx: &egui::Context) {
+    if app.jam_invite.is_none() { return; }
+    let id = egui::Id::unique("jam-invite");
+    super::widgets::modal_extras(ctx, id);
+    let modal = egui::Modal::new(id).frame(super::notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(crate::tr!("jam-invite-prompt")).font(theme::bold(20.0)).color(theme::text())).wrap());
+            ui.add_space(22.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let accept = super::widgets::pill(ui, crate::tr!("jam-invite-accept"), None, true).clicked();
+                let decline = super::widgets::pill(ui, crate::tr!("jam-invite-decline"), None, false).clicked();
+                (accept, decline)
+            }).inner
+        }).inner
+    });
+    let (accept, decline) = modal.inner;
+    if accept {
+        if let Some((code, server)) = app.jam_invite.take() {
+            app.go(Page::Jam);
+            join_on(app, &code, server);
+        }
+    } else if decline || modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.jam_invite = None;
     }
 }
 
@@ -1317,7 +1348,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
-                app.share_pending = Some(crate::jam::share_link(app.jam_server.effective(), &code));
+                app.share_pending = Some(crate::jam::share_link(app.jam.server.as_deref().unwrap_or_else(|| app.jam_server.effective()), &code));
                 app.toast(crate::tr!("status-link-copied"));
             }
             ui.add_space(8.0);

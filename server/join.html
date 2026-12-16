@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Listen together · Groova</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <style>
     * { box-sizing: border-box }
-    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at top, #273020, #101012 70%); color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px; background: #101012; color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center; isolation: isolate }
+    body::before { content: ''; position: fixed; inset: -35%; z-index: -1; pointer-events: none; background: radial-gradient(ellipse at 50% 20%, #273020, transparent 60%); animation: glow-drift 14s ease-in-out infinite alternate }
+    @keyframes glow-drift { from { transform: translate(-12%, -5%) } to { transform: translate(12%, 8%) } }
+    @media (prefers-reduced-motion: reduce) { body::before { animation: none } }
     main { width: min(100%, 27rem); overflow-wrap: anywhere }
     .logo svg { display: block; width: clamp(72px, 13svh, 104px); height: auto; margin: 0 auto 12px }
     h1 { font-size: clamp(2rem, 8vw, 3rem); line-height: 1.1; margin: .5em 0 }
@@ -15,6 +19,8 @@
     code { display: block; font-size: clamp(1.7rem, 9vw, 3rem); letter-spacing: .15em; padding: .3em 0; user-select: all }
     a { display: inline-block; font-weight: 700; padding: .8em 1.6em; border-radius: 2rem; color: #101012; background: #bdfb61; text-decoration: none; margin: 1em 0 }
     a:hover, a:focus-visible { background: #ff95c0 }
+    .download { display: block; width: fit-content; margin: 0 auto; padding: 0; border-radius: 0; background: none; color: #bdfb61; font-weight: 500; text-decoration: underline; text-underline-offset: .2em }
+    .download:hover, .download:focus-visible { background: none; color: #ff95c0 }
   </style>
 </head>
 <body>
@@ -25,16 +31,17 @@
     <div id="invite" hidden>
       <code translate="no" dir="ltr"></code>
       <a data-text="open">Open in Groova</a>
-      <p><span data-text="help">If Groova doesn’t open, start the app and enter this code under “Listen together”. Use the same server as the host:</span> <strong id="relay" translate="no" dir="ltr"></strong></p>
+      <a class="download" href="https://groova.cc/" data-text="download">Don't have Groova? Download it now</a>
+      <p data-text="help">If Groova doesn’t open, start the app and enter this code under “Listen together”.</p>
     </div>
     <p id="invalid" data-text="invalid">Ask the host for a link with a six-character room code.</p>
   </main>
   <script>
-    document.querySelector('#relay').textContent = location.host;
     const code = location.hash.slice(1).toUpperCase();
     if (/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code)) {
       document.querySelector('code').textContent = code;
-      document.querySelector('a').href = 'groova://jam/' + code;
+      const server = location.protocol === 'https:' ? '?server=' + encodeURIComponent('wss://' + location.host) : '';
+      document.querySelector('[data-text="open"]').href = 'groova://jam/' + code + server;
       document.querySelector('#invalid').hidden = true;
       document.querySelector('#invite').hidden = false;
     }
@@ -44,18 +51,18 @@
     const translations = {
       en: english,
       pt: {
-        title: 'Ouvir juntos', open: 'Abrir no Groova',
-        help: 'Se o Groova não abrir, inicie o aplicativo e digite este código em “Ouvir juntos”. Use o mesmo servidor de quem criou a sala:',
+        title: 'Ouvir juntos', open: 'Abrir no Groova', download: 'Ainda não tem o Groova? Baixe agora',
+        help: 'Se o Groova não abrir, inicie o aplicativo e digite este código em “Ouvir juntos”.',
         invalid: 'Peça a quem criou a sala um link com o código de seis caracteres.',
       },
       es: {
-        title: 'Escuchar juntos', open: 'Abrir en Groova',
-        help: 'Si Groova no se abre, inicia la aplicación e introduce este código en “Escuchar juntos”. Usa el mismo servidor que el anfitrión:',
+        title: 'Escuchar juntos', open: 'Abrir en Groova', download: '¿Aún no tienes Groova? Descárgalo ahora',
+        help: 'Si Groova no se abre, inicia la aplicación e introduce este código en “Escuchar juntos”.',
         invalid: 'Pídele al anfitrión un enlace con el código de seis caracteres de la sala.',
       },
       fr: {
-        title: 'Écouter ensemble', open: 'Ouvrir dans Groova',
-        help: 'Si Groova ne s’ouvre pas, lancez l’application et saisissez ce code dans « Écouter ensemble ». Utilisez le même serveur que l’hôte :',
+        title: 'Écouter ensemble', open: 'Ouvrir dans Groova', download: 'Vous n’avez pas encore Groova ? Téléchargez-le',
+        help: 'Si Groova ne s’ouvre pas, lancez l’application et saisissez ce code dans « Écouter ensemble ».',
         invalid: 'Demandez à l’hôte un lien contenant le code à six caractères du salon.',
       },
     };

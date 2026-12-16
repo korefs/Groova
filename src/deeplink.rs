@@ -62,6 +62,33 @@ fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// Read an invitation's relay without accepting credentials or insecure addresses.
+pub fn invite(arg: &str) -> Option<Link> {
+    let code = parse(arg)?;
+    let arg = arg.trim().trim_matches('"');
+    let server = if arg.to_ascii_lowercase().starts_with("groova://") {
+        let query = arg.split_once('?').map(|(_, query)| query).unwrap_or("");
+        if query_param(query, "server").is_none() {
+            return Some(Link::Jam(code));
+        }
+        let url = url::Url::parse(arg).ok()?;
+        let server = url.query_pairs().find(|(key, _)| key == "server").map(|(_, value)| value.into_owned());
+        match server {
+            Some(server) if server.starts_with("wss://") => Some(crate::jam::server_origin(&server)?),
+            Some(_) => return None,
+            None => None,
+        }
+    } else {
+        let url = url::Url::parse(arg).ok()?;
+        let origin = &url[url::Position::BeforeHost..url::Position::AfterPort];
+        Some(crate::jam::server_origin(origin)?)
+    };
+    Some(match server {
+        Some(server) => Link::JamInvite { code, server },
+        None => Link::Jam(code),
+    })
+}
+
 /// The first link among the process arguments, and the message that hands it to a
 /// running instance.
 pub fn from_args() -> Option<(Link, String)> {
@@ -469,6 +496,14 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invite_carries_only_secure_relay() {
+        use crate::link::Link;
+        assert_eq!(super::invite("groova://jam/ABC234?server=wss%3A%2F%2Fjam-2.axurion.co"), Some(Link::JamInvite { code: "ABC234".into(), server: "wss://jam-2.axurion.co".into() }));
+        assert_eq!(super::invite("groova://jam/ABC234?server=ws%3A%2F%2Flocalhost"), None);
+        assert_eq!(super::invite("groova://jam/ABC234?server=wss%3A%2F%2Fuser%40host"), None);
+        assert_eq!(super::invite("groova://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+    }
     use super::*;
 
     #[test]
