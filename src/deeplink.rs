@@ -435,11 +435,8 @@ mod win {
         }
         match std::env::current_exe() {
             Ok(exe) => {
-                for scheme in ["groova"] {
-                    let key = format!(r"Software\Classes\{scheme}");
-                    if let Err(e) = register_at(HKEY_CURRENT_USER, &key, &exe.to_string_lossy()) {
-                        log::warn!("registering the {scheme}: protocol: {e}");
-                    }
+                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\groova", &exe.to_string_lossy()) {
+                    log::warn!("registering the groova: protocol: {e}");
                 }
             }
             Err(e) => log::warn!("registering URL protocols: {e}"),
