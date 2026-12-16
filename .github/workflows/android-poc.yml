@@ -39,7 +39,9 @@ jobs:
       - name: Build debug APK
         env:
           ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
-        run: cargo apk build --manifest-path android-poc/Cargo.toml --lib --locked
+        run: |
+          cargo apk build --manifest-path android-poc/Cargo.toml --lib
+          git diff --exit-code -- android-poc/Cargo.lock
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
