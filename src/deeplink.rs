@@ -52,15 +52,6 @@ pub fn parse(arg: &str) -> Option<String> {
         }
         return query_param(query, "c").and_then(normalize);
     }
-    if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
-        let (path, query) = rest.split_once('?')?;
-        let lower = path.to_ascii_lowercase();
-        let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "grapedjuice.github.io/groova/jam" {
-            return None;
-        }
-        return query_param(query, "c").and_then(normalize);
-    }
     None
 }
 
@@ -509,9 +500,9 @@ mod tests {
             assert_eq!(parse(&format!("https://{host}/join#ABC234/extra")), None);
             assert_eq!(parse(&format!("http://{host}/join#ABC234")), None);
         }
-        assert_eq!(parse("https://grapedjuice.github.io/groova/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/groova/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/groova/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://korefs.github.io/groova/jam?c=ABC234"), None);
+        assert_eq!(parse("http://korefs.github.io/groova/jam/index.html?c=ABC234"), None);
+        assert_eq!(parse("https://grapedjuice.github.io/groova/jam/?c=ABC234"), None);
     }
 
     #[test]

@@ -8,7 +8,7 @@ Alternatively, on Windows x64, install the Windows SDK. The script looks for `ma
 
 ```powershell
 cargo build --locked --release --target x86_64-pc-windows-msvc
-./windows/store/package.ps1 -Executable target/x86_64-pc-windows-msvc/release/ytm-rs.exe -Version (cargo pkgid --locked | ForEach-Object { ($_ -split '#')[-1] -replace '^.*@', '' })
+./windows/store/package.ps1 -Executable target/x86_64-pc-windows-msvc/release/groove.exe -Version (cargo pkgid --locked | ForEach-Object { ($_ -split '#')[-1] -replace '^.*@', '' })
 ```
 
 The script creates an unsigned `Groova-Store-x64.msix` for Store submission, not for direct distribution. The Store signs packages after certification. The version mapping is deliberately `major + 1.minor.patch.0` because Store package versions require a nonzero first component and Groova currently uses 0.x versions. Keep this mapping stable for future Store updates. It is not necessarily the app's displayed version.
