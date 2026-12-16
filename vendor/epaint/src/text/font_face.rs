@@ -187,7 +187,7 @@ impl FontCell {
                     .is_some())
     }
 
-    /// ytm-rs: is this glyph a color emoji: a `COLR` paint graph, or an `sbix`/`CBDT` color
+    /// groova: is this glyph a color emoji: a `COLR` paint graph, or an `sbix`/`CBDT` color
     /// bitmap at any size? Not `EBDT`, whose bitmaps are monochrome (old CJK fonts have them).
     #[cfg(feature = "color_fonts")]
     fn has_color_emoji_glyph(&self, glyph_id: GlyphId) -> bool {
@@ -205,7 +205,7 @@ impl FontCell {
             && strikes.iter().any(|strike| strike.get(glyph_id).is_some())
     }
 
-    /// ytm-rs: does this font draw color emoji at all: `COLR`, `sbix` or `CBDT` (not `EBDT`)?
+    /// groova: does this font draw color emoji at all: `COLR`, `sbix` or `CBDT` (not `EBDT`)?
     #[cfg(feature = "color_fonts")]
     fn is_color_emoji_font(&self) -> bool {
         use skrifa::{bitmap::BitmapFormat, raw::TableProvider as _};
@@ -219,7 +219,7 @@ impl FontCell {
                 ))
     }
 
-    /// ytm-rs: can this face draw the glyph at all: an outline, or a bitmap or `COLR` glyph?
+    /// groova: can this face draw the glyph at all: an outline, or a bitmap or `COLR` glyph?
     ///
     /// A bitmap-only font (Noto Color Emoji, Apple Color Emoji) maps chars in its `cmap`
     /// that it has no bitmap for; such a glyph would come out blank. So would an empty
@@ -348,7 +348,7 @@ impl FontCell {
     }
 }
 
-/// ytm-rs: does the outline draw anything? A color font's `glyf` can hold empty
+/// groova: does the outline draw anything? A color font's `glyf` can hold empty
 /// placeholders for glyphs it only has as bitmaps or `COLR` paints.
 #[cfg(feature = "color_fonts")]
 fn outline_has_ink(outline: &skrifa::outline::OutlineGlyph<'_>) -> bool {
@@ -739,7 +739,7 @@ impl FontFace {
         self.subpixel_binning
     }
 
-    /// ytm-rs: does this face have `c` and a way to draw it (see [`FontCell::can_draw_glyph`])?
+    /// groova: does this face have `c` and a way to draw it (see [`FontCell::can_draw_glyph`])?
     pub(super) fn can_draw_char(&mut self, c: char) -> bool {
         match self.glyph_id_resolution(c) {
             None => false,
@@ -748,7 +748,7 @@ impl FontFace {
         }
     }
 
-    /// ytm-rs: does this face draw `c` as a color emoji (see [`FontCell::has_color_emoji_glyph`])?
+    /// groova: does this face draw `c` as a color emoji (see [`FontCell::has_color_emoji_glyph`])?
     pub(super) fn has_color_emoji_char(&mut self, c: char) -> bool {
         core::cfg_select! {
             feature = "color_fonts" => {
@@ -764,7 +764,7 @@ impl FontFace {
         }
     }
 
-    /// ytm-rs: is this a color emoji font with every char of the sequence `cluster`, but the
+    /// groova: is this a color emoji font with every char of the sequence `cluster`, but the
     /// variation selectors and joiners? A keycap (1️⃣) has no color glyph for its first char:
     /// the font draws the whole sequence as one, by a ligature. A single char needs a color
     /// glyph of its own (see [`Self::has_color_emoji_char`]).

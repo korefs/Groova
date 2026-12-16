@@ -13,7 +13,7 @@ use super::controls::{create_metadata_dict, ServiceState};
 
 // TODO: This type is super messed up, but it's the only way to get seeking working properly
 // on graphical media controls using dbus-crossroads.
-// ytm-rs: `Seeked` carries the new position (an i64 of microseconds, MPRIS's `x`), and the
+// groova: `Seeked` carries the new position (an i64 of microseconds, MPRIS's `x`), and the
 // service loop sends it when the app says the position jumped (`MediaControls::seeked`).
 pub type SeekedSignal =
     Arc<Mutex<Option<Box<dyn Fn(&Path<'_>, &(i64,)) -> dbus::Message + Send + Sync>>>>;
@@ -35,7 +35,7 @@ where
         move |b| {
             b.property("Identity")
                 .get(move |_, _| Ok(friendly_name.clone()));
-            // ytm-rs: which app this is, for GNOME to bring up when its media controls
+            // groova: which app this is, for GNOME to bring up when its media controls
             // are clicked (it asks for Raise only without one, which Wayland won't allow).
             if let Some(desktop_entry) = desktop_entry {
                 b.property("DesktopEntry")
@@ -87,7 +87,7 @@ where
                     direction,
                     Duration::from_micros(abs_offset),
                 ));
-                // ytm-rs: no `Seeked` here, empty and before the app has moved: it comes
+                // groova: no `Seeked` here, empty and before the app has moved: it comes
                 // with the new position once the app has (see `SeekedSignal`).
                 Ok(())
             }
@@ -172,7 +172,7 @@ where
             })
             .emits_changed_true();
 
-        // ytm-rs: shuffle and repeat, for media widgets that show and set them (Noctalia's,
+        // groova: shuffle and repeat, for media widgets that show and set them (Noctalia's,
         // KDE's). A set only asks the app, which may say no (a jam guest can't shuffle):
         // the new value goes out once the app sends it back, never just because it was
         // asked for.
@@ -205,7 +205,7 @@ where
             })
             .emits_changed_true();
 
-        // ytm-rs: advance `Position` while playing so MPRIS consumers see live progress (#735).
+        // groova: advance `Position` while playing so MPRIS consumers see live progress (#735).
         b.property("Position").get({
             let state = state.clone();
             move |_, _| {

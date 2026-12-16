@@ -77,7 +77,7 @@ use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::unbounded;
 
-/// The desktop ID and data directory stay `ytm-rs` for existing profiles.
+/// The desktop ID and data directory stay `groova` for existing profiles.
 pub const APP_NAME: &str = "Groova";
 
 /// Window size on first launch, and the smallest it may be (points).
@@ -159,7 +159,7 @@ fn main() -> eframe::Result {
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
-        .with_app_id("ytm-rs")
+        .with_app_id("groova")
         .with_inner_size(DEFAULT_SIZE)
         .with_min_inner_size(MIN_SIZE)
         // Windows, and Linux where the desktop draws none: the app draws its own title
@@ -640,7 +640,7 @@ pub fn data_dir() -> std::path::PathBuf {
     if let Some(dir) = update::portable_dir() {
         return dir.join("data");
     }
-    directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
+    directories::ProjectDirs::from("", "", "groova").expect("no home directory").data_dir().to_path_buf()
 }
 
 #[cfg(test)]

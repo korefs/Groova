@@ -17,7 +17,7 @@ use crate::{
 pub struct MediaControls {
     controls: SystemMediaTransportControls,
     button_handler_token: Option<EventRegistrationToken>,
-    // ytm-rs note: kept so `detach` removes the seek handler too. The app turns the
+    // groova note: kept so `detach` removes the seek handler too. The app turns the
     // controls off and on again, and each `attach` would otherwise add one more (#884).
     position_handler_token: Option<EventRegistrationToken>,
     display_updater: SystemMediaTransportControlsDisplayUpdater,

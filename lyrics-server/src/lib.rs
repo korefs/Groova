@@ -62,9 +62,9 @@ const DEFAULT_RETRY_AFTER: &str = "60";
 /// The longest wait (seconds) passed on from an upstream `Retry-After`.
 const MAX_RETRY_AFTER_SECS: u64 = 3600;
 /// The upstream only accepts keyed requests whose User-Agent starts with this.
-const USER_AGENT_PREFIX: &str = "ytm-rs/";
-/// Sent upstream when the client's own User-Agent isn't a `ytm-rs/` one.
-const FALLBACK_USER_AGENT: &str = concat!("ytm-rs/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/korefs/Groova)");
+const USER_AGENT_PREFIX: &str = "groova/";
+/// Sent upstream when the client's own User-Agent isn't a `groova/` one.
+const FALLBACK_USER_AGENT: &str = concat!("groova/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/korefs/Groova)");
 const MAX_USER_AGENT_LEN: usize = 200;
 /// Spicy Lyrics' terms allow keeping its lyrics for 30 days from the upstream's fetch of them.
 const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
@@ -1201,7 +1201,7 @@ fn classify_status(status: u16) -> StatusOutcome {
     }
 }
 
-/// The User-Agent sent upstream: the client's own when it starts with `ytm-rs/` (the upstream
+/// The User-Agent sent upstream: the client's own when it starts with `groova/` (the upstream
 /// requires that), cleaned up and capped; otherwise the proxy's own.
 fn upstream_user_agent(incoming: Option<&str>) -> String {
     let cleaned: String = incoming.unwrap_or_default().chars().filter(|c| matches!(c, ' '..='~')).take(MAX_USER_AGENT_LEN).collect();
@@ -1360,16 +1360,16 @@ mod tests {
 
     #[test]
     fn user_agent_is_forwarded_only_when_it_is_ours() {
-        assert_eq!(upstream_user_agent(Some("ytm-rs/2.0.2 (windows)")), "ytm-rs/2.0.2 (windows)");
-        assert_eq!(upstream_user_agent(Some("  ytm-rs/1.0  ")), "ytm-rs/1.0");
-        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0\r\nx-evil: 1\u{7}")), "ytm-rs/1.0x-evil: 1");
-        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0 \u{e9}")), "ytm-rs/1.0");
-        let long = format!("ytm-rs/{}", "a".repeat(500));
+        assert_eq!(upstream_user_agent(Some("groova/2.0.2 (windows)")), "groova/2.0.2 (windows)");
+        assert_eq!(upstream_user_agent(Some("  groova/1.0  ")), "groova/1.0");
+        assert_eq!(upstream_user_agent(Some("groova/1.0\r\nx-evil: 1\u{7}")), "groova/1.0x-evil: 1");
+        assert_eq!(upstream_user_agent(Some("groova/1.0 \u{e9}")), "groova/1.0");
+        let long = format!("groova/{}", "a".repeat(500));
         assert_eq!(upstream_user_agent(Some(&long)).len(), MAX_USER_AGENT_LEN);
-        for other in [None, Some(""), Some("curl/8"), Some("Mozilla/5.0 ytm-rs/1"), Some("ytm-rs"), Some("YTM-RS/1"), Some("ytm-rs-lyrics-proxy/0.1.0")] {
+        for other in [None, Some(""), Some("curl/8"), Some("Mozilla/5.0 groova/1"), Some("groova"), Some("groova/1"), Some("groova-lyrics-proxy/0.1.0")] {
             assert_eq!(upstream_user_agent(other), FALLBACK_USER_AGENT, "{other:?}");
         }
-        assert!(FALLBACK_USER_AGENT.starts_with("ytm-rs/"));
+        assert!(FALLBACK_USER_AGENT.starts_with("groova/"));
     }
 
     fn spicy_stream(fetched_at: &str) -> String {

@@ -1,4 +1,4 @@
 This is the portable version of Groova. While this file sits next to the executable, the app keeps
 its settings and caches in the "data" folder here. Keep this folder when updating manually.
 
-Delete this file to use the normal location (%APPDATA%\ytm-rs) instead.
+Delete this file to use the normal location (%APPDATA%\groova) instead.

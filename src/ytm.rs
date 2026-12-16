@@ -4213,7 +4213,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "queries public YouTube Music metadata"]
     async fn italian_album_artist_links_live() {
-        let api = Api::new(&std::env::temp_dir().join("ytm-rs-italian-album-test"));
+        let api = Api::new(&std::env::temp_dir().join("groova-italian-album-test"));
         api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
         let album = album(&api, "MPREb_S3QMLFaNCP5").await.unwrap();
         // Each song links the album's own artist; a guest after "e" is named, not dropped
@@ -4241,7 +4241,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "queries public YouTube Music metadata"]
     async fn off_season_artist_links_live() {
-        let api = Api::new(&std::env::temp_dir().join("ytm-rs-off-season-album-test"));
+        let api = Api::new(&std::env::temp_dir().join("groova-off-season-album-test"));
         api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
         let album = album(&api, "MPREb_Bz9AW81qtsl").await.unwrap();
         let solo = album.tracks.iter().find(|track| track.title == "a m a r i").unwrap();
@@ -4397,11 +4397,11 @@ mod tests {
     }
 
     /// Looks up the plays of a real song an album page lists without them. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::song_plays_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored ytm::tests::song_plays_live --exact --nocapture`
     #[tokio::test]
     #[ignore]
     async fn song_plays_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-song-plays-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-song-plays-test"));
         let artist = |name: &str| vec![Link { name: name.into(), id: None }];
         let song = |id: &str, title: &str, by: &str| Track { id: id.into(), title: title.into(), artists: artist(by), ..Default::default() };
         for t in [song("L3XPdkm2F9Q", "独り言 - Hitori Goto", "Asagaya Romantics")] {
@@ -4412,11 +4412,11 @@ mod tests {
     }
 
     /// What a song's id, an artist's handle and an album's list stand for, signed out. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::links_live --exact`
+    /// `cargo test --bin groova -- --ignored ytm::tests::links_live --exact`
     #[tokio::test]
     #[ignore]
     async fn links_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-links-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-links-test"));
         assert_eq!(super::song(&api, "lYBUbBu4W08", false).await.unwrap().unwrap().title, "Never Gonna Give You Up");
         assert_eq!(super::song(&api, "zzzzzzzzzzz", false).await.unwrap(), None);
         assert_eq!(resolve(&api, "https://music.youtube.com/@RickAstleyYT").await.unwrap(), Some(Target::Artist("UCuAXFkgsw1L7xaCfnd5JJOw".into())));
@@ -4426,21 +4426,21 @@ mod tests {
     }
 
     /// A song's Lyrics tab, signed out. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::lyrics_live --exact`
+    /// `cargo test --bin groova -- --ignored ytm::tests::lyrics_live --exact`
     #[tokio::test]
     #[ignore]
     async fn lyrics_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-lyrics-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-lyrics-test"));
         let text = lyrics(&api, "fJ9rUzIMcZQ").await.unwrap().expect("Bohemian Rhapsody has lyrics");
         assert!(text.starts_with("Is this the real life?"), "{text}");
     }
 
     /// Asks the Android VR client for a real album (no sign-in). Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::album_songs_live --exact`
+    /// `cargo test --bin groova -- --ignored ytm::tests::album_songs_live --exact`
     #[tokio::test]
     #[ignore]
     async fn album_songs_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-album-songs-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-album-songs-test"));
         let a = album(&api, "MPREb_dcYZhAh5urI").await.unwrap();
         println!("{:?}", a.tracks.iter().map(|t| (&t.id, &t.title, t.duration)).collect::<Vec<_>>());
         assert_eq!(a.tracks[0].id, "lYBUbBu4W08", "Never Gonna Give You Up should be the song, not the music video");
@@ -5394,11 +5394,11 @@ mod tests {
     }
 
     /// What leads a few signed-out searches, as answered. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::search_lead_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored ytm::tests::search_lead_live --exact --nocapture`
     #[tokio::test]
     #[ignore]
     async fn search_lead_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-album-songs-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-album-songs-test"));
         for q in ["dark side of the moon", "daft punk", "blinding lights", "daft pnuk harder beter"] {
             let lead = search_lead(&api, q, false).await.unwrap();
             let top = lead.top.expect("no top result");
@@ -5409,11 +5409,11 @@ mod tests {
     }
 
     /// A signed-out search for the songs of a few music videos. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::searched_song_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored ytm::tests::searched_song_live --exact --nocapture`
     #[tokio::test]
     #[ignore]
     async fn searched_song_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-album-songs-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-album-songs-test"));
         for v in [
             video("Never Gonna Give You Up", &["Rick Astley"], 214),
             video("Take On Me (Official Video)", &["a-ha"], 244),
@@ -5460,11 +5460,11 @@ mod tests {
     }
 
     /// A signed-out search for the music videos of a few songs. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored ytm::tests::searched_video_live --exact --nocapture`
+    /// `cargo test --bin groova -- --ignored ytm::tests::searched_video_live --exact --nocapture`
     #[tokio::test]
     #[ignore]
     async fn searched_video_live() {
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-album-songs-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-album-songs-test"));
         for s in [
             song("Never Gonna Give You Up", &["Rick Astley"], 214),
             song("Take On Me", &["a-ha"], 226),
@@ -5556,7 +5556,7 @@ mod podcast_tests {
     #[ignore]
     async fn podcasts_live() {
         set_podcasts(true);
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-podcasts-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("groova-podcasts-test"));
         let page = home(&api, None, false, false).await.unwrap();
         let chip = page.chips.iter().find(|c| c.title == "Podcasts").expect("no Podcasts chip on Home");
         let feed = home(&api, chip.params.as_deref(), false, false).await.unwrap();
