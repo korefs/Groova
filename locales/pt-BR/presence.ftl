@@ -42,3 +42,5 @@ discord-preview-paused = O cartão fica oculto em pausa. Ative Mostrar em pausa 
 discord-preview-buttons = Só outras pessoas veem os botões.
 discord-listening-to = Ouvindo { $name }
 discord-listen-on-youtube = Ouvir no YouTube Music
+discord-promote-groova = Promover o Groova
+discord-listen-on-groova = Ouça no Groova

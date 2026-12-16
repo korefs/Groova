@@ -1085,6 +1085,10 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
+    close_choice_made: bool,
+    close_choice_open: bool,
+    close_choice_quit: bool,
+    close_to_tray_pending: bool,
     /// Settings › General › Open when you sign in.
     autostart: crate::autostart::Start,
     /// Why the system's list of apps to start couldn't be changed, shown under the setting.
@@ -1456,7 +1460,7 @@ impl App {
             reveal_backup_setting: false,
             backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
-            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_none_or(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
@@ -1465,7 +1469,7 @@ impl App {
             video_content_at: 0.0,
             ambient_light: get("ambient_light").is_none_or(|v| v == "1"),
             glow: None,
-            animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_some_and(|v| v == "1"),
+            animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_none_or(|v| v == "1"),
             cover_clip: None,
             album_asked: None,
             clip_art: None,
@@ -1495,6 +1499,10 @@ impl App {
                 crate::update::flatpak(),
             ),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
+            close_choice_made: get("close_choice_made").map_or_else(|| get("close_to_tray").is_some(), |v| v == "1"),
+            close_choice_open: false,
+            close_choice_quit: get("close_choice_quit").is_some_and(|v| v == "1"),
+            close_to_tray_pending: false,
             autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
             autostart_error: None,
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
@@ -3002,6 +3010,7 @@ impl eframe::App for App {
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
         jam::draw_invite(self, &ctx);
+        self.close_choice_dialog(&ctx);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
@@ -3228,6 +3237,8 @@ impl App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("close_choice_made", b(self.close_choice_made));
+        storage.set_string("close_choice_quit", b(self.close_choice_quit));
         storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));

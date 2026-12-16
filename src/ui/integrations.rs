@@ -474,6 +474,49 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
+    pub(super) fn close_choice_dialog(&mut self, ctx: &egui::Context) {
+        if !self.close_choice_open {
+            return;
+        }
+        let id = egui::Id::unique("close-choice");
+        super::widgets::modal_extras(ctx, id);
+        let modal = egui::Modal::new(id).frame(super::notes::surface()).backdrop_color(super::theme::shade(0.55)).show(ctx, |ui| {
+            ui.set_width(420.0_f32.min(ctx.content_rect().width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.label(egui::RichText::new(crate::tr!("close-choice-title")).font(super::theme::bold(22.0)).color(super::theme::text()));
+                ui.add_space(10.0);
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("close-choice-desc")).font(super::theme::regular(14.0)).color(super::theme::text_dim())).wrap());
+                if let Some(error) = &self.autostart_error {
+                    ui.add_space(10.0);
+                    ui.label(error);
+                }
+                ui.add_space(22.0);
+                ui.horizontal_wrapped(|ui| {
+                    let tray = super::widgets::pill(ui, crate::tr!("close-choice-tray"), None, false).clicked();
+                    let quit = super::widgets::pill(ui, crate::tr!("close-choice-quit"), None, false).clicked();
+                    (tray, quit)
+                }).inner
+            }).inner
+        });
+        let (tray, quit) = modal.inner;
+        if tray {
+            self.set_autostart(crate::autostart::Start::Tray);
+            if self.autostart == crate::autostart::Start::Tray && self.autostart_error.is_none() {
+                self.close_choice_open = false;
+                self.close_to_tray_pending = true;
+                ctx.request_repaint();
+            }
+        } else if quit {
+            self.close_choice_made = true;
+            self.close_choice_quit = true;
+            self.close_to_tray = false;
+            self.close_choice_open = false;
+            self.quit(ctx);
+        } else if modal.should_close() {
+            self.close_choice_open = false;
+        }
+    }
+
     /// "Close to tray": while it's on there's a tray icon, and × hides the window
     /// behind it. The icon brings the window back or quits. eframe keeps running
     /// `logic` while the window is hidden.
@@ -482,6 +525,15 @@ impl App {
     /// bring itself back either: the compositor is only asked for attention, and the
     /// window counts as hidden until it has focus again.
     pub(super) fn tray_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if !self.exiting && !self.close_choice_made && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_choice_open = true;
+            return;
+        }
+        if !self.exiting && self.close_choice_quit && !self.close_to_tray && ctx.input(|i| i.viewport().close_requested()) {
+            self.quit(ctx);
+            return;
+        }
         // Turning the setting off and on again tries again after a failure.
         self.tray_failed &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
@@ -516,6 +568,19 @@ impl App {
                 self.tray_left_focus = false;
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
+        if self.close_to_tray_pending {
+            self.close_to_tray_pending = false;
+            if self.tray.is_some() {
+                self.close_choice_made = true;
+                self.close_choice_quit = false;
+                ctx.send_viewport_cmd(hide_command(is_wayland(frame)));
+                self.in_tray = true;
+                self.tray_left_focus = false;
+            } else {
+                self.close_choice_open = true;
+                self.autostart_error = Some(crate::tr!("close-choice-tray-failed").to_owned());
             }
         }
         if self.tray.is_none() {
@@ -576,7 +641,7 @@ impl App {
     /// menu bar (see `crate::macos`). With the tray icon on, `tray_window` hides it already.
     #[cfg(target_os = "macos")]
     pub(super) fn mac_window(&mut self, ctx: &egui::Context) {
-        if self.tray.is_none() && !self.exiting && ctx.input(|i| i.viewport().close_requested()) {
+        if self.tray.is_none() && !self.exiting && !self.close_choice_open && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.in_tray = true;
