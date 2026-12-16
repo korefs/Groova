@@ -24,11 +24,12 @@ export function findRelease(releases) {
   return null;
 }
 
-export function render(html, release, language = 'pt') {
+export function render(html, release, language = 'pt', isRoot = false) {
   const text = languages[language];
   const base = release && `${repo}/download/${release.tag}`;
   const fields = {
     ...text,
+    pagePath: isRoot ? '/' : `/${language}/`,
     languageLinks: Object.entries(languages).map(([code, { locale }]) =>
       `<a href="/${code}/" hreflang="${locale}" lang="${locale}" aria-current="${code === language ? 'page' : 'false'}">${code.toUpperCase()}</a>`
     ).join(''),

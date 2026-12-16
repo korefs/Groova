@@ -68,7 +68,7 @@ export default {
     if (!language) return new Response(null, { status: 404 });
     const release = await downloads(url, ctx).catch(() => null);
     const cache = url.pathname === '/' ? { Vary: 'Accept-Language', 'Cache-Control': 'private, max-age=60' } : { 'Cache-Control': 'public, max-age=60' };
-    return new Response(head ? null : render(page, release, language), {
+    return new Response(head ? null : render(page, release, language, url.pathname === '/'), {
       headers: { ...headers, ...cache, 'Content-Type': 'text/html; charset=utf-8', 'Content-Language': languages[language].locale },
     });
   },
