@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/korefs/Groova/compare/groova-0.4.1...groova-0.5.0) (2026-12-16)
+
+
+### Features
+
+* improve listen together invitations ([a221190](https://github.com/korefs/Groova/commit/a22119003f6162bf8a1fa05aee32aaaf3adfc1ff))
+* improve listen together invitations ([cd6242a](https://github.com/korefs/Groova/commit/cd6242ad44e2b8714cfc61a7ac4c6b202673e67c))
+
+
+### Bug Fixes
+
+* remove obsolete invitation translations ([bfc02f2](https://github.com/korefs/Groova/commit/bfc02f20c5167342859432b039b4e277f5afa997))
+
 ## [0.4.1](https://github.com/korefs/Groova/compare/groova-0.4.0...groova-0.4.1) (2026-12-16)
 
 
