@@ -439,6 +439,9 @@ mod win {
     /// Register Groova and the original invite scheme for this user. Refresh on each
     /// launch because portable copies can move after extraction.
     pub fn register_protocol() {
+        if crate::update::store_package() {
+            return;
+        }
         match std::env::current_exe() {
             Ok(exe) => {
                 for scheme in ["groova", "ytm-rs"] {
