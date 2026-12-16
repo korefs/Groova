@@ -46,6 +46,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: groova-android-poc-arm64
-          path: android-poc/target/debug/apk/*.apk
+          path: android-poc/target/debug/apk/groova-android-poc.apk
           if-no-files-found: error
           retention-days: 7

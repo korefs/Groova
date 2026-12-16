@@ -1,2 +1,15 @@
 android-poc-title = Android proof of concept
-android-poc-scope = This early build only tests the app shell. Sign-in and playback are not available yet.
+android-poc-scope = Enter a public YouTube video ID to try playing its audio without signing in.
+android-poc-video-id = Video ID
+android-poc-play = Play audio
+android-poc-stop = Stop
+android-poc-loading = Loading audio…
+android-poc-music-playing = Audio started.
+android-poc-music-failed = Could not load or play audio. Try another public video.
+android-poc-music-unavailable = Music playback is only available in the Android build.
+android-poc-play-tone = Play test tone
+android-poc-stop-tone = Stop test tone
+android-poc-tone-playing = Test tone started (five seconds).
+android-poc-tone-stopped = Test tone stopped.
+android-poc-tone-failed = Could not open audio output.
+android-poc-tone-unavailable = Audio output is only available in the Android build.
