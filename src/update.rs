@@ -150,7 +150,14 @@ pub fn launch_nightly(saved: Option<&str>, last_version: Option<&str>, current_v
 /// Whether this copy was installed by the installer (which leaves its uninstaller
 /// beside the exe, or on Linux `install.sh` its `install.txt`), or on macOS runs from
 /// an app bundle that isn't the portable one, so it's safe to update in place.
+pub fn store_package() -> bool {
+    cfg!(windows) && std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("store-msix.txt").is_file())).unwrap_or(false)
+}
+
 pub fn installed() -> bool {
+    if store_package() {
+        return false;
+    }
     if std::env::var_os("YTM_UPDATE_FORCE").is_some() {
         return true;
     }
@@ -671,6 +678,9 @@ impl Updater {
 
     /// Check for a newer release and download it, in the background.
     pub fn check(&self) {
+        if store_package() {
+            return;
+        }
         if matches!(self.state(), State::Checking | State::Downloading { .. } | State::Ready { .. }) {
             return;
         }
