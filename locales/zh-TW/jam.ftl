@@ -36,7 +36,6 @@ jam-leave-button = 離開
 jam-people = 成員
 jam-host = 主持人
 jam-listening-count = 收聽中：{ $count }
-jam-leave-before-joining = 先離開這個一起聽，才能加入連結裡那個
 jam-started = 已開始一起聽：分享代碼或連結吧
 jam-joined = 已加入一起聽
 jam-became-host = 現在由你主持

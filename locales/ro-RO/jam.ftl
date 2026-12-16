@@ -39,7 +39,6 @@ jam-leave-button = Ieși
 jam-people = Participanți
 jam-host = Gazdă
 jam-listening-count = Ascultători: { $count }
-jam-leave-before-joining = Părăsește această sesiune pentru a te alătura celei din link
 jam-started = Sesiunea a început. Trimite codul sau linkul
 jam-joined = Te-ai alăturat sesiunii
 jam-became-host = Acum tu ești gazda

@@ -36,7 +36,6 @@ jam-leave-button = Keluar
 jam-people = Peserta
 jam-host = Host
 jam-listening-count = Sedang mendengarkan: { $count }
-jam-leave-before-joining = Keluar dari sesi Jam ini terlebih dahulu untuk bergabung ke Jam melalui tautan
 jam-started = Sesi Jam dimulai: bagikan kode atau tautannya
 jam-joined = Telah bergabung ke sesi Jam
 jam-became-host = Sekarang Anda menjadi host

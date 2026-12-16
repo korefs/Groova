@@ -36,7 +36,6 @@ jam-leave-button = 떠나다
 jam-people = 사람들
 jam-host = 주인
 jam-listening-count = 듣기: { $count }
-jam-leave-before-joining = 링크에 있는 Jam에 참여하려면 이 Jam에서 나가세요.
 jam-started = Jam 시작됨: 코드 또는 링크 공유
 jam-joined = 잼에 참여했습니다
 jam-became-host = 이제 귀하가 호스트입니다

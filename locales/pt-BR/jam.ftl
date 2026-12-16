@@ -64,7 +64,6 @@ jam-host = Anfitrião
 jam-transfer = Tornar anfitrião
 jam-transfer-body = Tornar { $name } o anfitrião? Você seguirá a reprodução dessa pessoa. Ela assumirá apenas a parte compartilhada da fila e poderá mudar as permissões ou encerrar a sessão.
 jam-listening-count = Ouvindo: { $count }
-jam-leave-before-joining = Saia desta sessão para entrar na sessão do link
 jam-started = Sessão iniciada. Compartilhe o código ou link
 jam-joined = Você entrou na sessão
 jam-became-host = Você agora é o anfitrião

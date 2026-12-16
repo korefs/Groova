@@ -36,7 +36,6 @@ jam-leave-button = Ayrıl
 jam-people = Kişiler
 jam-host = Oda sahibi
 jam-listening-count = Dinleyen: { $count }
-jam-leave-before-joining = Bağlantıdaki Jam'e katılmak için önce bu Jam'den ayrılın
 jam-started = Jam başladı: kodu ya da bağlantıyı paylaşın
 jam-joined = Jam'e katıldınız
 jam-became-host = Artık oda sahibi sizsiniz
