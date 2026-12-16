@@ -36,7 +36,6 @@ jam-leave-button = Выйти
 jam-people = Участники
 jam-host = Ведущий
 jam-listening-count = Слушают: { $count }
-jam-leave-before-joining = Выйдите из этого сеанса, чтобы присоединиться по ссылке
 jam-started = Сеанс начат. Поделитесь кодом или ссылкой
 jam-joined = Вы присоединились к сеансу
 jam-became-host = Теперь вы ведущий

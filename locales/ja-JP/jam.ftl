@@ -36,7 +36,6 @@ jam-leave-button = 退出
 jam-people = 参加者
 jam-host = ホスト
 jam-listening-count = { $count } 人が再生中
-jam-leave-before-joining = リンク先に参加するには現在のセッションから退出してください
 jam-started = セッションを開始しました。コードかリンクを共有してください
 jam-joined = セッションに参加しました
 jam-became-host = あなたがホストになりました

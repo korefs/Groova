@@ -156,7 +156,11 @@ async fn main() -> R {
         }.await);
         step!("GET /join -> Groova invite", async {
             let r = http_get("/join").await?;
-            check(r.starts_with("HTTP/1.1 200") && r.contains("'groova://jam/' + code"), &r)
+            check(r.starts_with("HTTP/1.1 200") && r.contains("'groova://jam/' + code + server") && r.contains("/favicon.svg"), &r)
+        }.await);
+        step!("GET /favicon.svg -> Groova icon", async {
+            let r = http_get("/favicon.svg").await?;
+            check(r.starts_with("HTTP/1.1 200") && r.contains("<svg"), &r)
         }.await);
     } else {
         println!("skip GET / -> 200 (TLS)");

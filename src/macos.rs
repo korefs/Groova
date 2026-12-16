@@ -75,9 +75,9 @@ define_class!(
             // Launch Services sends the URL as the direct object, not as argv.
             let url: Option<Retained<NSAppleEventDescriptor>> = unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT] };
             if let Some(value) = url.and_then(|d| d.stringValue())
-                && let Some(code) = crate::deeplink::parse(&value.to_string())
+                && let Some(invite) = crate::deeplink::invite(&value.to_string())
             {
-                crate::deeplink::push(crate::link::Link::Jam(code));
+                crate::deeplink::push(invite);
                 if let Some(wake) = WAKE.get() {
                     wake();
                 }
