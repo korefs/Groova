@@ -38,11 +38,13 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build native library
+        working-directory: android-poc
         env:
           ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
         run: |
           cargo install --locked cargo-ndk --version 3.5.4
-          cargo ndk --platform 26 -t arm64-v8a -o android-poc/android/app/src/main/jniLibs build --manifest-path android-poc/Cargo.toml --lib --locked
+          cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --locked
       - name: Build debug APK
         working-directory: android-poc/android
         run: gradle assembleDebug

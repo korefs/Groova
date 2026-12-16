@@ -8,8 +8,9 @@ Install JDK 17, Gradle 8.9, Android SDK Platform 35, an Android NDK, the Rust `a
 
 ```sh
 rustup target add aarch64-linux-android
-cargo ndk -t arm64-v8a -o android-poc/android/app/src/main/jniLibs build --manifest-path android-poc/Cargo.toml --lib --locked
-cd android-poc/android
+cd android-poc
+cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --locked
+cd android
 gradle assembleDebug
 ```
 
