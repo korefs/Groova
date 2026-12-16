@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1](https://github.com/korefs/Groova/compare/groova-0.4.0...groova-0.4.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **jam:** remove obsolete invitation protocol ([0a96b86](https://github.com/korefs/Groova/commit/0a96b868be0cae6428cc68526addee8cd304509d))
+* **jam:** remove obsolete invitation protocol ([3121163](https://github.com/korefs/Groova/commit/3121163313360032ed7dc7a3d9e55b331e3a4e86))
+* **windows:** simplify protocol registration ([bfb6041](https://github.com/korefs/Groova/commit/bfb6041298eef13cb0bde868506fd48cc619e830))
+
 ## [0.4.0](https://github.com/korefs/Groova/compare/groova-0.3.0...groova-0.4.0) (2026-12-16)
 
 
