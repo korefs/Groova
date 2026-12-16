@@ -1,0 +1,46 @@
+name: Android PoC APK
+
+on:
+  pull_request:
+    paths:
+      - 'android-poc/**'
+      - 'locales/**'
+      - '.github/workflows/android-poc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-poc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android SDK and NDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;29.0.14206865'
+      - name: Install cargo-apk
+        run: cargo install --locked --git https://github.com/parasyte/cargo-apk.git --rev 282639508eeed7d73f2e1eaeea042da2716436d5 cargo-apk
+      - name: Build debug APK
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: cargo apk build --manifest-path android-poc/Cargo.toml --lib --locked
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: groova-android-poc-arm64
+          path: android-poc/target/debug/apk/*.apk
+          if-no-files-found: error
+          retention-days: 7
