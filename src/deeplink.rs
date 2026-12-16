@@ -39,7 +39,7 @@ pub fn parse(arg: &str) -> Option<String> {
     if scheme.eq_ignore_ascii_case("https") && INVITES.iter().any(|path| rest.trim_end_matches('/').eq_ignore_ascii_case(path)) {
         return normalize(fragment);
     }
-    if scheme.eq_ignore_ascii_case("groova") || scheme.eq_ignore_ascii_case("groova") {
+    if scheme.eq_ignore_ascii_case("groova") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -427,7 +427,7 @@ mod win {
         }
     }
 
-    /// Register Groova and the original invite scheme for this user. Refresh on each
+    /// Register the Groova invite scheme for this user. Refresh on each
     /// launch because portable copies can move after extraction.
     pub fn register_protocol() {
         if crate::update::store_package() {
@@ -435,11 +435,8 @@ mod win {
         }
         match std::env::current_exe() {
             Ok(exe) => {
-                for scheme in ["groova", "groova"] {
-                    let key = format!(r"Software\Classes\{scheme}");
-                    if let Err(e) = register_at(HKEY_CURRENT_USER, &key, &exe.to_string_lossy()) {
-                        log::warn!("registering the {scheme}: protocol: {e}");
-                    }
+                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\groova", &exe.to_string_lossy()) {
+                    log::warn!("registering the groova: protocol: {e}");
                 }
             }
             Err(e) => log::warn!("registering URL protocols: {e}"),
