@@ -25,7 +25,6 @@
                           Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
         <uap:Extension Category="windows.protocol"><uap:Protocol Name="groova" /></uap:Extension>
-        <uap:Extension Category="windows.protocol"><uap:Protocol Name="ytm-rs" /></uap:Extension>
       </Extensions>
     </Application>
   </Applications>
