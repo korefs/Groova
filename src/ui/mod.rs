@@ -1037,6 +1037,7 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     jam_server: jam::ServerSetting,
+    jam_invite: Option<(String, Option<String>)>,
     signing_in: Arc<AtomicBool>,
     cookie_import_open: bool,
     cookie_input: String,
@@ -1670,6 +1671,7 @@ impl App {
             recognizing: Default::default(),
             jam: Default::default(),
             jam_server: Default::default(),
+            jam_invite: None,
             toast: None,
             toast_after_unlike: None,
             undo: None,
@@ -2999,6 +3001,7 @@ impl eframe::App for App {
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
+        jam::draw_invite(self, &ctx);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);

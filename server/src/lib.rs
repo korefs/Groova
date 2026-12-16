@@ -30,15 +30,26 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         url.set_scheme("https").expect("HTTP URL");
         return Response::redirect_with_status(url, 307);
     }
+    if url.path() == "/" && url.host_str() == Some("jam.groova.cc") {
+        url.set_host(Some("groova.cc"))?;
+        url.set_scheme("https").expect("HTTP URL");
+        url.set_query(None);
+        return Response::redirect_with_status(url, 307);
+    }
     if url.path() == "/" {
         return Response::ok("Groova jam server");
+    }
+    if url.path() == "/favicon.svg" {
+        let mut res = Response::ok(include_str!("../../assets/icon/groova.svg"))?;
+        res.headers_mut().set("Content-Type", "image/svg+xml")?;
+        return Ok(res);
     }
     if matches!(url.path(), "/join" | "/join/") {
         let page = include_str!("../join.html").replace("<!-- groova-icon -->", include_str!("../../assets/icon/groova.svg"));
         let mut res = Response::from_html(page)?;
         res.headers_mut().set("Referrer-Policy", "no-referrer")?;
         res.headers_mut().set("X-Robots-Tag", "noindex")?;
-        res.headers_mut().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")?;
+        res.headers_mut().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")?;
         return Ok(res);
     }
     if url.path() == "/stats" {

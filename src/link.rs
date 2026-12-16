@@ -15,6 +15,8 @@ pub enum Link {
     Resolve(String),
     /// A jam's code.
     Jam(String),
+    /// A room invitation carrying its relay origin.
+    JamInvite { code: String, server: String },
 }
 
 /// The first link in `text`.
@@ -29,8 +31,8 @@ pub fn pasted(events: &[egui::Event]) -> Option<Link> {
 
 fn parse_one(word: &str) -> Option<Link> {
     let word = word.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.', '!', ';']);
-    if let Some(code) = crate::deeplink::parse(word) {
-        return Some(Link::Jam(code));
+    if let Some(invite) = crate::deeplink::invite(word) {
+        return Some(invite);
     }
     let rest = match word.split_once("://") {
         Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,

@@ -36,7 +36,6 @@ jam-leave-button = ลาก่อน
 jam-people = ผู้คน
 jam-host = พิธีกร
 jam-listening-count = กำลังฟัง: { $count }
-jam-leave-before-joining = ฝาก Jam นี้ไว้เข้าร่วมในลิงค์นะครับ
 jam-started = เริ่มติดขัด: แชร์โค้ดหรือลิงก์
 jam-joined = ร่วมแจมด้วย
 jam-became-host = ตอนนี้คุณเป็นพิธีกรแล้ว

@@ -36,7 +36,6 @@ jam-leave-button = Rời đi
 jam-people = Mọi người
 jam-host = Máy chủ
 jam-listening-count = Đang nghe: { $count }
-jam-leave-before-joining = Để lại mứt này để nối với cái trong link
 jam-started = Jam đã bắt đầu: chia sẻ mã hoặc liên kết
 jam-joined = Đã tham gia mứt
 jam-became-host = Bây giờ bạn là chủ nhà

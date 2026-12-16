@@ -36,7 +36,6 @@ jam-leave-button = 离开
 jam-people = 人
 jam-host = 主持人
 jam-listening-count = 听力：{ $count }
-jam-leave-before-joining = 离开此果酱加入链接中的果酱
 jam-started = Jam 开始：分享代码或链接
 jam-joined = 加入果酱
 jam-became-host = 你现在是主持人了

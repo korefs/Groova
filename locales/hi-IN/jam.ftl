@@ -36,7 +36,6 @@ jam-leave-button = छोड़ो
 jam-people = लोग
 jam-host = मेज़बान
 jam-listening-count = सुनना: { $count }
-jam-leave-before-joining = लिंक में शामिल होने के लिए इस जाम को छोड़ दें
 jam-started = जाम शुरू: कोड या लिंक साझा करें
 jam-joined = जाम में शामिल हो गये
 jam-became-host = अब आप मेजबान हैं
