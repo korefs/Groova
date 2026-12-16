@@ -1,5 +1,5 @@
 {
-  "name": "ytm-rs-jam",
+  "name": "groova-jam",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
@@ -20,7 +20,7 @@
   "observability": { "enabled": true },
   "env": {
     "test": {
-      "name": "ytm-rs-jam-test",
+      "name": "groova-jam-test",
       "workers_dev": false,
       "preview_urls": false,
       "observability": { "enabled": false },

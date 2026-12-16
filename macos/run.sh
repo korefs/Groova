@@ -3,7 +3,7 @@
 # Cargo also invokes this runner for tests and other binaries.
 set -eu
 case "$1" in
-    */ytm-rs)
+    */groova)
         bin=$1
         shift
         app=${bin%/*}/Groova

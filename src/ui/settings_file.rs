@@ -198,7 +198,7 @@ impl App {
 /// have saved fails the whole file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
     let file: File = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Bad::NotSettings)?;
-    if file.app != APP && file.app != "ytm-rs settings" {
+    if file.app != APP && file.app != "groova settings" {
         return Err(Bad::NotSettings);
     }
     if file.version > VERSION {
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn no_key_outside_the_preferences_is_ever_imported() {
-        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
+        let text = r#"{"app":"groova settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "output_device", "output_device_name", "autostart", "jam_name", "jam_p2p", "jam_server",
@@ -264,10 +264,10 @@ mod tests {
         assert_eq!(parse("not json {"), Err(Bad::NotSettings));
         assert_eq!(parse(r#"{"theme":"midnight"}"#), Err(Bad::NotSettings));
         assert_eq!(parse(r#"{"app":"other","version":1,"settings":{"theme":"x"}}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":1}}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":[]}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":2,"settings":{"theme":"x"}}"#), Err(Bad::Newer));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"session":"x"}}"#), Err(Bad::Empty));
+        assert_eq!(parse(r#"{"app":"groova settings","version":1,"settings":{"theme":1}}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"groova settings","version":1,"settings":[]}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"groova settings","version":2,"settings":{"theme":"x"}}"#), Err(Bad::Newer));
+        assert_eq!(parse(r#"{"app":"groova settings","version":1,"settings":{"session":"x"}}"#), Err(Bad::Empty));
         // A value the app wouldn't have saved fails the file, and names the setting.
         let with = |k: &str, v: &str| {
             let settings = serde_json::json!({ "theme": "x", k: v });
@@ -300,7 +300,7 @@ mod tests {
             assert!(with(k, v).is_ok(), "{k}");
         }
         // Saved by an editor with a byte-order mark, it still reads.
-        assert!(parse("\u{feff}{\"app\":\"ytm-rs settings\",\"version\":1,\"settings\":{\"theme\":\"x\"}}").is_ok());
+        assert!(parse("\u{feff}{\"app\":\"groova settings\",\"version\":1,\"settings\":{\"theme\":\"x\"}}").is_ok());
     }
 
     #[test]

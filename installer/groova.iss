@@ -1,18 +1,18 @@
-; Inno Setup script for ytm-rs.
+; Inno Setup script for groova.
 ; Build: cargo build --release, then
-;   iscc installer\ytm-rs.iss
-; Output: installer\Output\ytm-rs-setup-<version>.exe
+;   iscc installer\groova.iss
+; Output: installer\Output\groova-setup-<version>.exe
 ; ARM64: cargo build --release --target aarch64-pc-windows-msvc, then
-;   iscc /DArm64 installer\ytm-rs.iss  ->  ytm-rs-setup-<version>-arm64.exe
+;   iscc /DArm64 installer\groova.iss  ->  groova-setup-<version>-arm64.exe
 
 #define AppName "Groova"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
   ; x-release-please-start-version
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.4.0"
   ; x-release-please-end
 #endif
-#define AppExe "ytm-rs.exe"
+#define AppExe "groova.exe"
 #ifdef Arm64
   #define Arch "arm64"
   #define Suffix "-arm64"
@@ -39,7 +39,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed={#Arch}
 ArchitecturesInstallIn64BitMode={#Arch}
 MinVersion=10.0
-OutputBaseFilename=ytm-rs-setup-{#AppVersion}{#Suffix}
+OutputBaseFilename=groova-setup-{#AppVersion}{#Suffix}
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern
@@ -74,16 +74,16 @@ Root: HKA; Subkey: "Software\Classes\groova"; ValueType: string; ValueName: ""; 
 Root: HKA; Subkey: "Software\Classes\groova"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\groova\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
 Root: HKA; Subkey: "Software\Classes\groova\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
-Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: ""; ValueData: "URL:{#AppName} Protocol"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKA; Subkey: "Software\Classes\ytm-rs\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
-Root: HKA; Subkey: "Software\Classes\ytm-rs\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\groova"; ValueType: string; ValueName: ""; ValueData: "URL:{#AppName} Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\groova"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\groova\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\groova\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 ; Settings › General › Open when you sign in writes this value; it goes with the app.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ytm-rs"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "groova"; Flags: uninsdeletevalue dontcreatekey
 
 [UninstallDelete]
 ; Installers downloaded by the in-app updater.
-Type: filesandordirs; Name: "{userappdata}\ytm-rs\data\updates"
+Type: filesandordirs; Name: "{userappdata}\groova\data\updates"
 ; The app's own Start menu shortcut on an all-users install, for a custom app icon.
 Type: files; Name: "{userprograms}\{#AppName}\{#AppName}.lnk"
 Type: dirifempty; Name: "{userprograms}\{#AppName}"

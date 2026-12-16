@@ -3,7 +3,7 @@
 //!
 //! Ported from SongRec 0.8.2 (src/core/fingerprinting/algorithm.rs and
 //! signature_format.rs), copyright marin-m and the SongRec contributors,
-//! https://github.com/marin-m/SongRec, licensed under the GNU GPL v3. Changed for ytm-rs
+//! https://github.com/marin-m/SongRec, licensed under the GNU GPL v3. Changed for groova
 //! in November 2026: the Hanning window is computed rather than tabled (SongRec's table is
 //! the same formula to 5 significant digits), encoding only (no decoding), no byteorder
 //! crate, and a peak too flat to place is skipped where SongRec's assertion would panic.

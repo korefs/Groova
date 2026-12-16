@@ -890,7 +890,7 @@ impl UnownedWindow {
         // Check if the self is on this monitor
         let monitor = self.shared_state_lock().last_monitor.clone();
         if monitor.name == new_monitor.name {
-            // ytm-rs (#208): `scale_factor()` and `current_monitor()` read `last_monitor`,
+            // groova (#208): `scale_factor()` and `current_monitor()` read `last_monitor`,
             // which only a move used to update (`configure_notify`). A scale that changed
             // after the window opened (Xwayland publishing its DPI late) was sent in
             // `ScaleFactorChanged` but `scale_factor()` kept the old one, which egui reads
@@ -1243,7 +1243,7 @@ impl UnownedWindow {
     pub fn set_outer_position(&self, position: Position) {
         let (x, y) = position.to_physical::<i32>(self.scale_factor()).into();
         let move_request = self.xconn.atoms()[_NET_MOVERESIZE_WINDOW];
-        // ytm-rs: KWin keeps a client's own move (ConfigureWindow) inside the work area at
+        // groova: KWin keeps a client's own move (ConfigureWindow) inside the work area at
         // the window's current size, so a mini player spot near an edge, out of reach for
         // the full window it shrinks from, got pulled in. KWin takes _NET_MOVERESIZE_WINDOW
         // as a pager's request and applies it as is, but only for windows it manages:
@@ -1608,7 +1608,7 @@ impl UnownedWindow {
         result
     }
 
-    /// ytm-rs (#326): sets the named cursor shown again, made afresh (its size changed).
+    /// groova (#326): sets the named cursor shown again, made afresh (its size changed).
     pub(super) fn reload_cursor(&self) {
         #[allow(clippy::mutex_atomic)]
         let visible = *self.cursor_visible.lock().unwrap();

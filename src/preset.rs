@@ -773,7 +773,7 @@ pub struct CoverStyle {
     pub radius_pct: Option<f32>,
     pub spin_secs: f32,
     pub spin_when_paused: bool,
-    /// Grooves and a spindle hole on `record`.
+    /// groovas and a spindle hole on `record`.
     pub record_details: bool,
     pub brightness: f32,
     pub size: f32,
@@ -2147,17 +2147,17 @@ mod tests {
     }
 
     #[test]
-    fn groova_has_a_fixed_palette_and_cover() {
+    fn groova_keeps_lime_controls_with_cover_background_and_progress() {
         let p = get(DEFAULT_ID);
         assert_eq!(p.id, "groova");
         assert_eq!(p.name, "Groova");
-        assert!(p.background.mode == BgMode::Solid && p.app.page_bg == PageBg::Solid);
+        assert!(p.background.mode == BgMode::Kawarp && p.app.page_bg == PageBg::Same);
         assert_eq!(p.background.solid, "#101012");
         assert!(p.app.card_color.is_empty());
         assert_eq!((p.app.card_fill, p.app.card_stroke), (0.0, 0.0));
         assert_eq!(p.accent(crate::theme::RED), Color32::from_rgb(189, 251, 97));
         assert_eq!(p.accent(Color32::WHITE), Color32::from_rgb(189, 251, 97));
-        assert_eq!(p.chrome.progress_color, "#ff95c0");
+        assert_eq!(p.chrome.progress_color, "cover");
         assert_eq!(p.app.text_color, "#f9f9f7");
         assert!(cover(&p.id).is_some());
     }
@@ -2173,12 +2173,13 @@ mod tests {
         assert!(all().iter().all(|p| p.app.nav_item.playlists_plus), "a built-in theme hides the +");
     }
 
-    /// Every theme has a cover for its card in Settings.
+    /// Imported themes have a cover; the built-in looks use the abstract fallback.
     #[test]
     fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "ytm-rs") {
+        for p in all().iter().filter(|p| p.source != "groova" && !matches!(p.id.as_str(), "classic" | "ytm-rs")) {
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
         }
+        assert!(cover("classic").is_none());
     }
 
     /// No theme gets a feature by name: nothing outside this file's tests looks at an id.

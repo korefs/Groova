@@ -4,7 +4,7 @@
 //! WKWebView on macOS, WebKitGTK on Linux), waits until the flow lands on the app's
 //! site, then hands the session cookies (HttpOnly ones included) to the app.
 //!
-//! The window runs in a child process (`ytm-rs --login <dir>`): tao and winit crash
+//! The window runs in a child process (`groova --login <dir>`): tao and winit crash
 //! when both pump windows in one process (STATUS_FATAL_USER_CALLBACK_EXCEPTION), and a
 //! separate process also returns all webview memory to the OS once sign-in ends.
 
@@ -180,7 +180,7 @@ fn diagnostic(line: &str) -> Option<String> {
         "appsink", "appsrc", "playbin", "playbin3", "decodebin", "decodebin3", "uridecodebin", "uridecodebin3",
         "audioconvert", "audioresample", "volume", "videoconvert", "videoscale",
     ];
-    const PROCESSES: &[&str] = &["WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess", "ytm-rs"];
+    const PROCESSES: &[&str] = &["WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess", "groova"];
     const DOMAINS: &[&str] = &["GLib", "GLib-GObject", "GLib-GIO", "GLib-Net", "Gtk", "Gdk", "GStreamer", "WebKit", "libsoup", "Pango", "Atk", "dconf"];
     if let Some((_, rest)) = line.split_once("GStreamer element ") {
         let element = rest.split_once(" not found")?.0;

@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn defaults_to_disabled_and_roundtrips() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-rtss-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("groova-rtss-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

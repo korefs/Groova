@@ -1,4 +1,4 @@
-//! Settings › Network › Proxy. Everything ytm-rs fetches goes through one setting:
+//! Settings › Network › Proxy. Everything groova fetches goes through one setting:
 //! the API and song streams, lyrics, translation, updates, the Spotify transfer,
 //! yt-dlp, the sign-in windows and Listen together.
 //!
@@ -193,7 +193,7 @@ fn waits(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 fn build_for(n: u32) -> reqwest::Client {
     let b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
-            let _ = p.set_username(&format!("ytm-rs-{n}"));
+            let _ = p.set_username(&format!("groova-{n}"));
             let _ = p.set_password(Some("x"));
             reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(reqwest::Client::builder()), |p| reqwest::Client::builder().proxy(p))
         }

@@ -909,18 +909,18 @@ static THREAD_EVENT_TARGET_WINDOW_CLASS: Lazy<Vec<u16>> =
 /// When the taskbar is created, it registers a message with the "TaskbarCreated" string and then
 /// broadcasts this message to all top-level windows <https://docs.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification>
 pub(crate) static TASKBAR_CREATED: LazyMessageId = LazyMessageId::new("TaskbarCreated\0");
-// ytm-rs: Windows has no occlusion notification, so the app works it out itself (the
+// groova: Windows has no occlusion notification, so the app works it out itself (the
 // windows above it, see `src/occluded.rs`) and posts this message with WPARAM 1 (covered) or 0
 // (seen). It's delivered as `WindowEvent::Occluded`, which macOS and X11 already send, so
 // eframe skips drawing the window while it's covered. The app registers the same string.
-static OCCLUDED_MSG_ID: LazyMessageId = LazyMessageId::new("ytm-rs::Occluded\0");
+static OCCLUDED_MSG_ID: LazyMessageId = LazyMessageId::new("groova::Occluded\0");
 
-// ytm-rs: true while inside Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
+// groova: true while inside Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
 // Assumes one winit window per process. Suppresses raw mouse motion events that would
 // otherwise ask egui/eframe to repaint on every mouse poll during a move or resize.
 static IN_SIZE_MOVE: AtomicBool = AtomicBool::new(false);
 
-// ytm-rs: Win32 timer ID driving periodic ~30 fps repaints while inside the modal size/move
+// groova: Win32 timer ID driving periodic ~30 fps repaints while inside the modal size/move
 // loop when the app has animations/video pending, so picture-in-picture video, lyrics and
 // the progress bar don't freeze during a drag.
 const MOVE_PAINT_TIMER_ID: usize = 0x7974_6D31;
@@ -1220,7 +1220,7 @@ unsafe fn public_window_callback_inner(
             {
                 let mut state = userdata.window_state_lock();
                 state.set_window_flags_in_place(|f| f.insert(WindowFlags::MARKER_IN_SIZE_MOVE));
-                // ytm-rs: while dragging to move (not resize), defer `Moved` and throttle
+                // groova: while dragging to move (not resize), defer `Moved` and throttle
                 // `WM_PAINT` to ~30 fps so GPU swaps don't throttle DWM's modal move loop
                 // while video, lyrics and the progress bar keep updating.
                 state.size_move.enter();
@@ -1524,7 +1524,7 @@ unsafe fn public_window_callback_inner(
             {
                 let mut w = userdata.window_state_lock();
                 let in_size_move = w.window_flags().contains(WindowFlags::MARKER_IN_SIZE_MOVE);
-                // ytm-rs: relies on eframe painting synchronously inside `WindowEvent::Resized`
+                // groova: relies on eframe painting synchronously inside `WindowEvent::Resized`
                 // (`eframe::native::run::WinitAppWrapper::handle_event_result` on `EventResult::RepaintNow`
                 // on Windows). Skip the immediate duplicate `WM_PAINT` that Windows
                 // (`CS_HREDRAW | CS_VREDRAW`) and eframe's repaint queue emit for the same size;
@@ -2604,7 +2604,7 @@ unsafe fn public_window_callback_inner(
                 });
                 result = ProcResult::Value(0);
             } else if msg == TASKBAR_CREATED.get() {
-                // ytm-rs: the lock is let go before the shell call, which can deliver another
+                // groova: the lock is let go before the shell call, which can deliver another
                 // TaskbarCreated to this window; taking the lock again then hangs the app.
                 let skip_taskbar = userdata.window_state_lock().skip_taskbar;
                 unsafe { set_skip_taskbar(window, skip_taskbar) };

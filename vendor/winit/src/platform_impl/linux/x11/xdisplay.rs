@@ -222,7 +222,7 @@ impl XConnection {
         Ok(())
     }
 
-    /// ytm-rs (#326): libXcursor takes its cursor size once, from the resources there were
+    /// groova (#326): libXcursor takes its cursor size once, from the resources there were
     /// when the display was opened, and keeps it. Settings that came later (see the root
     /// window's properties in `EventLoop::new`) left cursors at the size for no settings,
     /// half size where XWayland scales by 2. Takes `Xcursor.size` as it is now, unless

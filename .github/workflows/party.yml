@@ -64,7 +64,7 @@ jobs:
         run: |
           $dir = 'Groova'
           New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item "target\$env:TARGET\release\ytm-rs.exe" "$dir\Groova.exe"
+          Copy-Item "target\$env:TARGET\release\groova.exe" "$dir\Groova.exe"
           Copy-Item README.md, LICENSE $dir
           if ((Get-AuthenticodeSignature "$dir\Groova.exe").Status -ne 'NotSigned') { throw 'Expected an unsigned executable' }
           'Keep this file beside Groova.exe for portable data and in-app updates.' | Set-Content "$dir\portable.txt"
@@ -73,7 +73,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           dir=Groova
-          sh macos/bundle.sh "target/$TARGET/release/ytm-rs" "$YTM_VERSION" "$dir" party
+          sh macos/bundle.sh "target/$TARGET/release/groova" "$YTM_VERSION" "$dir" party
           cp README.md LICENSE "$dir/"
           if [ "$TARGET" = aarch64-apple-darwin ]; then
             codesign --verify --strict "$dir/Groova.app"

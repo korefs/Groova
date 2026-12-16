@@ -4,7 +4,7 @@
 //!
 //! macOS and X11 say so themselves (winit's `Occluded`). Windows never does, so there
 //! the windows above this one are looked at about once a second, and winit is told
-//! through a message of its own (vendor/winit, `ytm-rs::Occluded`). eframe then skips
+//! through a message of its own (vendor/winit, `groova::Occluded`). eframe then skips
 //! drawing as it does for a minimized window, and the app treats the window as hidden.
 //! Wayland says nothing either; there the window stays as it is.
 // The geometry is only for Windows' own look (and its tests).
@@ -205,7 +205,7 @@ mod win {
     pub fn report(hwnd: HWND, covered: bool) -> bool {
         // SAFETY: a registered message's id, posted to the app's own window.
         unsafe {
-            let id = RegisterWindowMessageW(w!("ytm-rs::Occluded"));
+            let id = RegisterWindowMessageW(w!("groova::Occluded"));
             id != 0 && PostMessageW(Some(hwnd), id, WPARAM(usize::from(covered)), LPARAM(0)).is_ok()
         }
     }

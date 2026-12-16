@@ -2,6 +2,7 @@
 export const languages = {
   pt: {
     locale: 'pt-BR', language: 'Idioma', links: 'Links',
+    socialAlt: 'Groova, player de YouTube Music para computador. Um gato preto com fones rosa sobre fundo verde-limão.',
     title: 'Ouça junto no YouTube Music', play: 'Dê o play.', together: 'Ouça junto.',
     lead: 'Crie uma sala, monte a fila com seus amigos e ouça o YouTube Music em sincronia.',
     watch: 'Ver vídeo', video: 'Groova em ação', videoLanguage: 'Vídeo em inglês',
@@ -17,6 +18,7 @@ export const languages = {
   },
   es: {
     locale: 'es', language: 'Idioma', links: 'Enlaces',
+    socialAlt: 'Groova, reproductor de escritorio para YouTube Music. Un gato negro con auriculares rosas sobre un fondo verde lima.',
     title: 'Escucha YouTube Music con tus amigos', play: 'Tu música.', together: 'En compañía.',
     lead: 'Crea una sala, arma la cola con tus amigos y escucha YouTube Music en sincronía.',
     watch: 'Ver video', video: 'Groova en acción', videoLanguage: 'Video en inglés',
@@ -32,6 +34,7 @@ export const languages = {
   },
   en: {
     locale: 'en-US', language: 'Language', links: 'Links',
+    socialAlt: 'Groova, a desktop player for YouTube Music. A black cat wearing pink headphones on a lime green background.',
     title: 'Listen together on YouTube Music', play: 'Hit play.', together: 'In sync.',
     lead: 'Start a room, build a queue with friends, and listen to YouTube Music together in real time.',
     watch: 'Watch video', video: 'Groova in action', videoLanguage: 'Video in English',

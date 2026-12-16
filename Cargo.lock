@@ -8934,8 +8934,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ytm-rs"
-version = "0.2.0"
+name = "groova"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",

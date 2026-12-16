@@ -12,7 +12,7 @@ export function findRelease(releases) {
     const legacy = /^party-(\d+\.\d+\.\d+)-(\d+)$/.exec(tag);
     if (!current && !legacy) continue;
     const version = current ? current[1] : `${legacy[1]}-party.${legacy[2]}`;
-    const prefix = current ? 'Groova' : 'ytm-rs';
+    const prefix = current ? 'Groova' : 'groova';
     const ready = name => assets.find(a => a.name === name && a.state === 'uploaded' && a.size > 0);
     const files = {};
     for (const platform of platforms) {
@@ -24,11 +24,12 @@ export function findRelease(releases) {
   return null;
 }
 
-export function render(html, release, language = 'pt') {
+export function render(html, release, language = 'pt', isRoot = false) {
   const text = languages[language];
   const base = release && `${repo}/download/${release.tag}`;
   const fields = {
     ...text,
+    pagePath: isRoot ? '/' : `/${language}/`,
     languageLinks: Object.entries(languages).map(([code, { locale }]) =>
       `<a href="/${code}/" hreflang="${locale}" lang="${locale}" aria-current="${code === language ? 'page' : 'false'}">${code.toUpperCase()}</a>`
     ).join(''),

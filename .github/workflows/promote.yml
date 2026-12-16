@@ -1,0 +1,47 @@
+name: Promote Groova release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency: groova-stable
+
+jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  promote:
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the merged release and promote its existing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.["."] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .release-please-manifest.json)
+          tag="groova-$version"
+          git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          release=$(gh release view "$tag" --json isDraft,isPrerelease)
+          jq -e '.isDraft == false' <<< "$release"
+          if jq -e '.isPrerelease == false' <<< "$release"; then
+            echo "$tag is already stable."
+            exit 0
+          fi
+          dir=$(mktemp -d)
+          gh release download "$tag" --dir "$dir" -p 'SHA256SUMS.txt' -p "Groova-$version-*.zip"
+          (cd "$dir" && sha256sum Groova-"$version"-{windows-x64,macos-apple-silicon,macos-intel}.zip | diff -u SHA256SUMS.txt -)
+          # Don't promote an obsolete version when retrying an older run.
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]]
+          gh release edit "$tag" --prerelease=false --latest

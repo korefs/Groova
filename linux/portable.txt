@@ -1,5 +1,5 @@
 This is the portable version of Groova. While this file sits next to the binary, the app
 keeps its settings and caches in the "data" folder here. Keep it when updating manually. Sign-ins are kept in your keyring (or, without one, in the data folder).
 
-Delete this file to use the normal location (~/.local/share/ytm-rs) instead, or run
+Delete this file to use the normal location (~/.local/share/groova) instead, or run
 ./install.sh from the regular download to install Groova for your user.

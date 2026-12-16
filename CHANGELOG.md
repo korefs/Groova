@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0](https://github.com/korefs/Groova/compare/groova-0.3.0...groova-0.4.0) (2026-12-16)
+
+
+### Features
+
+* **rooms:** localize and brand the invitation page ([7145d54](https://github.com/korefs/Groova/commit/7145d54cc77ecdad70fc87fe91d9a2f0e77d47d8))
+* **theme:** use album colors in the Groova preset ([3e8c7eb](https://github.com/korefs/Groova/commit/3e8c7eb7f1d918342c50d2dfd492d0c4c0dedf11))
+* **website:** add localized social sharing metadata ([d32787c](https://github.com/korefs/Groova/commit/d32787c057d0e55353125bc005086937c2dcb245))
+
+## [0.3.0](https://github.com/korefs/Groova/compare/groova-0.2.0...groova-0.3.0) (2026-12-16)
+
+
+### Features
+
+* **windows:** prepare Microsoft Store MSIX package ([04eaad2](https://github.com/korefs/Groova/commit/04eaad2756d81c189cd37a440e20cb4667c4f3c7))
+* **windows:** prepare Microsoft Store MSIX package ([4204919](https://github.com/korefs/Groova/commit/4204919736dc48966de7319133532f59874f8c47))
+
 ## [0.2.0](https://github.com/korefs/Groova/compare/groova-0.1.0...groova-0.2.0) (2026-12-15)
 
 
