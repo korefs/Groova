@@ -31,7 +31,7 @@ jobs:
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
       - name: Create Store package
         shell: pwsh
-        run: ./windows/store/package.ps1 -Executable target/x86_64-pc-windows-msvc/release/ytm-rs.exe -Version $env:YTM_VERSION -Output "Groova-$env:YTM_VERSION-Store-x64.msix"
+        run: ./windows/store/package.ps1 -Executable target/x86_64-pc-windows-msvc/release/groova.exe -Version $env:YTM_VERSION -Output "Groova-$env:YTM_VERSION-Store-x64.msix"
       - uses: actions/upload-artifact@v5
         with:
           name: Groova-Store-MSIX-x64

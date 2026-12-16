@@ -773,7 +773,7 @@ pub struct CoverStyle {
     pub radius_pct: Option<f32>,
     pub spin_secs: f32,
     pub spin_when_paused: bool,
-    /// Grooves and a spindle hole on `record`.
+    /// groovas and a spindle hole on `record`.
     pub record_details: bool,
     pub brightness: f32,
     pub size: f32,
@@ -2173,12 +2173,13 @@ mod tests {
         assert!(all().iter().all(|p| p.app.nav_item.playlists_plus), "a built-in theme hides the +");
     }
 
-    /// Every theme has a cover for its card in Settings.
+    /// Imported themes have a cover; the built-in looks use the abstract fallback.
     #[test]
     fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "ytm-rs") {
+        for p in all().iter().filter(|p| p.source != "groova" && !matches!(p.id.as_str(), "classic" | "ytm-rs")) {
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
         }
+        assert!(cover("classic").is_none());
     }
 
     /// No theme gets a feature by name: nothing outside this file's tests looks at an id.

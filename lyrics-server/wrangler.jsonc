@@ -1,5 +1,5 @@
 {
-	"name": "ytm-rs-lyrics",
+	"name": "groova-lyrics",
 	"main": "build/worker/shim.mjs",
 	"compatibility_date": "2026-09-01",
 	"workers_dev": true,
@@ -10,11 +10,11 @@
 		"command": "cargo install -q worker-build --version ~0.8 --locked && worker-build --release"
 	},
 	"r2_buckets": [
-		// Where found lyrics are stored. Create it with `npx wrangler r2 bucket create ytm-rs-lyrics` and give it
+		// Where found lyrics are stored. Create it with `npx wrangler r2 bucket create groova-lyrics` and give it
 		// the lifecycle rule in README.md ("Deploy"). A fork deploying its own copy picks its own bucket name.
 		{
 			"binding": "LYRICS_BUCKET",
-			"bucket_name": "ytm-rs-lyrics"
+			"bucket_name": "groova-lyrics"
 		}
 	],
 	// Per-IP limits. MISS_LIMIT: cache misses (the only requests that cost the upstream anything).

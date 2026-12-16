@@ -33,7 +33,7 @@ let
   inherit (stdenv.hostPlatform) isx86_64;
 in
 rustPlatform.buildRustPackage {
-  pname = "ytm-rs";
+  pname = "groova";
   inherit version;
   src = ./..;
   cargoLock.lockFile = ../Cargo.lock;
@@ -96,16 +96,16 @@ rustPlatform.buildRustPackage {
   env.OPENSSL_NO_VENDOR = "1";
 
   postInstall = ''
-    install -Dm644 linux/ytm-rs.desktop $out/share/applications/ytm-rs.desktop
-    install -Dm644 assets/icon/icon.png $out/share/icons/hicolor/256x256/apps/ytm-rs.png
-    install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
+    install -Dm644 linux/groova.desktop $out/share/applications/groova.desktop
+    install -Dm644 assets/icon/icon.png $out/share/icons/hicolor/256x256/apps/groova.png
+    install -Dm644 LICENSE $out/share/licenses/groova/LICENSE
   '';
 
   meta = {
     description = "Native YouTube Music client";
     homepage = "https://groova.cc";
     license = lib.licenses.gpl3Only;
-    mainProgram = "ytm-rs";
+    mainProgram = "groova";
     platforms = lib.platforms.linux;
   };
 }

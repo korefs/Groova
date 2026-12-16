@@ -122,23 +122,23 @@ mod tests {
 
     #[test]
     fn retry_args_keep_the_launch_and_add_the_flag() {
-        let launch = ["--after=42", "ytm-rs://jam/ABC123"];
-        assert_eq!(retry_args(os(&launch), Renderer::Wgpu), ["ytm-rs://jam/ABC123", RETRY_WGPU]);
-        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["ytm-rs://jam/ABC123", RETRY_OPENGL]);
+        let launch = ["--after=42", "groova://jam/ABC123"];
+        assert_eq!(retry_args(os(&launch), Renderer::Wgpu), ["groova://jam/ABC123", RETRY_WGPU]);
+        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["groova://jam/ABC123", RETRY_OPENGL]);
         assert_eq!(retry_args(std::iter::empty(), Renderer::Wgpu), [RETRY_WGPU]);
     }
 
     #[test]
     fn retry_args_drop_an_earlier_retry() {
-        let launch = ["--after=7", RETRY_WGPU, "ytm-rs://jam/ABC123", "--renderer-retry"];
-        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["ytm-rs://jam/ABC123", RETRY_OPENGL]);
+        let launch = ["--after=7", RETRY_WGPU, "groova://jam/ABC123", "--renderer-retry"];
+        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["groova://jam/ABC123", RETRY_OPENGL]);
         let args = retry_args(os(&[RETRY_OPENGL]), Renderer::Wgpu);
         assert_eq!(retry_in(args.into_iter().map(OsString::from)), Some(Renderer::Wgpu));
     }
 
     #[test]
     fn retry_reads_either_direction() {
-        assert_eq!(retry_in(os(&["ytm-rs://jam/ABC123"])), None);
+        assert_eq!(retry_in(os(&["groova://jam/ABC123"])), None);
         assert_eq!(retry_in(os(&[RETRY_WGPU])), Some(Renderer::Wgpu));
         assert_eq!(retry_in(os(&["--after=1", RETRY_OPENGL])), Some(Renderer::OpenGl));
     }

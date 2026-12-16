@@ -33,7 +33,7 @@ pub(crate) struct Family {
     /// not on variation coordinates).
     face_cache: ahash::HashMap<char, FontFaceKey>,
 
-    /// ytm-rs: like [`Self::face_cache`], for whole clusters with emoji presentation
+    /// groova: like [`Self::face_cache`], for whole clusters with emoji presentation
     /// (see [`Self::resolve_cluster`]).
     emoji_cache: ahash::HashMap<Box<str>, FontFaceKey>,
 
@@ -111,7 +111,7 @@ impl Family {
     /// Like [`Self::resolve`] for the first char of `cluster`,
     /// but lets the [`FontProviders`] see the whole grapheme cluster.
     ///
-    /// ytm-rs: a cluster with emoji presentation (😀, ❤️, 👍🏽, 👨‍👩‍👧, 1️⃣) goes to the first face
+    /// groova: a cluster with emoji presentation (😀, ❤️, 👍🏽, 👨‍👩‍👧, 1️⃣) goes to the first face
     /// that draws its first char as a color emoji, wherever that face is in the chain, or
     /// else to the first color emoji font that has all its chars (a keycap's 1 has no color
     /// glyph of its own). Text symbols (♥, ▶, ✔) keep the normal order, but a face that
@@ -180,7 +180,7 @@ impl Family {
         font_key
     }
 
-    /// ytm-rs: the first face that draws `c` as a color emoji, or the first color emoji
+    /// groova: the first face that draws `c` as a color emoji, or the first color emoji
     /// font with all of `cluster`, else the normal fallback.
     #[cold]
     fn resolve_emoji_slow(
@@ -232,7 +232,7 @@ impl Family {
 
     /// The first of `chain` whose charmap supports `c`.
     ///
-    /// ytm-rs: and that can draw it, so a bitmap-only emoji font that maps `c`
+    /// groova: and that can draw it, so a bitmap-only emoji font that maps `c`
     /// but has no bitmap for it does not hide the fonts after it. A face that would draw
     /// `c` in color is only taken when no face draws it plain, so text symbols (♥, ❤︎)
     /// stay monochrome where they can.
@@ -287,7 +287,7 @@ impl Family {
     }
 }
 
-/// ytm-rs: which face draws emoji and text symbols. The fonts are made by `test_fonts/make.py`.
+/// groova: which face draws emoji and text symbols. The fonts are made by `test_fonts/make.py`.
 #[cfg(all(test, feature = "color_fonts"))]
 mod emoji_tests {
     use super::*;

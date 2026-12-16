@@ -605,7 +605,7 @@ WARNING: [youtube] n challenge solving failed
     #[test]
     #[ignore]
     fn ytdlp_and_quickjs_fetch() {
-        let dir = std::env::temp_dir().join("ytm-rs-ytdlp-fetch-test");
+        let dir = std::env::temp_dir().join("groova-ytdlp-fetch-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();

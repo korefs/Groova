@@ -617,13 +617,13 @@ fn layout_section(
     shape_buffer
 }
 
-/// ytm-rs: Hebrew, Arabic and the scripts written like them (Syriac, Thaana, N'Ko and so
+/// groova: Hebrew, Arabic and the scripts written like them (Syriac, Thaana, N'Ko and so
 /// on), with their presentation forms.
 fn rtl_letter(c: char) -> bool {
     matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}')
 }
 
-/// ytm-rs: what takes the direction of the letters around it: spaces and punctuation.
+/// groova: what takes the direction of the letters around it: spaces and punctuation.
 fn rtl_neutral(c: char) -> bool {
     c.is_whitespace() || c.is_ascii_punctuation() || matches!(c, '\u{2010}'..='\u{2027}' | '\u{00A0}' | '\u{00AB}' | '\u{00BB}')
 }
@@ -1544,7 +1544,7 @@ fn segment_into_runs(
 
         let mut font_key = fonts.resolve_cluster_face(ctx.family, grapheme_str);
 
-        // ytm-rs: a space or punctuation between two right-to-left letters stays in the
+        // groova: a space or punctuation between two right-to-left letters stays in the
         // run before it, so an Arabic or Hebrew phrase is shaped as one run, right to left,
         // instead of word by word in the primary font's spaces, which put its words in
         // left-to-right order.

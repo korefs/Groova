@@ -1303,7 +1303,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
         widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
         if cs.shape == Shape::Record && cs.record_details {
-            // Vinyl: faint grooves and a spindle hole.
+            // Vinyl: faint groovas and a spindle hole.
             let p = ui.painter();
             for i in 1..6 {
                 p.circle_stroke(art.center(), side / 2.0 * (0.42 + i as f32 * 0.1), egui::Stroke::new(1.0, theme::shade(0.18)));

@@ -180,7 +180,7 @@ mod tests {
 
     /// Records a second of what plays (silence will do, but not on Windows, where WASAPI
     /// sends nothing for it), and stops when asked. Run alone:
-    /// `cargo test --bin ytm-rs -- --ignored recognize::capture::tests::records --nocapture`
+    /// `cargo test --bin groova -- --ignored recognize::capture::tests::records --nocapture`
     #[test]
     #[ignore]
     fn records() {
