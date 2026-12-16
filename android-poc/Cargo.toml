@@ -25,7 +25,8 @@ apk_name = "groova-android-poc"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
-min_sdk_version = 23
+# AAudio, used by the Android audio backend, was introduced in Android 8.
+min_sdk_version = 26
 target_sdk_version = 35
 
 [[package.metadata.android.uses_permission]]

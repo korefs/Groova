@@ -11,7 +11,7 @@ rustup target add aarch64-linux-android
 cargo apk run --manifest-path android-poc/Cargo.toml --lib
 ```
 
-This targets 64-bit ARM. An x86 emulator requires adding its Rust target and changing `build_targets` in the manifest. The Android package identity and signing are experimental; do not use this build for release or real accounts.
+This targets 64-bit ARM on Android 8.0 (API 26) or newer, as required by the audio backend. An x86 emulator requires adding its Rust target and changing `build_targets` in the manifest. The Android package identity and signing are experimental; do not use this build for release or real accounts.
 
 The separate **Android PoC APK** GitHub Actions workflow also builds a debug APK for pull requests changing the PoC, its translations, or the workflow. Download `groova-android-poc-arm64` from the workflow run's artifacts. After the workflow exists on the default branch, it can also be started manually. A debug signing key may differ between runs, so installing an update over a previous build may require uninstalling it first.
 
