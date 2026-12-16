@@ -34,7 +34,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         return Response::ok("Groova jam server");
     }
     if matches!(url.path(), "/join" | "/join/") {
-        let mut res = Response::from_html(include_str!("../join.html"))?;
+        let page = include_str!("../join.html").replace("<!-- groova-icon -->", include_str!("../../assets/icon/groova.svg"));
+        let mut res = Response::from_html(page)?;
         res.headers_mut().set("Referrer-Policy", "no-referrer")?;
         res.headers_mut().set("X-Robots-Tag", "noindex")?;
         res.headers_mut().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")?;

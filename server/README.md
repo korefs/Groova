@@ -12,6 +12,8 @@ Groova’s **Listen together** feature uses a Rust [Cloudflare Worker](https://g
 
 An invitation such as `https://jam.groova.cc/join#ABC234` opens [the invitation page](join.html). The browser keeps the fragment local. **Open in Groova** passes `groova://jam/ABC234` to the app, which fills in the code and waits for **Join**. Visiting the page neither creates a room nor joins one.
 
+The invitation page uses the browser’s language preferences. It includes English, Portuguese, Spanish and French. For other preferred languages it tries the browser’s on-device Translator API when the model is already available. Otherwise it keeps the first supported language in the browser list, or English. Only static labels are translated, never the invitation code or relay address.
+
 Both listeners must select the same relay in **Settings → Advanced → Network**. The app link carries only the code, not a server address. The two relays do not share rooms or automatically switch users between them.
 
 ## Self-hosted relay (Coolify)

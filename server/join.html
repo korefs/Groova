@@ -8,7 +8,8 @@
   <style>
     * { box-sizing: border-box }
     body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at top, #273020, #101012 70%); color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center }
-    main { max-width: 27rem }
+    main { width: min(100%, 27rem); overflow-wrap: anywhere }
+    .logo svg { display: block; width: clamp(72px, 13svh, 104px); height: auto; margin: 0 auto 12px }
     h1 { font-size: clamp(2rem, 8vw, 3rem); line-height: 1.1; margin: .5em 0 }
     p { color: #ddcfd4 }
     code { display: block; font-size: clamp(1.7rem, 9vw, 3rem); letter-spacing: .15em; padding: .3em 0; user-select: all }
@@ -18,14 +19,15 @@
 </head>
 <body>
   <main>
-    <strong>Groova</strong>
-    <h1>Listen together</h1>
+    <div class="logo" aria-hidden="true"><!-- groova-icon --></div>
+    <strong translate="no">Groova</strong>
+    <h1 data-text="title">Listen together</h1>
     <div id="invite" hidden>
-      <code></code>
-      <a>Open in Groova</a>
-      <p>If Groova doesn’t open, start the app and enter this code under <strong>Listen together</strong>. Use the same server as the host: <strong id="relay"></strong>.</p>
+      <code translate="no" dir="ltr"></code>
+      <a data-text="open">Open in Groova</a>
+      <p><span data-text="help">If Groova doesn’t open, start the app and enter this code under “Listen together”. Use the same server as the host:</span> <strong id="relay" translate="no" dir="ltr"></strong></p>
     </div>
-    <p id="invalid">Ask the host for a link with a six-character room code.</p>
+    <p id="invalid" data-text="invalid">Ask the host for a link with a six-character room code.</p>
   </main>
   <script>
     document.querySelector('#relay').textContent = location.host;
@@ -36,6 +38,64 @@
       document.querySelector('#invalid').hidden = true;
       document.querySelector('#invite').hidden = false;
     }
+
+    const labels = [...document.querySelectorAll('[data-text]')];
+    const english = Object.fromEntries(labels.map(el => [el.dataset.text, el.textContent]));
+    const translations = {
+      en: english,
+      pt: {
+        title: 'Ouvir juntos', open: 'Abrir no Groova',
+        help: 'Se o Groova não abrir, inicie o aplicativo e digite este código em “Ouvir juntos”. Use o mesmo servidor de quem criou a sala:',
+        invalid: 'Peça a quem criou a sala um link com o código de seis caracteres.',
+      },
+      es: {
+        title: 'Escuchar juntos', open: 'Abrir en Groova',
+        help: 'Si Groova no se abre, inicia la aplicación e introduce este código en “Escuchar juntos”. Usa el mismo servidor que el anfitrión:',
+        invalid: 'Pídele al anfitrión un enlace con el código de seis caracteres de la sala.',
+      },
+      fr: {
+        title: 'Écouter ensemble', open: 'Ouvrir dans Groova',
+        help: 'Si Groova ne s’ouvre pas, lancez l’application et saisissez ce code dans « Écouter ensemble ». Utilisez le même serveur que l’hôte :',
+        invalid: 'Demandez à l’hôte un lien contenant le code à six caractères du salon.',
+      },
+    };
+
+    function display(language, text) {
+      document.documentElement.lang = language;
+      document.title = `${text.title} · Groova`;
+      for (const el of labels) {
+        el.textContent = text[el.dataset.text];
+        el.dir = 'auto';
+      }
+    }
+
+    async function localize() {
+      const preferred = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+      const languages = preferred.map(tag => tag.toLowerCase().split('-')[0]);
+      const fallback = languages.find(lang => Object.hasOwn(translations, lang)) || 'en';
+      display(fallback, translations[fallback]);
+
+      const targetLanguage = languages[0];
+      if (targetLanguage === fallback || !self.Translator) return;
+      const options = { sourceLanguage: 'en', targetLanguage };
+      let translator;
+      try {
+        // Never prompt for a model download or translate any part of the invitation URL.
+        if (await Translator.availability(options) !== 'available') return;
+        translator = await Translator.create(options);
+        const translated = {};
+        for (const [key, text] of Object.entries(english)) {
+          translated[key] = await translator.translate(text);
+          if (!translated[key]?.trim()) return;
+        }
+        display(targetLanguage, translated);
+      } catch {
+        // Leave the complete local translation in place.
+      } finally {
+        translator?.destroy?.();
+      }
+    }
+    localize();
   </script>
 </body>
 </html>
