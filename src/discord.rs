@@ -103,7 +103,7 @@ impl<'de> Deserialize<'de> for BadgeShows {
     }
 }
 
-/// A YouTube Music page a button or the artwork opens.
+/// A destination a button or the artwork opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Page {
@@ -113,10 +113,11 @@ pub enum Page {
     Album,
     /// The Listen together room, while there is one.
     Jam,
+    Groova,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [Self::None, Self::Song, Self::Artist, Self::Album, Self::Jam];
+    pub const ALL: [Self; 6] = [Self::None, Self::Song, Self::Artist, Self::Album, Self::Jam, Self::Groova];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -125,6 +126,7 @@ impl Page {
             Self::Artist => crate::tr!("ui-artist"),
             Self::Album => crate::tr!("ui-album"),
             Self::Jam => crate::tr!("nav-listen-together"),
+            Self::Groova => crate::tr!("discord-promote-groova"),
         }
     }
 
@@ -135,6 +137,7 @@ impl Page {
             Self::Artist => crate::tr!("discord-view-artist"),
             Self::Album => crate::tr!("discord-view-album"),
             Self::Jam => crate::tr!("nav-listen-together"),
+            Self::Groova => crate::tr!("discord-listen-on-groova"),
         }
     }
 }
@@ -169,12 +172,12 @@ impl Default for Prefs {
             status: Status::Line1,
             lines: [Show::Title, Show::Artist, Show::Album],
             art: true,
-            badge: BadgeShows::Nothing,
+            badge: BadgeShows::AppIcon,
             progress: true,
             links: [true, false],
             art_link: false,
             show_buttons: true,
-            buttons: [Page::Song, Page::None],
+            buttons: [Page::Groova, Page::None],
         }
     }
 }
@@ -209,6 +212,7 @@ impl Presence {
             Page::Artist => self.artist_id.as_ref().map(|id| format!("https://music.youtube.com/channel/{id}")),
             Page::Album => self.album_id.as_ref().map(|id| format!("https://music.youtube.com/browse/{id}")),
             Page::Jam => self.jam.clone(),
+            Page::Groova => Some("https://groova.cc".to_owned()),
         }
     }
 
@@ -513,13 +517,14 @@ mod tests {
     const ARTIST_URL: &str = "https://music.youtube.com/channel/UC1";
 
     #[test]
-    fn defaults_keep_the_old_card() {
+    fn defaults_show_groova_and_app_icon() {
         let c = Card::new(&song(), &Prefs::default());
         assert_eq!(c.lines[0], Some(Line { text: "Believer".into(), url: Some(SONG_URL.into()) }));
         assert_eq!(c.lines[1], Some(Line { text: "Imagine Dragons".into(), url: None }));
         assert_eq!(c.lines[2].as_ref().map(|l| l.text.as_str()), Some("Evolve"));
         assert_eq!(c.times, Some((1000, Some(200_000))));
-        assert_eq!(c.buttons, vec![("Listen on YouTube Music", SONG_URL.to_owned())]);
+        assert_eq!(c.buttons, vec![("Listen on Groova", "https://groova.cc".to_owned())]);
+        assert_eq!(c.badge.as_ref().map(|b| b.url.clone()), Some(crate::appicon::get("vinyl").badge_url()));
         assert_eq!(c.status_text(), "Believer");
         assert_eq!(c.name(), "Groova");
         assert_eq!(serde_json::to_value(activity(&c)).unwrap()["name"], c.name());
@@ -611,7 +616,7 @@ mod tests {
         // Renamed, it's named that way.
         let c = Card::new(&song(), &Prefs { app_name: "Tunes".into(), ..prefs });
         assert_eq!(c.badge.unwrap().name, "Tunes");
-        assert!(Card::new(&song(), &Prefs::default()).badge.is_none());
+        assert!(Card::new(&song(), &Prefs { badge: BadgeShows::Nothing, ..Prefs::default() }).badge.is_none());
     }
 
     #[test]
@@ -637,7 +642,7 @@ mod tests {
     #[test]
     fn button_goes_out_within_discords_limits() {
         let a = serde_json::to_value(activity(&Card::new(&song(), &Prefs::default()))).unwrap();
-        assert_eq!(a["buttons"], serde_json::json!([{ "label": "Listen on YouTube Music", "url": SONG_URL }]));
+        assert_eq!(a["buttons"], serde_json::json!([{ "label": "Listen on Groova", "url": "https://groova.cc" }]));
         for page in Page::ALL {
             assert!(page.button().chars().count() <= 32, "{page:?}");
         }
@@ -645,6 +650,21 @@ mod tests {
         let c = Card::new(&song(), &Prefs { show_buttons: false, ..Prefs::default() });
         assert!(c.buttons.is_empty());
         assert!(serde_json::to_value(activity(&c)).unwrap()["buttons"].is_null());
+    }
+
+    #[test]
+    fn promote_groova_works_in_either_button_and_is_saved() {
+        for buttons in [[Page::Groova, Page::Song], [Page::Song, Page::Groova]] {
+            let prefs = Prefs { buttons, ..Prefs::default() };
+            let saved = serde_json::to_string(&prefs).unwrap();
+            assert_eq!(serde_json::from_str::<Prefs>(&saved).unwrap(), prefs);
+            let card = Card::new(&song(), &prefs);
+            let activity = serde_json::to_value(activity(&card)).unwrap();
+            let index = usize::from(buttons[1] == Page::Groova);
+            assert_eq!(activity["buttons"][index], serde_json::json!({"label": "Listen on Groova", "url": "https://groova.cc"}));
+        }
+        let prefs = Prefs { buttons: [Page::Groova, Page::Groova], ..Prefs::default() };
+        assert_eq!(Card::new(&song(), &prefs).buttons.len(), 1);
     }
 
     #[test]
