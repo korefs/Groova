@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/korefs/Groova/compare/groova-0.5.0...groova-0.6.0) (2026-12-16)
+
+
+### Features
+
+* improve desktop defaults and close options ([b770fb6](https://github.com/korefs/Groova/commit/b770fb602f30f3e5b8ae3382441f5aced9d65517))
+* improve desktop defaults and close options ([2e94b71](https://github.com/korefs/Groova/commit/2e94b71f7ef1684ed4560d51cb14ae537792e7e4))
+
 ## [0.5.0](https://github.com/korefs/Groova/compare/groova-0.4.1...groova-0.5.0) (2026-12-16)
 
 
