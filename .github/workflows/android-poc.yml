@@ -34,18 +34,22 @@ jobs:
           targets: aarch64-linux-android
       - name: Install Android SDK and NDK
         run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;29.0.14206865'
-      - name: Install cargo-apk
-        run: cargo install --locked --git https://github.com/parasyte/cargo-apk.git --rev 282639508eeed7d73f2e1eaeea042da2716436d5 cargo-apk
-      - name: Build debug APK
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build native library
         env:
           ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
         run: |
-          cargo apk build --manifest-path android-poc/Cargo.toml --lib
-          git diff --exit-code -- android-poc/Cargo.lock
+          cargo install --locked cargo-ndk --version 3.5.4
+          cargo ndk --platform 26 -t arm64-v8a -o android-poc/android/app/src/main/jniLibs build --manifest-path android-poc/Cargo.toml --lib --locked
+      - name: Build debug APK
+        working-directory: android-poc/android
+        run: gradle assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: groova-android-poc-arm64
-          path: android-poc/target/debug/apk/groova-android-poc.apk
+          path: android-poc/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

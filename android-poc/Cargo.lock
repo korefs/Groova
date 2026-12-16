@@ -1177,6 +1177,7 @@ dependencies = [
  "base64 0.22.1",
  "eframe",
  "fluent-templates",
+ "jni 0.21.1",
  "reqwest",
  "rodio",
  "serde_json",
