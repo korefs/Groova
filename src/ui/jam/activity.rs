@@ -9,7 +9,7 @@ use crate::theme::{self, icon};
 use crate::ui::widgets::{chip, icon_at, text_at};
 use egui::{Align2, Sense, Ui, pos2, vec2};
 
-const LIMIT: usize = 60;
+const LIMIT: usize = 20;
 const PREVIEW: usize = 4;
 
 #[derive(Default)]
@@ -109,6 +109,15 @@ mod tests {
 
     fn member(id: &str) -> Member {
         serde_json::from_value(serde_json::json!({"id": id, "name": id})).unwrap()
+    }
+
+    #[test]
+    fn only_the_twenty_most_recent_interactions_remain() {
+        let mut feed = Feed::default();
+        for i in 1..=100 { feed.push(icon::PLAY, i.to_string()); }
+        assert_eq!(feed.rows.len(), 20);
+        assert_eq!(feed.rows.front().unwrap().2, "100");
+        assert_eq!(feed.rows.back().unwrap().2, "81");
     }
 
     #[test]
