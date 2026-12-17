@@ -707,13 +707,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let opacity = lerp(idle..=1.0, (h + s).min(1.0));
         let icon_fg = theme::with_alpha(icon_fg, opacity);
         let slid = item.slide * h;
-        // Center the sign-in icon and label as one group, including on hover.
-        let (glyph_x, label_x) = if sign_in {
-            let left = rect.center().x - (19.0 + 8.0 + text.size().x) / 2.0;
-            (left + 9.5, left + 27.0)
-        } else {
-            (x0 + icon_x + slid, x0 + 48.0 + slid)
-        };
+        let glyph_x = x0 + icon_x + slid;
+        let label_x = x0 + 48.0 + slid;
         let icon_y = if under.is_some() { rect.center().y - 9.0 } else { rect.center().y };
         icon_at(ui, pos2(if under.is_some() { rect.center().x } else { glyph_x }, icon_y), glyph, 19.0, icon_fg);
         if let Some(g) = under {
