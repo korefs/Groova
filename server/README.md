@@ -99,10 +99,10 @@ YTM_DATA_DIR="$PWD/target/jam-host" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_H
 YTM_DATA_DIR="$PWD/target/jam-guest" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_JOIN=ABC234 cargo run --locked
 ```
 
-On the host, enable **Guests can edit the jam’s queue**. On the guest, open a playlist
-or album, choose **Set jam playlist** and confirm. Only the resolved songs are shared;
-the source list is not modified. Ordinary song requests still have the per-guest limit,
-but a shared playlist is the room's base queue, not a series of individual requests.
+New desktop jams allow guest playback control and queue editing, with **Unlimited**
+songs per guest. On the guest, open a playlist or album, choose **Set jam playlist**
+and confirm. Only the resolved songs are shared; the source list is not modified.
+If the host sets a per-guest limit, it applies to individual requests, not shared playlists.
 Existing relays without `party` continue to offer the original controls.
 
 ## Metrics
@@ -150,10 +150,12 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
 - **Client to server**:
   - `ping {c}` is for clock sync.
   - Only the host can send `state`, `tick`, `control`, `reject`, `transfer` and `end`. Anyone else gets `denied`.
-  - `control {on, queue?, edit?}` sets guest playback control (default off), adding songs
-    (default on) and collaborative editing (default off). Omitting `queue` keeps its previous
-    setting. Editing requires an explicit `edit: true` and both other permissions on. Turning
-    either off, omitting `edit` or changing hosts (including after an empty room) clears it.
+  - `control {on, queue?, edit?}` sets guest playback control, adding songs and queue editing.
+    The relay initially allows only adding songs. On creation, the desktop host explicitly
+    enables playback control and, if `party` is supported, editing. Reconnecting does not
+    reset the host's choices. Omitting `queue` keeps its previous setting. Editing requires
+    an explicit `edit: true` and both other permissions on. Turning either off, omitting
+    `edit` or changing hosts (including after an empty room) clears it.
   - `req {cmd}` requests a change. `add` and `next` require `queue`; `toggle`, `skip`,
     `prev`, `seek` and `jump` require playback control. See below for additional commands.
   - `bye` leaves the room.
