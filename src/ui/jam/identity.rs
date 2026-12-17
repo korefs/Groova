@@ -55,10 +55,10 @@ pub(super) fn editor(ui: &mut Ui, name: &mut String, profile: &mut Profile, acco
     });
     divider(ui);
     ui.add_space(10.0);
+    ui.label(RichText::new(crate::tr!("jam-avatar")).font(theme::semibold(14.5)).color(theme::text()));
+    ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        dim(ui, crate::tr!("jam-avatar"));
-        ui.add_space(5.0);
         let cats = [crate::tr!("jam-cat-black"), crate::tr!("jam-cat-white"), crate::tr!("jam-cat-orange"), crate::tr!("jam-cat-gray")];
         for (i, label) in cats.into_iter().enumerate() {
             let sample = Profile { cat: i as u8, color: profile.color, ..Default::default() };
@@ -79,8 +79,6 @@ pub(super) fn editor(ui: &mut Ui, name: &mut String, profile: &mut Profile, acco
 
 fn reactions(ui: &mut Ui, s: &mut Session) {
     ui.horizontal_wrapped(|ui| {
-        dim(ui, crate::tr!("jam-react"));
-        ui.add_space(6.0);
         for (mood, label) in [(Mood::Happy, crate::tr!("jam-happy")), (Mood::Love, crate::tr!("jam-love")), (Mood::Wow, crate::tr!("jam-wow"))] {
             let selected = s.members.iter().find(|m| m.id == s.you).and_then(|m| s.mood(m)) == Some(mood);
             if choice(ui, label, selected, 42.0, |ui, r| cat::paint(ui, r, &s.profile, Some(mood), false))
