@@ -40,7 +40,7 @@ pub struct Api {
     /// Through a proxy, where it connects from was checked this run (a cached visitor
     /// ID may be from another address), and whether YouTube Music is offered there.
     checked: std::sync::atomic::AtomicBool,
-    unavailable: std::sync::atomic::AtomicBool,
+    unavailable: RwLock<Option<PageIssue>>,
     /// When reading the page last failed (unix seconds): offline, every call would
     /// otherwise fetch it again first.
     failed_at: std::sync::atomic::AtomicU64,
@@ -61,18 +61,82 @@ pub struct Api {
     locale: RwLock<Locale>,
 }
 
-/// music.youtube.com's "not available in your area" page, served to addresses in a
-/// country without YouTube Music (most Tor exits): the API then answers with no songs.
-#[derive(Debug)]
-struct Unavailable;
+/// Keep only a diagnosis, never the challenge URL, its query, or the page itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageIssue {
+    Verification,
+    Consent,
+    Region,
+    ProxyAuth,
+    Incomplete,
+}
 
-impl std::fmt::Display for Unavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::tr!("backend-proxy-region"))
+impl PageIssue {
+    fn message(self, proxy: bool) -> &'static str {
+        match self {
+            Self::Verification => crate::tr!("backend-verification"),
+            Self::Consent => crate::tr!("backend-consent"),
+            Self::Region if proxy => crate::tr!("backend-proxy-region"),
+            Self::Region => crate::tr!("backend-region"),
+            Self::ProxyAuth => crate::tr!("backend-proxy-auth"),
+            Self::Incomplete => crate::tr!("backend-incomplete-page"),
+        }
+    }
+
+    fn destination(url: &url::Url) -> Option<Self> {
+        let host = url.host_str()?;
+        if (host == "google.com" || host.ends_with(".google.com")) && (url.path() == "/sorry" || url.path().starts_with("/sorry/")) {
+            Some(Self::Verification)
+        } else if matches!(host, "consent.youtube.com" | "consent.google.com") {
+            Some(Self::Consent)
+        } else {
+            None
+        }
+    }
+
+    fn check_page(destination: Option<Self>, html: &str) -> Result<(), Self> {
+        if html.contains("\"INNERTUBE_CONTEXT_GL\"") || html.len() >= 100_000 {
+            return Ok(());
+        }
+        let text = html.to_ascii_lowercase();
+        let regional = ["not available in your ", "isn't available in your "].iter().any(|prefix| {
+            text.split_once(prefix).is_some_and(|(_, tail)| ["country", "area", "region"].iter().any(|area| tail.starts_with(area)))
+        });
+        Err(if ["unusual traffic", "google.com/sorry/", "recaptcha"].iter().any(|s| text.contains(s)) {
+            Self::Verification
+        } else if let Some(issue) = destination {
+            issue
+        } else if text.contains("before you continue to youtube") || text.contains("before you continue to google") {
+            Self::Consent
+        } else if regional {
+            Self::Region
+        } else {
+            Self::Incomplete
+        })
     }
 }
 
-impl std::error::Error for Unavailable {}
+impl std::fmt::Display for PageIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message(crate::proxy::in_use()))
+    }
+}
+
+impl std::error::Error for PageIssue {}
+
+// Transport failures still take the usual backoff path. Don't log the error chain:
+// even a failed redirect can include a URL with a private token.
+fn web_failure(e: reqwest::Error) -> anyhow::Error {
+    if e.status() == Some(reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED) {
+        anyhow::anyhow!(PageIssue::ProxyAuth.to_string())
+    } else if let Some(issue) = e.url().and_then(PageIssue::destination) {
+        anyhow::anyhow!(issue.to_string())
+    } else if let Some(status) = e.status() {
+        anyhow::anyhow!("HTTP {}", status.as_u16())
+    } else {
+        anyhow::anyhow!(crate::tr!("backend-unreachable"))
+    }
+}
 
 impl Api {
     pub fn new(data_dir: &Path) -> Self {
@@ -278,15 +342,16 @@ impl Api {
                     Ok(w) => {
                         let _ = std::fs::write(&self.file, serde_json::to_vec(&w).unwrap_or_default());
                         *slot = Some(w);
-                        self.unavailable.store(false, Relaxed);
+                        *self.unavailable.write().unwrap() = None;
                     }
-                    Err(e) if e.is::<Unavailable>() => {
+                    // Every short page still takes the same path, regardless of its diagnosis.
+                    Err(e) if e.is::<PageIssue>() => {
                         // Once per check: a working exit that fails again right away won't be fixed by more.
                         if !std::mem::replace(&mut switched, true) && crate::proxy::new_circuit(offered_through).await {
                             continue;
                         }
                         log::warn!("{e}");
-                        self.unavailable.store(true, Relaxed);
+                        *self.unavailable.write().unwrap() = e.downcast_ref::<PageIssue>().copied();
                     }
                     Err(e) => {
                         log::warn!("couldn't read music.youtube.com: {e:#}");
@@ -307,18 +372,17 @@ impl Api {
             .header("Cookie", CONSENT)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
-            .error_for_status()?;
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(web_failure)?;
+        let destination = PageIssue::destination(resp.url());
         // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
         let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
             let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
             (!v.is_empty()).then(|| v.to_owned())
         });
-        let html = resp.text().await?;
-        // The full page carries its region; the "not available" one is a short stub.
-        if !html.contains("\"INNERTUBE_CONTEXT_GL\"") && html.len() < 100_000 {
-            anyhow::bail!(Unavailable);
-        }
+        let html = resp.text().await.map_err(web_failure)?;
+        PageIssue::check_page(destination, &html)?;
         let visitor_data = cookie
             .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
             .ok_or_else(|| anyhow::anyhow!("no visitor data on the page"))?;
@@ -459,7 +523,9 @@ impl Api {
         if let Some(v) = account.and_then(|a| a.visitor_data.clone()) {
             web.visitor_data = v;
         }
-        anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
+        if let Some(issue) = *self.unavailable.read().unwrap() {
+            anyhow::bail!(issue);
+        }
         let mut payload = body.clone();
         // Settings › Song info, unless the request names its own (`call_in_english`).
         let shared = self.locale();
@@ -533,7 +599,9 @@ impl Api {
     pub async fn call_youtube_signed_in(&self, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
         const YOUTUBE: &str = "https://www.youtube.com";
         const VERSION: &str = "2.20251120.01.00";
-        anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
+        if let Some(issue) = *self.unavailable.read().unwrap() {
+            anyhow::bail!(issue);
+        }
         self.wait_if_paused().await;
         self.take_in_replaced();
         let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
@@ -768,6 +836,44 @@ fn utc_offset_minutes() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_success_pages_are_still_blocked_without_guessing_a_region() {
+        use PageIssue::*;
+        let check = |html: &str| PageIssue::check_page(None, html);
+        assert_eq!(check(""), Err(Incomplete));
+        assert_eq!(check("<html>unknown</html>"), Err(Incomplete));
+        assert_eq!(check("Before you continue to YouTube"), Err(Consent));
+        assert_eq!(check("YouTube Music isn't available in your country"), Err(Region));
+        assert_eq!(check("Not available in your area"), Err(Region));
+        for html in ["Unusual Traffic", "<div class='g-recaptcha'>", "https://google.com/sorry/index?q=private"] {
+            assert_eq!(check(html), Err(Verification));
+        }
+        assert_eq!(check("\"INNERTUBE_CONTEXT_GL\""), Ok(()));
+        assert_eq!(check(&"x".repeat(99_999)), Err(Incomplete));
+        assert_eq!(check(&"x".repeat(100_000)), Ok(()));
+        assert_eq!(Region.message(false), crate::tr!("backend-region"));
+        assert_eq!(Region.message(true), crate::tr!("backend-proxy-region"));
+        for issue in [Incomplete, Consent, Verification, ProxyAuth] {
+            assert_eq!(issue.message(false), issue.message(true));
+            assert!(!issue.message(false).contains("private"));
+            assert!(!issue.message(false).contains("://"));
+        }
+    }
+
+    #[test]
+    fn page_diagnosis_uses_only_the_destination_host_and_path() {
+        let category = |s| PageIssue::destination(&url::Url::parse(s).unwrap());
+        assert_eq!(category("https://www.google.com/sorry/index?q=private"), Some(PageIssue::Verification));
+        assert_eq!(category("https://consent.youtube.com/?continue=private"), Some(PageIssue::Consent));
+        assert_eq!(category("https://google.com.example.org/sorry/index"), None);
+        assert_eq!(category("https://google.com/sorrynot"), None);
+        assert_eq!(category("https://google.com/?next=/sorry/"), None);
+        let error = reqwest::Client::new().get("https://www.google.com/sorry/index?q=private").header("x", "\n").build().unwrap_err();
+        let diagnostic = web_failure(error);
+        assert!(!diagnostic.is::<PageIssue>());
+        assert!(!format!("{diagnostic:#}").contains("private"));
+    }
 
     #[test]
     fn session_refusals() {
