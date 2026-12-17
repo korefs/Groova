@@ -105,6 +105,10 @@ jam-activity-minutes = Há { $count } min
 jam-activity-show = Ver tudo
 jam-activity-hide = Ver menos
 
+jam-mini-title = Jam de { $name }
+jam-mini-hide = Ocultar mini Jam
+jam-mini-show = Mostrar mini Jam
+
 jam-profile = Meu perfil na Jam
 jam-profile-desc = Seu apelido e status ficam visíveis para todos na sala.
 jam-profile-legacy = Este servidor só compartilha o apelido. Escolha antes de entrar.

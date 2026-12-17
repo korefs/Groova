@@ -16,6 +16,7 @@ use crate::jam::{ActivityKind as Activity, Cmd, Edit, Event, GuestCap, Jam, Memb
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
+pub(super) mod mini_jam;
 mod activity;
 mod cat;
 mod collaboration;

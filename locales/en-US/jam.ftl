@@ -105,6 +105,10 @@ jam-activity-minutes = { $count } min ago
 jam-activity-show = Show all
 jam-activity-hide = Show less
 
+jam-mini-title = { $name }’s jam
+jam-mini-hide = Hide mini jam
+jam-mini-show = Show mini jam
+
 jam-profile = My jam profile
 jam-profile-desc = Your nickname and status are visible to everyone in the room.
 jam-profile-legacy = This server only shares your nickname. Choose it before joining.

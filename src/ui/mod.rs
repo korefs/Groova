@@ -1060,6 +1060,7 @@ pub struct App {
     jam: jam::Session,
     jam_server: jam::ServerSetting,
     jam_invite: Option<(String, Option<String>)>,
+    jam_hidden: bool,
     signing_in: Arc<AtomicBool>,
     cookie_import_open: bool,
     cookie_input: String,
@@ -1715,6 +1716,7 @@ impl App {
             jam: Default::default(),
             jam_server: Default::default(),
             jam_invite: None,
+            jam_hidden: get("jam_hidden").is_some_and(|v| v == "1"),
             toast: None,
             toast_after_unlike: None,
             undo: None,
@@ -3224,6 +3226,7 @@ impl App {
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
+        storage.set_string("jam_hidden", b(self.jam_hidden));
         storage.set_string("jam_name", self.jam.name.clone());
         if let Ok(profile) = serde_json::to_string(&self.jam.profile) { storage.set_string("jam_profile", profile); }
         storage.set_string("jam_server", self.jam_server.saved.clone());
