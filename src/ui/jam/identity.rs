@@ -7,6 +7,29 @@ use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::time::{Duration, Instant};
 
 impl Session {
+    pub(in crate::ui) fn load_profile(saved: Option<&str>) -> Profile {
+        use std::hash::BuildHasher;
+        if let Some(profile) = saved.and_then(|s| serde_json::from_str(s).ok()) {
+            return profile;
+        }
+        let statuses = [
+            crate::tr!("jam-status-beat"),
+            crate::tr!("jam-status-repeat"),
+            crate::tr!("jam-status-discover"),
+            crate::tr!("jam-status-chill"),
+            crate::tr!("jam-status-chorus"),
+            crate::tr!("jam-status-bass"),
+            crate::tr!("jam-status-dance"),
+            crate::tr!("jam-status-purr"),
+        ];
+        let rng = std::collections::hash_map::RandomState::new();
+        Profile {
+            cat: (rng.hash_one("cat") % 4) as u8,
+            color: (rng.hash_one("color") % cat::COLORS.len() as u64) as u8,
+            status: statuses[rng.hash_one("status") as usize % statuses.len()].to_owned(),
+        }
+    }
+
     pub(super) fn receive_reaction(&mut self, from: String, mood: Mood) {
         if self.members.iter().any(|m| m.id == from) {
             self.moods.insert(from, (mood, Instant::now()));
@@ -157,6 +180,15 @@ pub(super) fn people(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
     });
     if publish_now { publish(app); }
+}
+
+#[test]
+fn new_profiles_have_valid_choices_and_saved_profiles_keep_even_an_empty_status() {
+    let profile = Session::load_profile(None);
+    assert!(profile.cat < 4 && (profile.color as usize) < cat::COLORS.len());
+    assert!((1..=48).contains(&profile.status.chars().count()));
+    let saved = Profile { cat: 2, color: 5, status: String::new() };
+    assert_eq!(Session::load_profile(Some(&serde_json::to_string(&saved).unwrap())), saved);
 }
 
 #[test]

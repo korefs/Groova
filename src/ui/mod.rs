@@ -1816,7 +1816,7 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
-        app.jam.profile = get("jam_profile").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        app.jam.profile = jam::Session::load_profile(get("jam_profile").as_deref());
         app.jam_server = jam::ServerSetting::load(get("jam_server"));
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
