@@ -634,10 +634,19 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
 
 /// `icon_button` that grows and turns on hover: `[scale, degrees]`.
 pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>) -> Response {
+    icon_button_inner(ui, glyph, size, name, active, hover, false)
+}
+
+/// Keep a disclosure button highlighted while its panel is open.
+pub fn disclosure_button(ui: &mut Ui, glyph: char, size: f32, name: &str, open: bool) -> Response {
+    icon_button_inner(ui, glyph, size, name, open, None, open)
+}
+
+fn icon_button_inner(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>, highlighted: bool) -> Response {
     let d = size + 16.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
     let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), highlighted || resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
     let turned = hover.map_or(0.0, |_| theme::anim_bool(ui.ctx(), resp.id.with("turn"), resp.hovered(), 0.3));
     let [grow, degrees] = hover.map_or([1.0, 0.0], |[s, a]| [1.0 + (s - 1.0) * turned, a * turned]);

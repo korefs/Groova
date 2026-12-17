@@ -26,7 +26,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         return;
     }
     buttons.add_space(6.0);
-    if widgets::icon_button(&mut buttons, icon::SETTINGS, 18.0, crate::tr!("jam-room-controls"), app.jam.controls_open).clicked() {
+    if widgets::disclosure_button(&mut buttons, icon::SETTINGS, 18.0, crate::tr!("jam-room-controls"), app.jam.controls_open).clicked() {
         app.jam.controls_open = !app.jam.controls_open;
     }
     let mini_hint = if app.jam_hidden { crate::tr!("jam-mini-show") } else { crate::tr!("jam-mini-hide") };
