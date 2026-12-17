@@ -1690,6 +1690,9 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     paint_cover(ui, art, &c.thumbs, radius, 1.0);
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
+    if let Target::Song(t) = &c.target {
+        super::hook_preview::row(&resp, t, false);
+    }
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
     widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
@@ -2411,6 +2414,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             ui.painter().circle_filled(dot, 1.6, theme::glass(0.5));
         }
         let ar = ui.interact(art, ui.scope_id().with("np-art"), Sense::click());
+        super::hook_preview::row(&ar, t, false);
         // Like the corner's button: opens now playing, or closes it while it's open.
         let np_open = app.np_open;
         let ar = named(ar, if np_open { crate::tr!("ui-close-now-playing") } else { crate::tr!("ui-open-now-playing") }).on_hover_cursor(egui::CursorIcon::PointingHand);

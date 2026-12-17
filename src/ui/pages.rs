@@ -1472,7 +1472,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let active = widgets::active_state(ui, &c.target);
         // A song's: Alt held over it plays a bit of its hook (hook_preview), bars on its cover.
         if let Target::Song(t) = &c.target
-            && super::hook_preview::row(ui, t, widgets::pointer_on(&resp) && active.is_none())
+            && super::hook_preview::row(&resp, t, active.is_none())
         {
             ui.painter().rect_filled(img, theme::card_radius(), theme::shade(0.45));
             widgets::equalizer(ui, img.shrink(32.0), ui.input(|i| i.time), true, Color32::WHITE);
@@ -5190,6 +5190,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         });
     });
     if let Some((to, name)) = pick {
+        if app.jam.active() { app.hook_preview.cancel_private(); }
         app.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         app.destination = to;
         app.destination_name = name;

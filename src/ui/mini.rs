@@ -1518,7 +1518,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pad = 12.0;
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
+        Some(t) => {
+            paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0);
+            super::hook_preview::row(&ui.interact(art, ui.scope_id().with("mini-art"), Sense::hover()), t, false);
+        }
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
@@ -1720,6 +1723,7 @@ fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
             let t = &app.queue.entries[i].track;
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), UP_NEXT_ROW), Sense::click());
             let resp = named(resp, &super::widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            super::hook_preview::row(&resp, t, false);
             if resp.hovered() {
                 ui.painter().rect_filled(rect, 6.0, theme::glass(0.08));
             }
@@ -1799,6 +1803,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
+    if app.jam.active() { super::hook_preview::pill_bounds(&ctx, rect); }
 
     // Only once it has settled: a quick second click on More or Less mustn't land on what's
     // fading in under the pointer, nor count as a double-click on the background. Opening
@@ -1920,7 +1925,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
     match track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, 16.0, 1.0),
+        Some(t) => {
+            paint_cover(ui, art, &t.thumbs, 16.0, 1.0);
+            super::hook_preview::row(&ui.interact(art, ui.scope_id().with("pill-art"), Sense::hover()), t, false);
+        }
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
@@ -2469,6 +2477,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
     // The cover is the card's play/pause: a click there, and again to carry on.
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
+    if let Some(t) = &track {
+        super::hook_preview::row(&art_hit, t, false);
+    }
     let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     let art_hit = if enabled { art_hit.on_hover_cursor(egui::CursorIcon::PointingHand) } else { art_hit };
     if art_hit.clicked() && enabled {
@@ -2846,7 +2857,11 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
 pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
-    if titlebar::drag_strip(ui, r, "pip").double_clicked() {
+    let stage = titlebar::drag_strip(ui, r, "pip");
+    if let Some(t) = app.current() {
+        super::hook_preview::row(&stage, t, false);
+    }
+    if stage.double_clicked() {
         app.actions.push(Action::Mini(false));
     }
     ui.painter().rect_filled(r, 0.0, Color32::BLACK);

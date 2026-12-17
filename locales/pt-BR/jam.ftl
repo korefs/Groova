@@ -137,3 +137,10 @@ jam-room-controls = Controles da sala
 jam-room-waiting = Escolha uma música para começar
 jam-room-waiting-guest = Aguardando a primeira música
 jam-room-paused = Em pausa
+
+jam-preview = Ouvir só para mim
+jam-preview-hint = Mantenha este botão, a barra de espaço ou Enter pressionado. Você também pode segurar Alt sobre uma música.
+jam-preview-loading = Prévia privada · Carregando…
+jam-preview-playing = Tocando só para você
+jam-preview-finished = Prévia privada · Finalizada
+jam-preview-failed = Prévia privada indisponível

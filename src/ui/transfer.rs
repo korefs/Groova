@@ -1193,6 +1193,7 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
             let img = Rect::from_min_size(pos2(ytx, rect.center().y - 19.0), vec2(38.0, 38.0));
             paint_cover(ui, img, &t.thumbs, theme::thumb_radius(), 1.0);
             let r = ui.interact(img, ui.scope_id().with(("prev", i)), Sense::click());
+            super::hook_preview::row(&r, t, false);
             if named(r.clone(), crate::tr!("transfer-play-match")).on_hover_text(crate::tr!("ui-play")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 acts.push(Action::Play(vec![t.clone()], 0));
             }
@@ -1566,6 +1567,7 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let resp = named(resp, &t.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
+    super::hook_preview::row(&resp, t, false);
     ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.04 * h + 0.05 * s));
     if s > 0.0 {
         ui.painter().rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(1.5, theme::with_alpha(accent, s)), egui::StrokeKind::Inside);

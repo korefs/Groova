@@ -2787,6 +2787,7 @@ impl eframe::App for App {
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
             mini::video_pip(self, ui, now);
+            hook_preview::finish(self, &ctx);
             // Any shape: by every edge and corner, unlike the strip.
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx);
@@ -2797,6 +2798,7 @@ impl eframe::App for App {
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, frame, now);
+            hook_preview::finish(self, &ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
@@ -2805,6 +2807,7 @@ impl eframe::App for App {
             shell::background(self, ui, screen, now);
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
+                hook_preview::finish(self, &ctx);
                 titlebar::resize_sides(&ctx);
                 // "Sign in to like songs" and such: shown here too, not timed out unseen.
                 shell::toast(self, &ctx);
@@ -3077,6 +3080,7 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
+        hook_preview::finish(self, &ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
@@ -3106,6 +3110,7 @@ impl eframe::App for App {
         {
             self.focus_mini_interacted = true;
         }
+        self.hook_preview.filter(ctx, raw, self.jam.active());
         row_drag::note_pointer(ctx, &raw.events);
         pointer_hide::note_input(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
