@@ -2159,6 +2159,12 @@ fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
     ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
+/// Keep the original space for short songs. Leave room for two hour digits next to
+/// the rating button or transfer badge, then one more cell per extra digit.
+pub(super) fn duration_width(secs: u32) -> f32 {
+    if secs < 3600 { 52.0 } else { 66.0 + 10.0 * (secs / 3600).ilog10().saturating_sub(1) as f32 }
+}
+
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
@@ -2185,7 +2191,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = 52.0;
+    let dur_w = duration_width(t.duration.unwrap_or_default());
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -3672,6 +3678,39 @@ mod time_tests {
             }
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn long_durations_fit_beside_ratings_and_transfer_badges() {
+        assert_eq!(super::duration_width(3599), 52.0);
+        for bytes in [
+            &include_bytes!("../../assets/fonts/Inter-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/DMSans-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/Figtree-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/GoogleSansFlex-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/InstrumentSans-Regular.ttf")[..],
+        ] {
+            let ctx = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert("row".into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+            fonts.families.insert(egui::FontFamily::Proportional, vec!["row".into()]);
+            ctx.set_fonts(fonts);
+            for scale in [1.0, 1.5, 2.0] {
+                let mut input = egui::RawInput::default();
+                input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(scale);
+                let mut out = ctx.run_ui(input, |ui| {
+                    let font = egui::FontId::proportional(13.0);
+                    for secs in [0, 545, 3599, 3600, 35_999, 36_000, 86_399, 360_001, u32::MAX] {
+                        let s = crate::ui::fmt_time(secs);
+                        let tabular = super::time_galley(ui, &s, font.clone(), egui::Color32::WHITE);
+                        let plain = ui.painter().layout_no_wrap(s.clone(), font.clone(), egui::Color32::WHITE);
+                        let width = tabular.size().x.max(plain.size().x);
+                        assert!(width + 4.0 <= super::duration_width(secs), "{s} at {scale}x: {width}");
+                    }
+                });
+                out.textures_delta.clear();
+            }
+        }
     }
 
     #[test]
