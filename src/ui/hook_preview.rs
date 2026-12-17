@@ -76,6 +76,13 @@ pub(super) struct HookPreview {
 }
 
 impl HookPreview {
+    /// An automatic scroll can put another row under a stationary pointer,
+    /// even for one frame before the scroll offset is clamped. Defer it until
+    /// release, including while the preview is loading or has run its course.
+    pub(super) fn defer_queue_scroll(&self) -> bool {
+        self.private.is_some() || self.hover.is_some()
+    }
+
     pub(super) fn cancel_private(&mut self) {
         self.private = None;
         self.hover = None;
@@ -491,6 +498,26 @@ mod tests {
         assert_eq!(h.starts, 2);
         h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
         assert!(h.st.private.is_none());
+    }
+
+    #[test]
+    fn queue_follow_waits_for_release_even_if_the_excerpt_has_ended() {
+        let mut h = Harness::new();
+        assert!(!h.st.defer_queue_scroll());
+        h.frame(vec![Event::ModifiersChanged(Modifiers::ALT), Event::PointerMoved(pos2(90.0, 26.0))]);
+        assert!(h.st.defer_queue_scroll());
+        h.time += 0.4;
+        h.frame(vec![]);
+        assert_eq!(h.starts, 1);
+        assert!(h.st.defer_queue_scroll());
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        assert!(!h.st.defer_queue_scroll());
+
+        let at = pos2(300.0, 26.0);
+        h.frame(vec![Event::PointerMoved(at), press(at, true, Modifiers::NONE)]);
+        assert!(h.st.defer_queue_scroll());
+        h.frame(vec![press(at, false, Modifiers::NONE)]);
+        assert!(!h.st.defer_queue_scroll());
     }
 
     #[test]

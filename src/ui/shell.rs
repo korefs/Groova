@@ -3163,7 +3163,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
-    if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
+    // Leave `shown` untouched during a private preview: follow the latest
+    // song once the gesture ends, without moving the listener's target.
+    if !app.hook_preview.defer_queue_scroll() && ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
         ui.data_mut(|d| d.insert_temp(shown, at));
         area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
     }
