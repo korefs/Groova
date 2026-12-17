@@ -139,7 +139,8 @@ jam-room-waiting-guest = Waiting for the first song
 jam-room-paused = Paused
 
 jam-preview = Listen privately
-jam-preview-hint = Hold this button or keep Space or Enter pressed. You can also hold Alt over a song.
+jam-preview-hint = Hold this button, Space, or Enter for 1.5 seconds to start. Release to stop. You can also hold Alt over a song.
+jam-preview-hold = Keep holding
 jam-preview-loading = Private preview · Loading…
 jam-preview-playing = Playing just for you
 jam-preview-finished = Private preview · Finished

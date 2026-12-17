@@ -1,6 +1,6 @@
 # Listen privately in a jam — experimental
 
-Hold Alt alone over a song, or hold **Listen privately**. Release it or move away to hear the room again. The preview lasts up to 15 seconds. It works for a host or guest and doesn't grant any permissions. Use headphones: “private” means this app's local output, not protection against someone in the room hearing your speakers, operating-system routing, or screen/audio capture.
+Hold Alt (Option on Mac) alone over a song, or press and hold **Listen privately** with the pointer, Space or Enter. Only the button shows **Keep holding** immediately and waits 1.5 seconds before requesting audio. Releasing before then cancels it. Release it or move away to hear the room again. The preview lasts up to 15 seconds. It works for a host or guest and doesn't grant any permissions. Use headphones: “private” means this app's local output, not protection against someone in the room hearing your speakers, operating-system routing, or screen/audio capture.
 
 ## What changes locally
 
@@ -23,6 +23,15 @@ Follow [the relay guide](../server/README.md#develop-and-test) with two disposab
 2. Repeat as host, as guest without controls or queue permissions and with controls and editing enabled. Try fast clicks, double-click and drag on the row and art, including releasing Alt first. Check ordinary shortcuts outside that gesture.
 3. While holding, pause or skip on the other client. Release and check that the listener hears the current song or stays paused. Try a missing stream, changing focus, changing device, leaving, and releasing while loading.
 4. Check both device outputs, not just the UI. The other profile must never hear the excerpt. Check the relay for unexpected requests, queue changes or seeks. Do not retain raw WebSocket headers or credentials.
+
+## Intermittent Option report
+
+The Mac trigger is unknown. In a Linux egui harness with simulated Mac events, 100 normal cycles alternating left/right Option, focus changes, target changes, expiry and the button did not reproduce a lockout. Two injected sequences did:
+
+- A Command key-down without its matching physical key-up left a stale key in `keys_down` even when the modifier flags showed only Option. The button still worked. Changing the target and waiting did not help. A delayed key-up followed by a fresh hold restored hover. Modifier flags now determine whether Command, Control or Shift is active; ordinary held keys and quick shortcuts still block the gesture.
+- Releasing and pressing Option again in one input batch could leave the shortcut or reconnect lock in place. Observe the release in event order, not just the final flags. A held key alone on return must not restart a canceled preview.
+
+These are regression cases, not a diagnosis of the reported Mac session. On a Mac, repeat the steps across pages and through focus changes, with and without Command, and after the 15-second limit. If hover stops, note the last gesture, elapsed time, whether the button works, and what restores hover. An automated macOS build does not verify physical keyboard events.
 
 ## Prototype observations
 

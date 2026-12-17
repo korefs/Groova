@@ -15,6 +15,23 @@ pub fn pointer_on(resp: &Response) -> bool {
     resp.contains_pointer() && resp.ctx.input(|i| i.pointer.latest_pos()).and_then(|p| resp.ctx.layer_id_at(p)).is_none_or(|l| l == resp.layer_id)
 }
 
+/// Immediate feedback for a hold, without tooltip delay or another hit target.
+pub(super) fn hold_hint(ctx: &egui::Context, response: &Response, label: &str) {
+    let layer = egui::LayerId::new(egui::Order::Tooltip, response.id.with("hold-hint"));
+    let painter = ctx.layer_painter(layer);
+    let anchor = ctx.layer_transform_to_global(response.layer_id).map_or(response.rect, |transform| transform * response.rect);
+    let screen = ctx.content_rect();
+    let text = theme::text();
+    let g = painter.layout_no_wrap(label.to_owned(), theme::semibold(12.0), text);
+    let size = g.size() + vec2(16.0, 8.0);
+    let left = (anchor.center().x - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left() + 4.0);
+    let top = (anchor.top() - size.y - 4.0).max(screen.top() + 4.0);
+    let rect = Rect::from_min_size(pos2(left, top), size);
+    painter.rect_filled(rect, theme::corner(7.0), theme::menu_fill_solid());
+    painter.galley(rect.min + vec2(8.0, 4.0), g, text);
+    ctx.move_to_top(layer);
+}
+
 pub fn named(resp: Response, name: &str) -> Response {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     resp

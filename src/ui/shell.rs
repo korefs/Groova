@@ -1931,13 +1931,23 @@ const ALT_WAIT: f64 = 0.25;
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
 pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
-    // Alt itself comes as a key too (`AltLeft`), held down: not another one. A key counts
-    // even when it went down and up within one frame (a quick Alt+Left).
-    let not_alt = |k: &egui::Key| !matches!(k, egui::Key::AltLeft | egui::Key::AltRight);
-    let (down, other, now) = ctx.input(|i| {
-        let m = i.modifiers;
-        let key = i.keys_down.iter().any(not_alt) || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if not_alt(key)));
-        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || key, i.time)
+    use egui::{Event, Key, Modifiers};
+    // The modifier flags can recover even when a physical key-up was missed.
+    // Don't let a stale left/right Command, Control or Shift veto future Alt holds.
+    let ordinary = |key: &Key| !matches!(key, Key::AltLeft | Key::AltRight | Key::ControlLeft | Key::ControlRight
+        | Key::SuperLeft | Key::SuperRight | Key::ShiftLeft | Key::ShiftRight);
+    let (down, other, released, now) = ctx.input(|i| {
+        // A release and a fresh press may arrive together. Only shortcuts in
+        // the current hold count, including a quick Alt+Left within one frame.
+        let events = &i.raw.events;
+        let release = events.iter().rposition(|e| matches!(e, Event::ModifiersChanged(m) if !m.alt));
+        let chord = events[release.map_or(0, |n| n + 1)..].iter().any(|e| match e {
+            Event::ModifiersChanged(m) => *m != Modifiers::ALT,
+            Event::Key { key, pressed: true, .. } => ordinary(key),
+            _ => false,
+        });
+        let other = i.modifiers != Modifiers::ALT || i.keys_down.iter().any(ordinary) || chord;
+        (i.focused && i.modifiers.alt, other, release.is_some(), i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.
@@ -1946,6 +1956,7 @@ pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
         *since = match (down, other) {
             (false, _) => None,
             (true, true) => Some(f64::INFINITY),
+            (true, false) if released => Some(now),
             (true, false) => Some(since.unwrap_or(now)),
         };
         *since

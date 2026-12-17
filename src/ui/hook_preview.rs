@@ -14,6 +14,14 @@ use super::{App, mini, shell, widgets};
 
 /// Passing over rows on the way somewhere doesn't start a preview of each.
 const REST: f64 = 0.2;
+/// Only explicit button holds wait. No backend work before the deadline.
+const BUTTON_HOLD: f64 = 1.5;
+
+#[derive(Clone, Copy)]
+struct Hold {
+    source: Gesture,
+    deadline: f64,
+}
 
 fn row_id() -> Id {
     Id::unique("hook-preview-row")
@@ -36,8 +44,8 @@ struct Targets {
     /// can arrive together, before egui has done the next hit test.
     rows: Vec<(LayerId, Rect)>,
     hovered: Option<(Id, Track)>,
-    button: Option<(Gesture, Track)>,
-    held: Option<Gesture>,
+    button: Option<(Hold, Track)>,
+    held: Option<Hold>,
     pill: Option<Rect>,
 }
 
@@ -66,6 +74,7 @@ struct Private {
 pub(super) struct HookPreview {
     resting: Option<(String, f64)>,
     hover: Option<(Id, f64)>,
+    hold: Option<Hold>,
     /// Outside a jam: a preview that ran its course doesn't start again meanwhile.
     on: Option<String>,
     private: Option<Private>,
@@ -80,11 +89,12 @@ impl HookPreview {
     /// even for one frame before the scroll offset is clamped. Defer it until
     /// release, including while the preview is loading or has run its course.
     pub(super) fn defer_queue_scroll(&self) -> bool {
-        self.private.is_some() || self.hover.is_some()
+        self.private.is_some() || self.hover.is_some() || self.hold.is_some()
     }
 
     pub(super) fn cancel_private(&mut self) {
         self.private = None;
+        self.hold = None;
         self.hover = None;
         self.resting = None;
         self.wait_for_release = true;
@@ -101,7 +111,7 @@ impl HookPreview {
                 targets.hovered = None;
                 targets.button = None;
                 targets.pill = None;
-                targets.held = self.private.as_ref().map(|p| p.source);
+                targets.held = self.hold;
             } else {
                 d.remove::<Targets>(row_id());
             }
@@ -114,11 +124,18 @@ impl HookPreview {
     /// gesture even outside the row, without Alt, or after leaving the room.
     pub(super) fn filter(&mut self, ctx: &Context, raw: &mut RawInput, jam: bool) {
         if raw.viewport_id != egui::ViewportId::ROOT { return; }
-        let mut mods = ctx.input(|i| i.modifiers);
+        let (mut mods, mut focused) = ctx.input(|i| (i.modifiers, i.focused));
         raw.events.retain(|e| {
             match e {
-                Event::ModifiersChanged(m) => mods = *m,
+                Event::ModifiersChanged(m) => {
+                    // A release may be followed by a fresh Option press in this
+                    // very batch. Never count the synthetic reset on focus loss.
+                    if focused && !m.alt { self.wait_for_release = false; }
+                    mods = *m;
+                }
+                Event::WindowFocused(true) => focused = true,
                 Event::WindowFocused(false) => {
+                    focused = false;
                     mods = Modifiers::NONE;
                     if jam { self.cancel_private(); }
                 }
@@ -199,31 +216,44 @@ pub(super) fn available(ui: &Ui, t: &Track) -> bool {
 /// back, tabbing between buttons or auto-repeat can't start another preview.
 pub(super) fn button(resp: Response, t: &Track) {
     let ctx = &resp.ctx;
-    let id = resp.id;
+    let id = resp.id.with(&t.id);
     let rect = screen_rect(&resp);
     let pointer = widgets::pointer_on(&resp) && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)));
     let focus = resp.has_focus();
     let held = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).held);
-    let source = ctx.input(|i| {
+    let hold = ctx.input(|i| {
         if !resp.enabled() || !i.focused { return None; }
-        if pointer && i.pointer.primary_down() && (held == Some(Gesture::Pointer(id)) || (i.pointer.primary_pressed() && resp.is_pointer_button_down_on())) {
-            return Some(Gesture::Pointer(id));
+        let arm = |source, pressed| {
+            if pressed { Some(Hold { source, deadline: i.time + BUTTON_HOLD }) }
+            else { held.filter(|h| h.source == source) }
+        };
+        if pointer && i.pointer.primary_down() {
+            let pressed = i.pointer.primary_pressed() && resp.is_pointer_button_down_on();
+            if !pressed && i.raw.events.iter().any(|e| matches!(e, Event::PointerGone) || matches!(e, Event::PointerMoved(p) if !rect.contains(*p))) {
+                return None;
+            }
+            if let Some(h) = arm(Gesture::Pointer(id), pressed) { return Some(h); }
         }
         if focus && i.modifiers.is_none() {
             for key in [Key::Space, Key::Enter] {
                 let pressed = i.events.iter().any(|e| matches!(e, Event::Key { key: k, pressed: true, repeat: false, modifiers, .. } if *k == key && modifiers.is_none()));
-                if i.key_down(key) && (pressed || held == Some(Gesture::Key(id, key))) {
-                    return Some(Gesture::Key(id, key));
-                }
+                if i.key_down(key) && let Some(h) = arm(Gesture::Key(id, key), pressed) { return Some(h); }
             }
         }
         None
     });
-    if let Some(source) = source {
-        if matches!(source, Gesture::Pointer(_)) { ctx.stop_dragging(); }
-        ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).button = Some((source, t.clone())));
+    let hint = crate::tr!("jam-preview-hint");
+    ctx.accesskit_node_builder(resp.id, |node| node.set_description(hint));
+    if let Some(hold) = hold {
+        if matches!(hold.source, Gesture::Pointer(_)) { ctx.stop_dragging(); }
+        let left = hold.deadline - ctx.input(|i| i.time);
+        if left > 0.0 {
+            widgets::hold_hint(ctx, &resp, crate::tr!("jam-preview-hold"));
+            ctx.request_repaint_after_secs(left as f32);
+        }
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).button = Some((hold, t.clone())));
     } else {
-        resp.on_hover_text(crate::tr!("jam-preview-hint"));
+        resp.on_hover_text(hint);
     }
 }
 
@@ -291,9 +321,10 @@ impl HookPreview {
             let targets = d.get_temp_mut_or_default::<Targets>(row_id());
             (targets.hovered.take(), targets.button.take())
         });
-        let want = if button.is_some() {
+        self.hold = button.as_ref().map(|(hold, _)| *hold);
+        let want = if let Some((hold, track)) = button {
             self.hover = None;
-            button
+            (ctx.input(|i| i.time) >= hold.deadline).then_some((hold.source, track))
         } else if let Some((id, track)) = hovered.filter(|_| !self.wait_for_release) {
             let now = ctx.input(|i| i.time);
             let (last, since) = self.hover.get_or_insert((id, now));
@@ -400,6 +431,7 @@ mod tests {
         time: f64,
         starts: usize,
         clicks: usize,
+        hint: bool,
         drag: Option<crate::ui::row_drag::RowDrag>,
     }
 
@@ -409,8 +441,12 @@ mod tests {
                 ctx: Context::default(), st: HookPreview::default(),
                 room: Room { active: true, ready: true, hide_explicit: false },
                 track: Track { id: "first".into(), ..Default::default() },
-                time: 0.0, starts: 0, clicks: 0, drag: None,
+                time: 0.0, starts: 0, clicks: 0, hint: false, drag: None,
             };
+            let mut fonts = egui::FontDefinitions::default();
+            let fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+            fonts.families.insert(theme::semibold(12.0).family, fallback);
+            h.ctx.set_fonts(fonts);
             h.frame(vec![]);
             h.frame(vec![]);
             h
@@ -418,7 +454,9 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             let ctx = self.ctx.clone();
+            let focused = events.iter().rev().find_map(|e| match e { Event::WindowFocused(on) => Some(*on), _ => None }).unwrap_or(true);
             let mut raw = RawInput {
+                focused,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
                 time: Some(self.time), events, ..Default::default()
             };
@@ -442,6 +480,7 @@ mod tests {
                     self.st.private = Some(Private { source, id: t.id, title: t.title, handle: None, state: PrivateState::Failed });
                 }
             });
+            self.hint = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == crate::tr!("jam-preview-hold")));
             output.textures_delta.clear();
         }
     }
@@ -544,10 +583,163 @@ mod tests {
     }
 
     #[test]
+    fn repeated_option_and_button_gestures_survive_navigation_focus_and_expiry() {
+        let mut h = Harness::new();
+        h.ctx.set_os(egui::os::OperatingSystem::Mac);
+        let at = pos2(90.0, 26.0);
+        let button = pos2(300.0, 26.0);
+        for cycle in 0..100 {
+            let option = if cycle % 2 == 0 { Key::AltLeft } else { Key::AltRight };
+            h.frame(vec![Event::PointerMoved(at), key(option, true), Event::ModifiersChanged(Modifiers::ALT)]);
+            h.time += 0.3;
+            h.frame(vec![]);
+            assert_eq!(h.starts, 2 * cycle + 1);
+            h.st.private.as_mut().unwrap().state = PrivateState::Finished;
+            h.time += 16.0;
+            h.frame(vec![]);
+            assert_eq!(h.starts, 2 * cycle + 1);
+            h.frame(vec![Event::WindowFocused(false), Event::PointerGone]);
+            h.track.id = format!("page-{cycle}");
+            h.frame(vec![Event::WindowFocused(true), Event::ModifiersChanged(Modifiers::ALT), Event::PointerMoved(at)]);
+            h.time += 1.0;
+            h.frame(vec![]);
+            assert!(h.st.private.is_none());
+            h.frame(vec![key(option, false), Event::ModifiersChanged(Modifiers::NONE)]);
+            h.frame(vec![Event::PointerMoved(button), press(button, true, Modifiers::NONE)]);
+            h.time += 1.6;
+            h.frame(vec![]);
+            h.frame(vec![press(button, false, Modifiers::NONE)]);
+            assert_eq!((h.starts, h.clicks), (2 * cycle + 2, 0));
+        }
+    }
+
+    #[test]
+    fn option_recovers_when_modifier_flags_clear_without_a_matching_key_up() {
+        let mut h = Harness::new();
+        h.ctx.set_os(egui::os::OperatingSystem::Mac);
+        let at = pos2(90.0, 26.0);
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        h.frame(vec![Event::PointerMoved(at), Event::ModifiersChanged(Modifiers::ALT)]);
+        h.time += 0.3;
+        h.frame(vec![]);
+        assert_eq!(h.starts, 1);
+        h.frame(vec![key(Key::SuperLeft, true), Event::ModifiersChanged(cmd | Modifiers::ALT)]);
+        assert!(h.st.private.is_none());
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        // Current flags say Command is up; the separate physical event was lost.
+        for cycle in 0..3 {
+            h.frame(vec![Event::PointerMoved(at), Event::ModifiersChanged(Modifiers::ALT)]);
+            h.time += 0.3;
+            h.frame(vec![]);
+            assert_eq!(h.starts, cycle + 2);
+            h.frame(vec![Event::ModifiersChanged(Modifiers::NONE), Event::PointerGone]);
+        }
+    }
+
+    #[test]
+    fn focus_reset_is_not_an_option_release_and_chords_still_block() {
+        let mut h = Harness::new();
+        let alt = Event::ModifiersChanged(Modifiers::ALT);
+        let up = Event::ModifiersChanged(Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(pos2(90.0, 26.0)), alt.clone()]);
+        h.frame(vec![Event::WindowFocused(false), up.clone(), Event::WindowFocused(true), alt.clone()]);
+        h.time += 2.0;
+        h.frame(vec![]);
+        assert_eq!(h.starts, 0);
+        for extra in [Modifiers::MAC_CMD | Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::CTRL] {
+            h.frame(vec![up.clone(), alt.clone(), Event::ModifiersChanged(Modifiers::ALT | extra), alt.clone()]);
+            h.time += 1.0;
+            h.frame(vec![]);
+            assert_eq!(h.starts, 0);
+        }
+        h.frame(vec![up, alt]);
+        h.time += 0.25;
+        h.frame(vec![]);
+        assert_eq!(h.starts, 1);
+    }
+
+    #[test]
+    fn a_release_and_new_option_in_one_pass_end_the_shortcut_and_reconnect_latches() {
+        let mut h = Harness::new();
+        let alt = Event::ModifiersChanged(Modifiers::ALT);
+        let up = Event::ModifiersChanged(Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(pos2(90.0, 26.0)), alt.clone(), key(Key::ArrowLeft, true), key(Key::ArrowLeft, false)]);
+        h.time += 1.0;
+        h.frame(vec![]);
+        assert_eq!(h.starts, 0);
+        for expected in 1..=2 {
+            h.frame(vec![up.clone(), alt.clone()]);
+            h.time += 0.3;
+            h.frame(vec![]);
+            assert_eq!(h.starts, expected);
+            h.room.ready = false;
+            h.frame(vec![]);
+            h.room.ready = true;
+            h.time += 1.0;
+            h.frame(vec![]);
+            assert!(h.st.private.is_none());
+        }
+    }
+
+    #[test]
+    fn button_requires_an_unbroken_hold_and_release_always_wins() {
+        let at = pos2(300.0, 26.0);
+        for input in [None, Some(Key::Space), Some(Key::Enter)] {
+            let event = |down| input.map_or_else(|| press(at, down, Modifiers::NONE), |k| key(k, down));
+            for ms in [1499, 1500, 1501] {
+                for release in [true, false] {
+                    let mut h = Harness::new();
+                    if input.is_some() {
+                        h.ctx.memory_mut(|m| m.request_focus(Id::unique("listen")));
+                        h.frame(vec![]);
+                    }
+                    h.time = 1.0;
+                    h.frame(vec![Event::PointerMoved(at), event(true)]);
+                    assert!(h.hint && h.starts == 0);
+                    h.time = 1.0 + f64::from(ms) / 1000.0;
+                    h.frame(if release { vec![event(false)] } else { vec![] });
+                    let starts = usize::from(!release && ms >= 1500);
+                    assert_eq!(h.starts, starts, "{input:?} {ms} release={release}");
+                    assert_eq!(h.hint, !release && ms < 1500);
+                    if !release { h.frame(vec![event(false)]); }
+                    h.time += 20.0;
+                    h.frame(vec![]);
+                    assert!(!h.hint && h.st.private.is_none() && h.st.hold.is_none());
+                    assert_eq!((h.starts, h.clicks), (starts, 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_hold_never_starts_late() {
+        let at = pos2(300.0, 26.0);
+        for reason in ["focus", "track", "leave", "rejoin"] {
+            let mut h = Harness::new();
+            h.frame(vec![Event::PointerMoved(at), press(at, true, Modifiers::NONE)]);
+            let mut events = vec![];
+            match reason {
+                "focus" => events.push(Event::WindowFocused(false)),
+                "track" => h.track.id = "another".into(),
+                "leave" => events.extend([Event::PointerGone, Event::PointerMoved(at)]),
+                _ => h.room.ready = false,
+            }
+            h.frame(events);
+            h.room.ready = true;
+            h.time += 2.0;
+            h.frame(vec![Event::WindowFocused(true)]);
+            assert!(!h.hint && h.st.hold.is_none());
+            h.frame(vec![press(at, false, Modifiers::NONE)]);
+            assert_eq!((h.starts, h.clicks), (0, 0), "{reason}");
+        }
+    }
+
+    #[test]
     fn holding_the_button_never_clicks_the_parent_and_leaving_disarms_it() {
         let mut h = Harness::new();
         let at = pos2(300.0, 26.0);
         h.frame(vec![Event::PointerMoved(at), press(at, true, Modifiers::NONE)]);
+        h.time += BUTTON_HOLD;
         h.frame(vec![]);
         assert_eq!(h.starts, 1);
         h.frame(vec![Event::PointerMoved(pos2(120.0, 26.0))]);
@@ -558,7 +750,7 @@ mod tests {
         h.frame(vec![press(at, true, Modifiers::NONE)]);
         h.frame(vec![press(at, false, Modifiers::NONE)]);
         assert!(h.st.private.is_none());
-        assert_eq!((h.starts, h.clicks), (2, 0));
+        assert_eq!((h.starts, h.clicks), (1, 0));
     }
 
     #[test]
@@ -568,14 +760,17 @@ mod tests {
             h.ctx.memory_mut(|m| m.request_focus(Id::unique("listen")));
             h.frame(vec![]);
             h.frame(vec![key(k, true)]);
+            h.time += BUTTON_HOLD;
             h.frame(vec![key(k, true)]);
             assert_eq!(h.starts, 1);
             h.frame(vec![key(k, false)]);
             assert!(h.st.private.is_none());
             h.frame(vec![key(k, true)]);
-            assert_eq!(h.starts, 2);
             h.frame(vec![Event::WindowFocused(false)]);
-            assert!(h.st.private.is_none());
+            h.time += BUTTON_HOLD;
+            h.frame(vec![Event::WindowFocused(true)]);
+            assert_eq!(h.starts, 1);
+            assert!(h.st.private.is_none() && !h.hint);
             assert_eq!(h.clicks, 0);
         }
     }
