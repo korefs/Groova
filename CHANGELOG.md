@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/korefs/Groova/compare/groova-0.7.0...groova-0.7.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **playback:** check cached audio before waiting for Premium status ([4c911d2](https://github.com/korefs/Groova/commit/4c911d25b0283abbf7f57325726cfc953d68f8a4))
+
 ## [0.7.0](https://github.com/korefs/Groova/compare/groova-0.6.0...groova-0.7.0) (2026-12-17)
 
 
