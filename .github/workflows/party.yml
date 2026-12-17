@@ -69,6 +69,10 @@ jobs:
           if ((Get-AuthenticodeSignature "$dir\Groova.exe").Status -ne 'NotSigned') { throw 'Expected an unsigned executable' }
           'Keep this file beside Groova.exe for portable data and in-app updates.' | Set-Content "$dir\portable.txt"
           Compress-Archive $dir "Groova-$env:YTM_VERSION-$env:PLATFORM.zip"
+      - name: Package Microsoft Store MSIX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./windows/store/package.ps1 -Executable "target/$env:TARGET/release/groova.exe" -Version $env:YTM_VERSION -Output "Groova-$env:YTM_VERSION-Store-x64.msix"
       - name: Package macOS without a developer identity
         if: runner.os == 'macOS'
         run: |
@@ -86,6 +90,13 @@ jobs:
           path: Groova-*.zip
           if-no-files-found: error
           compression-level: 0
+      - uses: actions/upload-artifact@v5
+        if: runner.os == 'Windows'
+        with:
+          name: store-msix-x64
+          path: Groova-*-Store-x64.msix
+          if-no-files-found: error
+          compression-level: 0
 
   publish:
     if: inputs.tag != ''
@@ -97,12 +108,12 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           merge-multiple: true
-      - name: Publish portable builds and checksums
+      - name: Publish builds and checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${RELEASE_TAG#groova-}
-          files=(Groova-"$version"-{windows-x64,macos-apple-silicon,macos-intel}.zip)
+          files=(Groova-"$version"-{windows-x64,macos-apple-silicon,macos-intel}.zip "Groova-$version-Store-x64.msix")
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "Groova $version"
