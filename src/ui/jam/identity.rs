@@ -1,0 +1,175 @@
+//! Public room profile and short-lived expressions. Only the local choices are saved.
+use super::{App, Session, cat, dim, divider, my_name, pill, section_label, setting_row, settings_card};
+use crate::jam::{Member, Mood, Profile};
+use crate::theme::{self, icon};
+use crate::ui::widgets::{self, icon_at, text_at};
+use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use std::time::{Duration, Instant};
+
+impl Session {
+    pub(super) fn receive_reaction(&mut self, from: String, mood: Mood) {
+        if self.members.iter().any(|m| m.id == from) {
+            self.moods.insert(from, (mood, Instant::now()));
+        }
+    }
+
+    fn mood(&self, m: &Member) -> Option<Mood> {
+        self.moods.get(&m.id).filter(|(_, at)| at.elapsed() < Duration::from_secs(4)).map(|(mood, _)| *mood)
+    }
+}
+
+pub(super) fn publish(app: &App) {
+    if app.jam.profiles && !app.jam.reconnecting && let Some(conn) = &app.jam.conn {
+        conn.profile(&my_name(app), &app.jam.profile);
+    }
+}
+
+fn field(ui: &mut Ui, value: &mut String, hint: &str, limit: usize) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(210.0), 36.0), Sense::hover());
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
+    let inner = rect.shrink2(vec2(12.0, 4.0));
+    ui.put(inner, egui::TextEdit::singleline(value)
+        .hint_text(RichText::new(hint).color(theme::text_faint()))
+        .font(theme::regular(14.0)).char_limit(limit).frame(egui::Frame::NONE)
+        .align(Align2::LEFT_CENTER).desired_width(inner.width()));
+}
+
+fn choice(ui: &mut Ui, label: &str, selected: bool, side: f32, paint: impl FnOnce(&Ui, Rect)) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let resp = widgets::named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if selected || resp.hovered() {
+        ui.painter().circle_stroke(r.center(), side * 0.5 - 1.0, Stroke::new(1.8, if selected { theme::text() } else { theme::text_dim() }));
+    }
+    widgets::focus_ring(ui, &resp, r, side / 2.0);
+    paint(ui, r.shrink(4.0));
+    resp.clicked()
+}
+
+pub(super) fn editor(ui: &mut Ui, name: &mut String, profile: &mut Profile, account: Option<&str>) {
+    setting_row(ui, crate::tr!("jam-name"), Some(crate::tr!("jam-name-desc")), |ui| {
+        field(ui, name, account.unwrap_or_else(|| crate::tr!("jam-guest")), 32);
+    });
+    divider(ui);
+    setting_row(ui, crate::tr!("jam-status"), Some(crate::tr!("jam-profile-desc")), |ui| {
+        field(ui, &mut profile.status, crate::tr!("jam-status-hint"), 48);
+    });
+    divider(ui);
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        dim(ui, crate::tr!("jam-avatar"));
+        ui.add_space(5.0);
+        let cats = [crate::tr!("jam-cat-black"), crate::tr!("jam-cat-white"), crate::tr!("jam-cat-orange"), crate::tr!("jam-cat-gray")];
+        for (i, label) in cats.into_iter().enumerate() {
+            let sample = Profile { cat: i as u8, color: profile.color, ..Default::default() };
+            if choice(ui, label, profile.cat == i as u8, 48.0, |ui, r| cat::paint(ui, r, &sample, None, false)) {
+                profile.cat = i as u8;
+            }
+        }
+        ui.add_space(10.0);
+        for (i, color) in cat::COLORS.into_iter().enumerate() {
+            let label = crate::tr!("jam-color", number = i + 1);
+            if choice(ui, &label, profile.color == i as u8, 27.0, |ui, r| { ui.painter().circle_filled(r.center(), r.width() / 2.0, color); }) {
+                profile.color = i as u8;
+            }
+        }
+    });
+    ui.add_space(10.0);
+}
+
+fn reactions(ui: &mut Ui, s: &mut Session) {
+    ui.horizontal_wrapped(|ui| {
+        dim(ui, crate::tr!("jam-react"));
+        ui.add_space(6.0);
+        for (mood, label) in [(Mood::Happy, crate::tr!("jam-happy")), (Mood::Love, crate::tr!("jam-love")), (Mood::Wow, crate::tr!("jam-wow"))] {
+            let selected = s.members.iter().find(|m| m.id == s.you).and_then(|m| s.mood(m)) == Some(mood);
+            if choice(ui, label, selected, 42.0, |ui, r| cat::paint(ui, r, &s.profile, Some(mood), false))
+                && let Some(conn) = &s.conn
+            {
+                conn.react(mood);
+            }
+        }
+        ui.add_space(8.0);
+        if widgets::chip(ui, crate::tr!("jam-profile"), s.draft.is_some()).clicked() {
+            s.draft = if s.draft.is_some() { None } else { Some((s.nickname.as_ref().unwrap_or(&s.name).clone(), s.profile.clone())) };
+        }
+    });
+}
+
+pub(super) fn people(app: &mut App, ui: &mut Ui) {
+    let playing = app.playing();
+    let s = &mut app.jam;
+    if !s.welcomed { return; }
+    let ready = !s.reconnecting && !s.waiting_host();
+    let playing = ready && playing;
+    // A paused room otherwise has no reason to repaint when a reaction ends.
+    for (_, at) in s.moods.values() {
+        if let Some(left) = Duration::from_secs(4).checked_sub(at.elapsed()) {
+            ui.ctx().request_repaint_after(left);
+        }
+    }
+    section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = s.members.len())));
+    let mut publish_now = false;
+    settings_card(ui, |ui| {
+        ui.add_space(6.0);
+        if s.profiles && ready {
+            reactions(ui, s);
+            if let Some((name, profile)) = &mut s.draft {
+                editor(ui, name, profile, app.account_name.as_deref());
+                let mut cancel = false;
+                ui.horizontal(|ui| {
+                    publish_now = pill(ui, crate::tr!("ui-done"), Some(icon::CHECK), true).clicked();
+                    cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                });
+                if publish_now && let Some((name, profile)) = s.draft.take() {
+                    s.nickname = Some(name);
+                    s.profile = profile;
+                }
+                if cancel { s.draft = None; }
+            }
+            ui.add_space(8.0);
+            divider(ui);
+        } else if !s.profiles {
+            dim(ui, crate::tr!("jam-profile-legacy"));
+        }
+        for m in &s.members {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+            let y = r.center().y;
+            let avatar = Rect::from_center_size(pos2(r.left() + 21.0, y), vec2(40.0, 40.0));
+            let profile = if !s.profiles && m.id == s.you { &s.profile } else { &m.profile };
+            cat::paint(ui, avatar, profile, s.mood(m), playing);
+            let name = if m.id == s.you { crate::tr!("jam-yourself", name = m.name.as_str()) } else { m.name.clone() };
+            let mut end = r.right() - 4.0;
+            if m.id == s.host {
+                end = ui.painter().text(pos2(end, y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim()).left() - 16.0;
+                icon_at(ui, pos2(end, y), icon::CROWN, 16.0, app.accent);
+            } else if s.is_host() && s.transfer && ready {
+                let mut row = ui.new_child(egui::UiBuilder::new().id_salt(&m.id).max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                let button = widgets::chip(&mut row, crate::tr!("jam-transfer"), false);
+                end = button.rect.left();
+                if button.clicked() { app.dialog = Some(crate::ui::Dialog::TransferJam(m.clone())); }
+            }
+            let x = r.left() + 54.0;
+            let width = (end - x - 12.0).max(0.0);
+            let status = &profile.status;
+            let top = if status.is_empty() { y - 9.0 } else { y - 19.0 };
+            text_at(ui, pos2(x, top), &name, theme::semibold(14.5), theme::text(), width);
+            if !status.is_empty() { text_at(ui, pos2(x, y + 2.0), status, theme::regular(13.0), theme::text_dim(), width); }
+        }
+        ui.add_space(6.0);
+    });
+    if publish_now { publish(app); }
+}
+
+#[test]
+fn expressions_belong_to_members_and_expire() {
+    let m = serde_json::from_str::<Member>(r#"{"id":"a","name":"Alice"}"#).unwrap();
+    assert_eq!(m.profile, Profile::default());
+    let mut session = Session { members: vec![m.clone()], ..Default::default() };
+    session.receive_reaction("other".into(), Mood::Happy);
+    assert!(session.moods.is_empty());
+    session.receive_reaction(m.id.clone(), Mood::Love);
+    assert_eq!(session.mood(&m), Some(Mood::Love));
+    session.moods.get_mut(&m.id).unwrap().1 -= Duration::from_secs(5);
+    assert_eq!(session.mood(&m), None);
+}

@@ -140,7 +140,12 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
     `now`, and the `control`, `queue` and `edit` permissions. `party: true` means the relay
     supports the collaboration extension below, not that editing is enabled. Stay on `v=1`;
     treat missing `party` and `edit` as false when connecting to an older relay.
-  - `members {host, members, edit}` goes out on every join, leave and host change.
+  - `members {host, members, edit}` goes out on every join, leave, host change and profile update.
+  - When `welcome.profiles` is true, listeners may send `profile {name, cat, color, status}`
+    for their own socket (cat 0–3, color 0–7, status up to 48 characters).
+    Profiles are public in this room and resent after reconnect. The relay broadcasts
+    `reaction {from, mood}` for a listener's `reaction {mood}` (happy, love or wow).
+    No profile or reaction is added to the playback checkpoint.
   - `control {on, queue, edit}` tells everyone the effective guest permissions.
   - `state` and `tick` are stamped with `ts` and normally go to everyone except the sender.
     See the P2P-first routing exceptions below.

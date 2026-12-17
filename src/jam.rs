@@ -76,10 +76,24 @@ pub fn normalize_code(code: &str) -> Option<String> {
     (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub cat: u8,
+    pub color: u8,
+    pub status: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mood { Happy, Love, Wow }
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Member {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub profile: Profile,
     #[serde(default)]
     p2p: bool,
     #[serde(default, rename = "p2pFirst")]
@@ -278,8 +292,9 @@ impl Cmd {
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, restore: Option<Box<RoomState>> },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
+    Reaction { from: String, mood: Mood },
     /// What guests may do: control playback, add songs, edit the queue.
     Control { on: bool, queue: bool, edit: bool },
     /// The host's state; `Instant` is when (locally) playback was at `state.pos`.
@@ -407,6 +422,14 @@ impl Jam {
         true
     }
 
+    pub fn profile(&self, name: &str, profile: &Profile) {
+        self.send(serde_json::json!({"t":"profile", "name": name, "cat":profile.cat, "color":profile.color, "status":profile.status}));
+    }
+
+    pub fn react(&self, mood: Mood) {
+        self.send(serde_json::json!({"t":"reaction", "mood":mood}));
+    }
+
     pub fn transfer(&self, to: &str) {
         self.send(serde_json::json!({ "t": "transfer", "to": to }));
     }
@@ -441,6 +464,8 @@ enum In {
         #[serde(default)]
         edit: bool,
         members: Vec<Member>,
+        #[serde(default)]
+        profiles: bool,
         generation: Option<u32>,
         #[serde(default, rename = "p2pFirst")]
         p2p_first: bool,
@@ -450,6 +475,7 @@ enum In {
         tick: Option<Stamped<Tick>>,
         now: i64,
     },
+    Reaction { from: String, mood: Mood },
     Members { host: String, members: Vec<Member>, generation: Option<u32> },
     Control {
         on: bool,
@@ -472,13 +498,13 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first } => {
+            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles } => {
                 let state = match state {
                     Some(s) => Some(Stamped { v: s.v.checked()?, ..s }),
                     None => None,
                 };
                 let tick = tick.filter(|s| s.v.valid());
-                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first }
+                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles }
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ..s }),
             In::Tick(ref s) if !s.v.valid() => return None,
@@ -749,7 +775,7 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first } => {
+                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles } => {
                             // A first guess until the pings answer.
                             self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
@@ -767,7 +793,7 @@ impl Conn {
                             // A guest may be promoted before the first host snapshot.
                             // Never publish that guest's previous, private queue.
                             let empty = you != host && state.is_none();
-                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, restore });
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, profiles, restore });
                             if empty {
                                 self.emit(Event::State(RoomState::default(), Instant::now()));
                             }
@@ -781,6 +807,7 @@ impl Conn {
                                 self.emit(Event::Tick(t.v, at));
                             }
                         }
+                        In::Reaction { from, mood } => self.emit(Event::Reaction { from, mood }),
                         In::Members { host, members, generation } => {
                             let refresh = direct.members(&host, &members, generation);
                             self.emit(Event::Members { host, members });

@@ -1814,6 +1814,7 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
+        app.jam.profile = get("jam_profile").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         app.jam_server = jam::ServerSetting::load(get("jam_server"));
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
@@ -3224,6 +3225,7 @@ impl App {
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
+        if let Ok(profile) = serde_json::to_string(&self.jam.profile) { storage.set_string("jam_profile", profile); }
         storage.set_string("jam_server", self.jam_server.saved.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),

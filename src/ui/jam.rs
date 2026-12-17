@@ -5,20 +5,21 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
+use egui::{RichText, Sense, Ui, vec2};
 
 use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
 use super::queue::Entry;
-use super::widgets::{icon_at, pill};
+use super::widgets::pill;
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
-use crate::jam::{Cmd, Edit, Event, GuestCap, Jam, Member, QueueEntry, RoomState, Tick};
+use crate::jam::{ActivityKind as Activity, Cmd, Edit, Event, GuestCap, Jam, Member, Mood, Profile, QueueEntry, RoomState, Tick};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
 mod activity;
+mod cat;
 mod collaboration;
-use crate::jam::ActivityKind as Activity;
+mod identity;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
 /// Guests further than this from the host jump to where the host is.
@@ -95,6 +96,10 @@ pub struct Session {
     guest_waiting: GuestCap,
     members: Vec<Member>,
     feed: activity::Feed,
+    pub profile: Profile,
+    profiles: bool,
+    draft: Option<(String, Profile)>,
+    moods: std::collections::HashMap<String, (Mood, Instant)>,
     /// Host: how the queue is kept in order.
     pub order: Order,
     /// Host: the latest Play next, which By listener leaves next.
@@ -103,6 +108,8 @@ pub struct Session {
     code_input: String,
     /// The name others see (saved); empty: the account's name.
     pub name: String,
+    /// A nickname edited in the room overrides the saved default until we leave.
+    nickname: Option<String>,
     direct: usize,
     error: Option<String>,
 
@@ -223,7 +230,7 @@ impl Session {
 }
 
 fn my_name(app: &App) -> String {
-    [Some(app.jam.name.clone()), app.account_name.clone()]
+    [Some(app.jam.nickname.as_ref().unwrap_or(&app.jam.name).clone()), app.account_name.clone()]
         .into_iter()
         .flatten()
         .map(|n| n.trim().to_owned())
@@ -235,7 +242,8 @@ fn my_name(app: &App) -> String {
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
-    app.jam = Session { created, code_input, name, queue: true, load_ms: 800, ..Default::default() };
+    let profile = std::mem::take(&mut app.jam.profile);
+    app.jam = Session { created, code_input, name, profile, queue: true, load_ms: 800, ..Default::default() };
 }
 
 pub fn start(app: &mut App) {
@@ -435,7 +443,9 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, restore } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, restore } => {
+            s.profiles = profiles;
+            s.moods.clear();
             s.transfer = transfer;
             s.p2p_first = p2p_first;
             s.party = party;
@@ -471,8 +481,11 @@ fn on_event(app: &mut App, e: Event) {
                 }
                 app.toast(crate::tr!("jam-joined"));
             }
+            identity::publish(app);
         }
+        Event::Reaction { from, mood } => s.receive_reaction(from, mood),
         Event::Members { host, members } => {
+            s.moods.retain(|id, _| members.iter().any(|m| &m.id == id));
             let promoted = s.you != s.host && host == s.you;
             let changed = s.host != host;
             s.feed.members(&s.members, &members, changed.then_some(&host));
@@ -1276,22 +1289,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
     dim(ui, crate::tr!("jam-intro"));
     section_label(ui, crate::tr!("jam-start"), None);
     settings_card(ui, |ui| {
-        let hint = app.account_name.clone().unwrap_or_else(|| crate::tr!("jam-guest").to_owned());
-        setting_row(ui, crate::tr!("jam-name"), Some(crate::tr!("jam-name-desc")), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::hover());
-            ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
-            let inner = rect.shrink2(vec2(12.0, 4.0));
-            ui.put(
-                inner,
-                egui::TextEdit::singleline(&mut app.jam.name)
-                    .hint_text(RichText::new(hint).color(theme::text_faint()))
-                    .font(theme::regular(14.0))
-                    .char_limit(32)
-                    .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .desired_width(inner.width()),
-            );
-        });
+        identity::editor(ui, &mut app.jam.name, &mut app.jam.profile, app.account_name.as_deref());
         divider(ui);
         super::pages::jam_server(app, ui);
         divider(ui);
@@ -1444,31 +1442,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         });
     });
 
-    let n = app.jam.members.len();
-    section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
-    settings_card(ui, |ui| {
-        ui.add_space(6.0);
-        for m in &app.jam.members {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-            let is_host = m.id == app.jam.host;
-            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
-            let name = if m.id == app.jam.you { crate::tr!("jam-yourself", name = m.name.as_str()) } else { m.name.clone() };
-            let mut end = rect.right() - 4.0;
-            if is_host {
-                end = ui.painter().text(pos2(end, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim()).left();
-            } else if host && app.jam.transfer && status.is_none() {
-                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                let button = super::widgets::chip(&mut row, crate::tr!("jam-transfer"), false);
-                end = button.rect.left();
-                if button.clicked() {
-                    app.dialog = Some(super::Dialog::TransferJam(m.clone()));
-                }
-            }
-            let start = pos2(rect.left() + 34.0, rect.center().y - 9.0);
-            super::widgets::text_at(ui, start, &name, theme::semibold(14.5), theme::text(), (end - start.x - 8.0).max(0.0));
-        }
-        ui.add_space(6.0);
-    });
+    identity::people(app, ui);
     app.jam.feed.show(ui);
 }
 
