@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <a href="https://groova.cc/">Download Groova</a> ·
-  <a href="https://groova.cc/en/#video">Watch the demo</a> ·
+  <a href="https://groova.cc/" target="_blank">Download Groova</a> ·
+  <a href="https://groova.cc/#video" target="_blank">Watch the demo</a> ·
   <a href="https://github.com/korefs/Groova/releases">Releases</a> ·
   <a href="server/README.md">Host a relay</a>
 </p>
 
 <p align="center">
-  <a href="https://groova.cc/music/groova.mp4">
+  <a href="https://groova.cc/#video" target="_blank">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/groova-still.webp">
       <img src="docs/readme/groova.webp" width="900" alt="Watch the 32-second Groova intro: start a room, listen in sync, and share a queue">
