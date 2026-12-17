@@ -28,7 +28,7 @@
 
 1. Open **Listen together**, start a room, and share the invitation link or six-character code.
 2. Friends open the invitation, choose **Open in Groova**, then click **Join**. Each listener streams from YouTube Music with their own account.
-3. Choose who can add songs, edit the shared queue, or control playback. You can hand the room to another listener without sharing your private queue.
+3. Guests can control playback, edit the shared queue, and add unlimited songs by default. You can change these permissions, set a per-guest limit, or hand the room to another listener without sharing your private queue.
 
 The room queue is temporary. Replacing it with an album or playlist never changes a saved playlist. After 15 minutes without guests, the room closes and local playback continues.
 

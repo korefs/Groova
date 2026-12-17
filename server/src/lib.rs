@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use worker::*;
 
@@ -99,6 +100,21 @@ struct Meta {
     last_report: Option<f64>,
     #[serde(default)]
     reservations: Vec<Reservation>,
+    /// A process restart can drop every socket without calling leave(). Keep
+    /// only what we need to recognize returning listeners, never their names.
+    #[serde(default)]
+    connected: Vec<ResumeSeat>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ResumeSeat {
+    id: String,
+    joined: u32,
+    token_hash: String,
+}
+
+fn resume_hash(token: &str) -> String {
+    format!("sha256:{:x}", Sha256::digest(token.as_bytes()))
 }
 
 /// Private, short-lived credentials. Never include these in public_member or URLs.
@@ -113,6 +129,31 @@ struct Reservation {
 impl Meta {
     fn waiting_host(&self) -> Option<&Reservation> {
         self.reservations.iter().find(|r| r.id == self.host)
+    }
+
+    /// Updated with the existing membership write, not on playback ticks.
+    fn checkpoint_members<'a>(&mut self, members: impl Iterator<Item = &'a Member>) {
+        self.connected = members.filter_map(Member::resume_seat).collect();
+    }
+
+    fn reserve(&mut self, seat: ResumeSeat, until: f64) {
+        if self.reservations.len() >= MAX_MEMBERS {
+            // Bound churn without ever evicting the host's reservation.
+            if let Some(i) = self.reservations.iter().position(|r| r.id != self.host) {
+                self.reservations.remove(i);
+            }
+        }
+        self.reservations.push(Reservation { id: seat.id, joined: seat.joined, token: seat.token_hash, until });
+    }
+
+    fn take_reservation(&mut self, token: &str) -> Option<(String, u32)> {
+        let hash = resume_hash(token);
+        // Pre-upgrade reservations contain a UUID. A stored hash is never a credential.
+        let i = self.reservations.iter().position(|r| {
+            if r.token.starts_with("sha256:") { r.token == hash } else { r.token == token }
+        })?;
+        let r = self.reservations.swap_remove(i);
+        Some((r.id, r.joined))
     }
 
     fn solo_expired(&self, now: f64) -> bool {
@@ -134,6 +175,12 @@ impl Meta {
             });
             if now >= *since + GRACE_MS as f64 {
                 return true;
+            }
+            // On a restart, restore the same grace period as a dropped socket.
+            // Drain once: retries must not restart the clock or revive an old token.
+            let until = *since + RESUME_MS as f64;
+            for seat in std::mem::take(&mut self.connected) {
+                self.reserve(seat, until);
             }
         } else {
             self.last_occupied = Some(now);
@@ -171,6 +218,17 @@ impl Meta {
             }
         }
         false
+    }
+
+    fn admit(&mut self, me: &Member, resumed: bool, others: usize, now: f64) {
+        if resumed && me.id == self.host {
+            // Same leader, new transport: keep permissions but invalidate in-flight commands.
+            self.generation += 1;
+        } else if others == 0 && self.waiting_host().is_none() {
+            self.set_host(&me.id);
+        }
+        self.observe(others + 1, now);
+        self.last_report = Some(now);
     }
 
     fn set_host(&mut self, id: &str) {
@@ -237,6 +295,11 @@ struct Member {
 }
 
 impl Member {
+    fn resume_seat(&self) -> Option<ResumeSeat> {
+        let token = self.resume_token.as_deref()?;
+        Some(ResumeSeat { id: self.id.clone(), joined: self.joined, token_hash: resume_hash(token) })
+    }
+
     async fn save_tick(&mut self, storage: &Storage) -> Result<()> {
         if !self.tick_saved {
             if let Some(tick) = &self.tick {
@@ -281,19 +344,26 @@ impl DurableObject for Room {
         let mut members = self.members(None);
         let resume = param("resume").as_deref() == Some("1");
         let credential = req.headers().get("X-Jam-Resume")?;
-        let mut lost_sockets = false;
-        let mut meta = match storage.get::<Meta>("meta").await? {
+        let mut old = storage.get::<Meta>("meta").await?;
+        let lost_sockets = members.is_empty() && old.as_ref().is_some_and(|m| m.empty_since.is_none());
+        let expired = old.as_mut().is_some_and(|m| m.observe(members.len(), now));
+        let mut meta = match old {
             old if create.as_deref() == Some("1") => {
-                if !members.is_empty() || old.as_ref().and_then(Meta::waiting_host).is_some_and(|r| r.until > now) {
+                if !members.is_empty() {
+                    return self.reject(pair, "taken", "that room code is in use");
+                }
+                if let Some(m) = old.filter(|m| !expired && m.waiting_host().is_some_and(|r| r.until > now)) {
+                    if lost_sockets {
+                        self.save_empty(&m, now).await?;
+                    }
                     return self.reject(pair, "taken", "that room code is in use");
                 }
                 // Nobody is here, so whatever an abandoned room left behind can go.
                 storage.delete_all().await?;
                 Meta { incarnation: new_token()?, ..Default::default() }
             }
-            Some(mut m) => {
-                lost_sockets = members.is_empty() && m.empty_since.is_none();
-                if m.observe(members.len(), now) {
+            Some(m) => {
+                if expired {
                     // A request can beat a delayed alarm after downtime.
                     if m.solo_expired(now) {
                         self.end(true).await?;
@@ -314,9 +384,8 @@ impl DurableObject for Room {
         // A half-open socket may still be here when its owner reconnects.
         let mut identity = None;
         if let Some(token) = credential {
-            if let Some(i) = meta.reservations.iter().position(|r| r.token == token) {
-                let r = meta.reservations.swap_remove(i);
-                identity = Some((r.id, r.joined));
+            if let Some(seat) = meta.take_reservation(&token) {
+                identity = Some(seat);
             } else if let Some(i) = members.iter().position(|(_, m)| m.resume_token.as_ref() == Some(&token)) {
                 let (old, mut m) = members.remove(i);
                 m.gone = true;
@@ -326,10 +395,7 @@ impl DurableObject for Room {
                 identity = Some((m.id, m.joined));
             } else {
                 if lost_sockets {
-                    // Even an invalid resume must pin the recovered grace period.
-                    storage.put("meta", &meta).await?;
-                    storage.set_alarm(meta.alarm_delay(now)).await?;
-                    self.report("leave", 0).await;
+                    self.save_empty(&meta, now).await?;
                 }
                 return self.reject(pair, "expired", "session expired");
             }
@@ -355,14 +421,8 @@ impl DurableObject for Room {
             gone: false,
             tick: None,
         };
-        if resumed && me.id == meta.host {
-            // Same leader, new transport: keep permissions but invalidate in-flight commands.
-            meta.generation += 1;
-        } else if members.is_empty() && meta.waiting_host().is_none() {
-            meta.set_host(&me.id);
-        }
-        meta.observe(members.len() + 1, now);
-        meta.last_report = Some(now);
+        meta.checkpoint_members(members.iter().map(|(_, m)| m).chain([&me]));
+        meta.admit(&me, resumed, members.len(), now);
         storage.put("meta", &meta).await?;
         storage.set_alarm(meta.alarm_delay(now)).await?;
 
@@ -621,6 +681,16 @@ impl DurableObject for Room {
 }
 
 impl Room {
+    /// A rejected handshake can be the first event after a restart. Pin the
+    /// empty-room and host deadlines even though no member joined.
+    async fn save_empty(&self, meta: &Meta, now: f64) -> Result<()> {
+        let storage = self.state.storage();
+        storage.put("meta", meta).await?;
+        storage.set_alarm(meta.alarm_delay(now)).await?;
+        self.report("leave", 0).await;
+        Ok(())
+    }
+
     async fn end(&self, solo: bool) -> Result<()> {
         let storage = self.state.storage();
         storage.delete_alarm().await?;
@@ -712,14 +782,9 @@ impl Room {
         let now = now();
         let first = rest.first().map(|(_, m)| m.id.as_str());
         meta.expire(now, first);
-        if let Some(token) = me.resume_token.filter(|_| dropped) {
-            if meta.reservations.len() >= MAX_MEMBERS {
-                // Bound churn without ever evicting the host's reservation.
-                if let Some(i) = meta.reservations.iter().position(|r| r.id != meta.host) {
-                    meta.reservations.remove(i);
-                }
-            }
-            meta.reservations.push(Reservation { id: me.id.clone(), joined: me.joined, token, until: now + RESUME_MS as f64 });
+        meta.checkpoint_members(rest.iter().map(|(_, m)| m));
+        if let Some(seat) = me.resume_seat().filter(|_| dropped) {
+            meta.reserve(seat, now + RESUME_MS as f64);
         } else if meta.host == me.id {
             if let Some(first) = first {
                 meta.set_host(first);
@@ -1305,6 +1370,105 @@ mod tests {
         assert_eq!(meta.alarm_delay(checkpoint), GRACE_MS);
         assert!(!meta.observe(0, expired - 1.0));
         assert!(meta.observe(0, expired));
+    }
+
+    fn listener(id: &str, joined: u32) -> Member {
+        serde_json::from_value(json!({
+            "id": id, "name": "Private name", "joined": joined, "resume_token": format!("secret-{id}"),
+            "tokens": 1.0, "last": 0.0
+        })).unwrap()
+    }
+
+    #[test]
+    fn last_guest_back_first_cannot_take_the_host_after_a_restart() {
+        let mut meta = Meta::default();
+        let (host, early, late) = (listener("a", 1), listener("b", 2), listener("c", 3));
+        meta.set_host(&host.id);
+        meta.set_control(true, Some(true), true);
+        meta.observe(3, 100.0);
+        meta.checkpoint_members([&host, &early, &late].into_iter());
+        let stored = serde_json::to_string(&meta).unwrap();
+        assert!(!stored.contains("secret-") && !stored.contains("Private name"));
+
+        let mut meta: Meta = serde_json::from_str(&stored).unwrap();
+        assert!(!meta.observe(0, 200.0));
+        assert_eq!(meta.alarm_delay(200.0), RESUME_MS);
+        assert!(meta.take_reservation(&resume_hash("secret-a")).is_none());
+        for (others, member) in [&late, &early, &host].into_iter().enumerate() {
+            let token = member.resume_token.as_deref().unwrap();
+            assert_eq!(meta.take_reservation(token), Some((member.id.clone(), member.joined)));
+            assert!(meta.take_reservation(token).is_none());
+            meta.admit(member, true, others, 300.0);
+            assert_eq!(meta.host, host.id);
+            assert!(meta.edit);
+        }
+        assert_eq!(meta.generation, 2);
+        assert!(meta.waiting_host().is_none());
+    }
+
+    #[test]
+    fn a_restart_preserves_the_original_order_and_only_one_host_deadline() {
+        let mut meta = Meta::default();
+        meta.set_host("a");
+        meta.observe(3, 100.0);
+        meta.checkpoint_members([listener("a", 1), listener("b", 2), listener("c", 3)].iter());
+        assert!(!meta.observe(0, 200.0));
+        let deadline = 200.0 + RESUME_MS as f64;
+        assert!(!meta.observe(0, deadline - 1.0));
+        assert_eq!(meta.alarm_delay(deadline - 1.0), 1);
+        let mut returned = [meta.take_reservation("secret-c").unwrap(), meta.take_reservation("secret-b").unwrap()];
+        returned.sort_by_key(|(_, joined)| *joined);
+        let first = Some(returned[0].0.as_str());
+        assert!(!meta.expire(deadline - 1.0, first));
+        assert!(meta.expire(deadline, first));
+        assert_eq!(meta.host, "b");
+        assert!(meta.take_reservation("secret-a").is_none());
+    }
+
+    #[test]
+    fn a_restart_respects_a_transfer_and_the_last_possible_disconnect_time() {
+        let mut meta = Meta::default();
+        let (creator, guest) = (listener("a", 1), listener("b", 2));
+        meta.set_host(&creator.id);
+        meta.observe(2, 100.0);
+        meta.checkpoint_members([&creator, &guest].into_iter());
+        meta.set_host(&guest.id);
+
+        // The relay missed a checkpoint. Only the remainder of the grace period applies.
+        let deadline = 100.0 + (CHECKPOINT_MS + RESUME_MS) as f64;
+        assert!(!meta.observe(0, deadline - 1.0));
+        assert_eq!(meta.waiting_host().unwrap().id, guest.id);
+        assert_eq!(meta.alarm_delay(deadline - 1.0), 1);
+        assert!(!meta.expire(deadline, None));
+        assert!(meta.take_reservation("secret-b").is_none());
+    }
+
+    #[test]
+    fn a_restart_cannot_revive_a_replaced_or_departed_listener() {
+        let mut meta = Meta::default();
+        let mut host = listener("a", 1);
+        let mut legacy = listener("c", 3);
+        legacy.resume_token = None;
+        meta.set_host(&host.id);
+        meta.checkpoint_members([&host, &listener("b", 2), &legacy].into_iter());
+        host.resume_token = Some("rotated".into());
+        meta.checkpoint_members([&host, &legacy].into_iter());
+        assert!(!meta.observe(0, 200.0));
+        assert_eq!(meta.reservations.len(), 1);
+        assert!(meta.take_reservation("secret-a").is_none());
+        assert!(meta.take_reservation("secret-b").is_none());
+        assert_eq!(meta.take_reservation("rotated"), Some(("a".into(), 1)));
+    }
+
+    #[test]
+    fn a_reservation_from_before_the_upgrade_still_works_once() {
+        let mut meta: Meta = serde_json::from_value(json!({
+            "host":"a", "control":false, "seq":1,
+            "reservations":[{"id":"a", "joined":1, "token":"legacy", "until":1000.0}]
+        })).unwrap();
+        assert!(!meta.observe(0, 500.0));
+        assert_eq!(meta.take_reservation("legacy"), Some(("a".into(), 1)));
+        assert!(meta.take_reservation("legacy").is_none());
     }
 
     #[test]

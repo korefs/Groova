@@ -44,10 +44,11 @@ worker-build --release
   alarms in `/state/jam-room`; cumulative counts are separate in `/state/jam-stats`.
   Back up the entire state directory with the service stopped, not just individual
   SQLite files. Do not serve or commit these files. Socket connections are not durable.
-- The first listener to rejoin an empty room gets its shared queue paused at the last
-  saved position. A reconnecting leader keeps the full local queue. After five minutes
-  empty, the relay deletes the room data, not the aggregate statistics. Explicitly
-  ending a room deletes it immediately. SQLite may retain empty database headers.
+- If no host is reserved, the first listener to rejoin an empty room takes over with
+  the shared queue paused at the last saved position. A host who reconnects within
+  the 15-second window keeps the full local queue. After five minutes empty, the relay
+  deletes the room data, not the aggregate statistics. Explicitly ending a room
+  deletes it immediately. SQLite may retain empty database headers.
 - Check `https://jam-2.axurion.co/` for `Groova jam server`, then run
   `JAM_URL=wss://jam-2.axurion.co cargo run --locked --manifest-path smoke/Cargo.toml`.
   This creates temporary test rooms. Use local tests for exact statistics.
@@ -98,10 +99,10 @@ YTM_DATA_DIR="$PWD/target/jam-host" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_H
 YTM_DATA_DIR="$PWD/target/jam-guest" YTM_JAM_SERVER=ws://127.0.0.1:8787 YTM_JAM_JOIN=ABC234 cargo run --locked
 ```
 
-On the host, enable **Guests can edit the jam’s queue**. On the guest, open a playlist
-or album, choose **Set jam playlist** and confirm. Only the resolved songs are shared;
-the source list is not modified. Ordinary song requests still have the per-guest limit,
-but a shared playlist is the room's base queue, not a series of individual requests.
+New desktop jams allow guest playback control and queue editing, with **Unlimited**
+songs per guest. On the guest, open a playlist or album, choose **Set jam playlist**
+and confirm. Only the resolved songs are shared; the source list is not modified.
+If the host sets a per-guest limit, it applies to individual requests, not shared playlists.
 Existing relays without `party` continue to offer the original controls.
 
 ## Metrics
@@ -125,7 +126,7 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
 - **Codes** are 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Input is case-insensitive.
   Anything else gets HTTP 400.
 - **Connect** with `GET /jam/{CODE}?create=1|0&name=<name>&v=1` as a WebSocket.
-  - `create=1` makes you host. If the room has members, you get `taken`.
+  - `create=1` makes you host. If the room has members or a reserved host, you get `taken`.
   - `create=0` joins. If the room doesn't exist, you get `not_found`. If you join an
     emptied room during its 5-minute grace period, you become host unless the previous
     host's 15-second reconnection window is still open.
@@ -149,10 +150,12 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
 - **Client to server**:
   - `ping {c}` is for clock sync.
   - Only the host can send `state`, `tick`, `control`, `reject`, `transfer` and `end`. Anyone else gets `denied`.
-  - `control {on, queue?, edit?}` sets guest playback control (default off), adding songs
-    (default on) and collaborative editing (default off). Omitting `queue` keeps its previous
-    setting. Editing requires an explicit `edit: true` and both other permissions on. Turning
-    either off, omitting `edit` or changing hosts (including after an empty room) clears it.
+  - `control {on, queue?, edit?}` sets guest playback control, adding songs and queue editing.
+    The relay initially allows only adding songs. On creation, the desktop host explicitly
+    enables playback control and, if `party` is supported, editing. Reconnecting does not
+    reset the host's choices. Omitting `queue` keeps its previous setting. Editing requires
+    an explicit `edit: true` and both other permissions on. Turning either off, omitting
+    `edit` or changing hosts (including after an empty room) clears it.
   - `req {cmd}` requests a change. `add` and `next` require `queue`; `toggle`, `skip`,
     `prev`, `seek` and `jump` require playback control. See below for additional commands.
   - `bye` leaves the room.
@@ -182,6 +185,11 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
   During that time `host` is absent from `members`. A returning host keeps permissions.
   On timeout, the earliest remaining member takes over. Legacy hosts and explicit `bye`
   skip the wait. `end` still closes the room for everyone.
+- If a restart drops all sockets without close events, the relay uses the same 15-second
+  window, starting at the recovered empty-room timestamp. It checkpoints each resumable
+  member's ID, original join position and a hash of the current token on membership changes.
+  The first guest back does not take over while the host's spot is reserved. Repeated
+  attempts do not extend the window or the room's existing expiration deadlines.
 - The current host can send `{"t":"transfer","to":"<memberId>"}`. The new host owns
   the published queue window, not any unpublished tracks. Editing must be enabled again.
   `welcome` and `members` include a `generation` counter. It changes on transfer,
