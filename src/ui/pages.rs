@@ -769,6 +769,23 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
+    if crate::preset::active().app.compact_dial {
+        let (width, rows) = dial_grid(ui.available_width(), cards.len());
+        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), width, DIAL_GAP, |ui| {
+            ui.spacing_mut().item_spacing.x = DIAL_GAP;
+            for (col, stack) in cards.chunks(rows).enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = DIAL_GAP;
+                    for (row, c) in stack.iter().enumerate() {
+                        let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+                        arrive::item(ui, g, 1 + col * rows + row, 6.0, |ui| widgets::dial_tile(ui, c, width, is_liked, acts));
+                    }
+                });
+            }
+        });
+        return;
+    }
     if !speed_dial_wide(cards, widescreen) {
         let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
         h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
@@ -808,6 +825,14 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
             });
         }
     });
+}
+
+const DIAL_GAP: f32 = 8.0;
+
+fn dial_grid(available: f32, count: usize) -> (f32, usize) {
+    let columns = widgets::shelf_visible(available, 176.0, DIAL_GAP).min(4);
+    let width = (available + DIAL_GAP) / columns as f32 - DIAL_GAP;
+    (width, if count > columns { 2 } else { 1 })
 }
 
 /// The speed dial's rows: two, its columns of two cards (the last alone when the cards are
@@ -3831,7 +3856,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
-            toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
+            let mut centered = app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty());
+            if toggle(ui, &mut centered, tr!("settings-centered-search-bar")).changed() {
+                app.centered_search_bar = Some(centered);
+            }
         });
         if crate::backdrop::supported() {
             divider(ui);
@@ -6091,6 +6119,14 @@ mod eq_preset_tests {
 #[cfg(test)]
 mod speed_dial_tests {
     use super::{CARD, CARD_WIDE, Card, Target, Track, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+
+    #[test]
+    fn compact_dial_fits_whole_columns_and_uses_a_second_row_only_when_needed() {
+        assert_eq!(super::dial_grid(800.0, 8), (194.0, 2));
+        assert_eq!(super::dial_grid(800.0, 4), (194.0, 1));
+        assert_eq!(super::dial_grid(420.0, 5), (206.0, 2));
+        assert_eq!(super::dial_grid(170.0, 3), (170.0, 2));
+    }
 
     fn item(video: bool) -> Card {
         Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }

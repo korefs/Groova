@@ -66,6 +66,15 @@ fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, color: Color32)
     smooth_vgradient(painter, rect.with_min_y(from), color, Color32::TRANSPARENT);
 }
 
+/// A tint sampled from the art, fading to the pane's own fill below the first shelf.
+pub fn pane_wash(ui: &Ui, rect: Rect, tint: Color32) {
+    let h = rect.height().clamp(1.0, 360.0);
+    let ramp = ramp_texture(ui.ctx());
+    let uv = Rect::from_x_y_ranges(0.75..=0.75, 0.25..=0.75);
+    let band = rect.with_max_y(rect.top() + h);
+    ui.painter().add(egui::epaint::RectShape::filled(band, theme::panel_radius(), theme::with_alpha(tint, 0.31)).with_texture(ramp.id(), uv));
+}
+
 /// A darkening over a picture drawn by `widgets::paint_remote`: black at alpha `top` down to
 /// where `ys` starts, fading to `bottom` where it ends, and `bottom` on down. It's drawn in
 /// one piece the way the picture was (corners rounded by `cr`, or a squircle of `radius`), so
@@ -1269,7 +1278,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             reserve,
             (narrowest, sl.max_px),
             tb.capsule_px,
-            app.centered_search_bar,
+            app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty()),
         );
         if lead > 0.0 {
             ui.add_space(lead);
@@ -2078,13 +2087,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Progress line along the top edge; thickens with a knob on hover.
     let above = look.chrome.progress_at == crate::preset::ProgressAt::AboveTransport;
-    // Over the transport, as wide as a third of the bar.
-    let track_rect = if above { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
+    // A compact window needs all its width for the buttons: use the usual bottom edge.
+    let below = chrome.progress_at == crate::preset::ProgressAt::BelowTransport && full.width() >= 900.0 && full.height() >= 80.0;
+    let at_bottom = at_bottom || (chrome.progress_at == crate::preset::ProgressAt::BelowTransport && !below);
+    let centered = above || below;
+    // Over or under the transport, as wide as a third of the bar.
+    let track_rect = if centered { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
     // The time sits over the line, the line coming down to make room.
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
-    let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
+    let edge_y = if below { track_rect.bottom() - 21.0 } else if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
     // The bar's clip would cut a target centred on a line along its edge: those grow inward.
-    let bar_hit = if above {
+    let bar_hit = if centered {
         Rect::from_min_size(pos2(track_rect.left(), edge_y - 6.0), vec2(track_rect.width(), 14.0))
     } else if at_bottom {
         Rect::from_min_max(pos2(track_rect.left(), full.bottom() - 14.0), pos2(track_rect.right(), full.bottom()))
@@ -2114,11 +2127,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // YouTube's "Most replayed" graph, risen over a line along the top edge with Alt held over
     // the bar. Shown, it's part of the strip above the line: pointed at, it stays up, and a
     // click on it seeks there.
-    let heat = (!above && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
+    let heat = (!centered && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
     let heat_id = ui.scope_id().with("heat-shown");
     let heat_was = if heat.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP.max(HEAT_H * heat_was)), pos2(track_rect.right(), edge_y));
-    let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
+    let lip_resp = (!centered && !at_bottom && total > 0.0).then(|| {
         let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
         // Kept above what can be over the page there, or it would take the press: now playing
         // (the bar has a layer of its own over it then, kept above the sheet), or the narrow
@@ -2282,7 +2295,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // progress line still shows it on hover). The title shortens to keep clear on the left.
     let time_c = [theme::with_alpha(theme::text_dim(), chrome.time_alpha), theme::text()];
     let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), theme::weighted(chrome.time_weight, 13.0), time_c[0]);
-    let time_g = (total > 0.0).then(|| time_galley(pos, app.time_left));
+    let time_g = (!below && total > 0.0).then(|| time_galley(pos, app.time_left));
     // Room for the widest it gets, all the time left from the start, so neither a click on
     // the time nor its counting down folds it away or moves it.
     let time_w = time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x);
@@ -2619,7 +2632,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let accent = app.accent_color();
     // Active dots stay inside a short bar, clear of a progress line along its bottom.
     let dot_floor = full.bottom() - 5.0 - if at_bottom { progress_px } else { 0.0 };
-    let center = pos2(if song_middle { left_transport_x(fold) } else { mid + shift }, cy) + vec2(0.0, if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
+    let center = pos2(if song_middle { left_transport_x(fold) } else { mid + shift }, cy) + vec2(0.0, if below { -13.0 } else if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
         let r = transport_button(center, dx, size, spread);
         let size = size * spread[1];
@@ -2701,6 +2714,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if presp.clicked() {
         app.toggle();
+    }
+    if below && total > 0.0 {
+        let font = theme::weighted(chrome.time_weight, 12.0);
+        let y = line.center().y;
+        widgets::time_at(ui, pos2(line.left() - 9.0, y), Align2::RIGHT_CENTER, &fmt_time(pos as u32), font.clone(), time_c[0]);
+        let end = widgets::time_galley(ui, &super::fmt_end(pos, total, app.time_left), font, time_c[0]);
+        let at = pos2(line.right() + 9.0, y - end.size().y / 2.0);
+        widgets::time_toggle(ui, Rect::from_min_size(at, end.size()).expand(3.0), at, end, time_c, &mut app.time_left);
     }
     if time_under
         && let Some(g) = time_g.clone()
@@ -3036,6 +3057,25 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
         ui.add_space(b.bottom() + 8.0 - top);
     }
     let q = &app.look().app;
+    if q.queue_look.artwork && !app.queue.sel.on
+        && let Some(t) = app.current()
+        && !t.thumbs.is_empty()
+    {
+        // Leave the controls and at least three tracks visible in short windows.
+        let side = ui.available_width().min(ui.available_height() - 328.0);
+        if side >= 148.0 {
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), side + 72.0), Sense::click());
+            let cover = Rect::from_center_size(pos2(r.center().x, r.top() + side / 2.0), Vec2::splat(side));
+            let resp = named(resp, crate::tr!("ui-now-playing")).on_hover_cursor(egui::CursorIcon::PointingHand);
+            paint_cover(ui, cover, &t.thumbs, theme::card_radius(), 1.0);
+            widgets::focus_ring(ui, &resp, cover, theme::card_radius());
+            text_at(ui, r.left_bottom() - vec2(0.0, 61.0), &t.title, theme::bold(23.0), theme::text(), r.width());
+            text_at(ui, r.left_bottom() - vec2(0.0, 31.0), &t.artist_line(), theme::regular(15.0), theme::text_dim(), r.width());
+            if resp.clicked() {
+                app.actions.push(Action::OpenNowPlaying(true));
+            }
+        }
+    }
     // The card is dark in light mode too: what's on it stays white.
     let mut white_on_card = false;
     if q.queue_card

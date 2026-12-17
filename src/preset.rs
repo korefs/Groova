@@ -1095,6 +1095,8 @@ pub enum ProgressAt {
     Bottom,
     /// Centred above the transport.
     AboveTransport,
+    /// A short seek bar flanked by times, below the centered controls.
+    BelowTransport,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Deserialize)]
@@ -1419,6 +1421,10 @@ pub struct AppStyle {
     pub accent_controls: bool,
     /// Pages sit on a layered sheet over the background: its white alpha and top-left radius.
     pub sheet: Option<[f32; 2]>,
+    /// Separate, rounded panes under one full-width search row. Empty: inline search.
+    pub pane_color: String,
+    /// Short, horizontal cards in Home's speed dial.
+    pub compact_dial: bool,
     /// Every weight of interface text in bold.
     pub all_bold: bool,
     pub controls: Controls,
@@ -1764,6 +1770,8 @@ pub struct VectorIcon {
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QueueLook {
+    /// Show the playing cover and title above the drawer's controls when there's room.
+    pub artwork: bool,
     pub thumb_radius: Option<f32>,
     pub radius: Option<f32>,
     pub pad: Option<f32>,
@@ -1933,6 +1941,8 @@ impl Default for AppStyle {
             hide_scrollbars: false,
             accent_controls: false,
             sheet: None,
+            pane_color: String::new(),
+            compact_dial: false,
             all_bold: false,
             controls: Controls::default(),
             nav_item: NavItem::default(),
@@ -2160,6 +2170,20 @@ mod tests {
         assert_eq!(p.chrome.progress_color, "cover");
         assert_eq!(p.app.text_color, "#f9f9f7");
         assert!(cover(&p.id).is_some());
+    }
+
+    #[test]
+    fn pane_layout_is_opt_in() {
+        let p = get("spotify");
+        assert_eq!(p.id, "spotify");
+        assert!(hex(&p.app.pane_color).is_some());
+        assert!(p.app.compact_dial && p.app.queue_look.artwork);
+        assert!(p.chrome.progress_at == ProgressAt::BelowTransport);
+        assert_eq!(p.accent(Color32::WHITE), Color32::from_rgb(30, 215, 96));
+        let stock = Preset::default();
+        assert!(stock.app.pane_color.is_empty());
+        assert!(!stock.app.compact_dial && !stock.app.queue_look.artwork);
+        assert!(stock.chrome.progress_at == ProgressAt::Top);
     }
 
     /// The playlists' heading has its + unless a theme turns it off.
