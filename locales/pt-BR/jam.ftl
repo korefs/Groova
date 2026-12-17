@@ -91,3 +91,16 @@ jam-queue-limit = Sua fila está cheia ({ $count }). Adicione outra faixa quando
 jam-explicit-skipped = Uma faixa explícita adicionada por { $name } foi pulada
 jam-guest-added = { $name } adicionou “{ $title }”
 jam-guest-queued-next = { $name } colocou “{ $title }” a seguir
+
+jam-activity = Atividade da sala
+jam-activity-join = { $name } entrou na sala
+jam-activity-leave = { $name } saiu da sala
+jam-activity-host = { $name } assumiu a sala
+jam-activity-skip = { $name } pulou “{ $title }”
+jam-activity-back = { $name } voltou para “{ $title }”
+jam-activity-pause = { $name } pausou a reprodução
+jam-activity-resume = { $name } retomou a reprodução
+jam-activity-now = Agora
+jam-activity-minutes = Há { $count } min
+jam-activity-show = Ver tudo
+jam-activity-hide = Ver menos

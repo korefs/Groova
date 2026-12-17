@@ -91,3 +91,16 @@ jam-queue-limit = Your queue is full ({ $count }). Add another song once one pla
 jam-explicit-skipped = Skipped an explicit song { $name } added
 jam-guest-added = { $name } added “{ $title }”
 jam-guest-queued-next = { $name } queued “{ $title }” next
+
+jam-activity = Room activity
+jam-activity-join = { $name } joined the jam
+jam-activity-leave = { $name } left the jam
+jam-activity-host = { $name } is now the host
+jam-activity-skip = { $name } skipped “{ $title }”
+jam-activity-back = { $name } went back to “{ $title }”
+jam-activity-pause = { $name } paused playback
+jam-activity-resume = { $name } resumed playback
+jam-activity-now = Now
+jam-activity-minutes = { $count } min ago
+jam-activity-show = Show all
+jam-activity-hide = Show less

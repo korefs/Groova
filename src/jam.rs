@@ -102,6 +102,25 @@ impl QueueEntry {
     }
 }
 
+/// Explicit, accepted actions, not inferred from changes to the playhead.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ActivityKind {
+    Skip, Back, Pause, Resume, Pick, Add, Next, Edit,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Activity {
+    pub actor: String,
+    pub kind: ActivityKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+pub const MAX_ACTIVITY_BATCH: usize = 16;
+
 /// The host's queue and playback, as sent to guests.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RoomState {
@@ -129,6 +148,9 @@ pub struct RoomState {
     /// A snapshot's row numbers are valid only with this host-issued revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    /// A delta for live listeners only. Never replay it from a welcome checkpoint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity: Vec<Activity>,
 }
 
 /// Songs one guest may have waiting in the queue at once. Sent as a number, or `null`
@@ -338,6 +360,10 @@ impl Jam {
             }
             text = frame(&state);
         }
+        if text.len() > MAX_FRAME - 256 && !state.activity.is_empty() {
+            state.activity.clear();
+            text = frame(&state);
+        }
         if text.len() <= MAX_FRAME - 256 {
             let _ = self.out.send(Out::Text(text));
         } else {
@@ -481,6 +507,8 @@ impl RoomState {
         if self.pos > MAX_POSITION || (!self.vid.is_empty() && !is_video_id(&self.vid)) {
             return None;
         }
+        self.activity.truncate(MAX_ACTIVITY_BATCH);
+        self.activity.retain(|a| a.kind != ActivityKind::Unknown && a.actor.len() <= 64 && a.title.chars().count() <= 100);
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
         if !self.occurrences.is_empty() {
             let mut ids = std::collections::HashSet::new();
@@ -728,6 +756,7 @@ impl Conn {
                             // The first listener back in an empty room inherits its saved queue.
                             // Deliver it with Welcome, before the first host frame can go out.
                             let mut state = state;
+                            if let Some(s) = &mut state { s.v.activity.clear(); }
                             let restore = (you == host && !self.create).then(|| {
                                 let saved = state.take().map(|s| s.v).unwrap_or_default();
                                 Box::new(saved.restored(tick.as_ref().map(|t| &t.v)))

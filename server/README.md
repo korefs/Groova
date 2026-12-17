@@ -145,6 +145,9 @@ See the desktop [connection code](../src/jam.rs), [playback coordination](../src
   - `state` and `tick` are stamped with `ts` and normally go to everyone except the sender.
     See the P2P-first routing exceptions below.
     Extra state fields, including a queue `revision`, pass through to late joiners too.
+    The host can attach up to 16 accepted actions (member ID, action kind, optional
+    song title) as `activity` to a live state. Clients ignore this delta on welcome
+    or recovery. The last 60 activity lines are local to each listener's session.
   - `req {from, name, cmd}` reaches the host only.
   - `pong`, `error`, and `ended` round out the set.
 - **Client to server**:

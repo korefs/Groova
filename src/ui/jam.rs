@@ -16,7 +16,9 @@ use crate::jam::{Cmd, Edit, Event, GuestCap, Jam, Member, QueueEntry, RoomState,
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
+mod activity;
 mod collaboration;
+use crate::jam::ActivityKind as Activity;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
 /// Guests further than this from the host jump to where the host is.
@@ -92,6 +94,7 @@ pub struct Session {
     /// Songs one guest may have waiting: the host picks it, guests get it with the state.
     guest_waiting: GuestCap,
     members: Vec<Member>,
+    feed: activity::Feed,
     /// Host: how the queue is kept in order.
     pub order: Order,
     /// Host: the latest Play next, which By listener leaves next.
@@ -445,6 +448,9 @@ fn on_event(app: &mut App, e: Event) {
             s.welcomed = true;
             s.reconnecting = false;
             s.error = None;
+            if !rejoin && let Some(me) = members.iter().find(|m| m.id == s.you) {
+                s.feed.join(me);
+            }
             s.members = members;
             // Send our state straight away when hosting.
             s.sent_sig = 0;
@@ -469,6 +475,8 @@ fn on_event(app: &mut App, e: Event) {
         Event::Members { host, members } => {
             let promoted = s.you != s.host && host == s.you;
             let changed = s.host != host;
+            s.feed.members(&s.members, &members, changed.then_some(&host));
+            if changed { s.feed.take_pending(); }
             s.host = host;
             s.members = members;
             if s.waiting_host() {
@@ -511,6 +519,7 @@ fn on_event(app: &mut App, e: Event) {
             if s.is_host() {
                 return;
             }
+            for action in &state.activity { s.feed.receive(&s.members, action); }
             // Kept if we become host, so the room's cap stays as it was.
             s.guest_waiting = state.guest_waiting;
             if s.revision != state.revision {
@@ -528,7 +537,9 @@ fn on_event(app: &mut App, e: Event) {
         }
         Event::Req { from, name, cmd } => {
             log::info!("jam: {name} asks for a playback or queue change");
+            s.feed.requester = Some(from.clone());
             host_request(app, from, name, cmd);
+            app.jam.feed.requester = None;
         }
         Event::Notice(m) => {
             log::info!("jam: {m}");
@@ -543,6 +554,7 @@ fn on_event(app: &mut App, e: Event) {
         Event::Reconnecting => {
             s.direct = 0;
             s.reconnecting = true;
+            s.feed.take_pending();
             app.row_drag = None;
             cancel_list(app);
         }
@@ -611,7 +623,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
         Vec::new()
     };
     let occurrences = rows.iter().map(|e| e.occurrence_id().map(str::to_owned)).collect::<Option<_>>().unwrap_or_default();
-    RoomState { queue, index, by, owner, entries, occurrences, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, revision: None }
+    RoomState { queue, index, by, owner, entries, occurrences, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, revision: None, activity: Vec::new() }
 }
 
 fn host_send(app: &mut App) {
@@ -648,6 +660,7 @@ fn host_send(app: &mut App) {
             state.pos,
             state.playing
         );
+        state.activity = s.feed.take_pending();
         conn.send_state(state);
         s.sent_sig = sig;
         s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
@@ -712,6 +725,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     match cmd {
         Cmd::Add { track } | Cmd::Next { track } if track.id.is_empty() => {}
         Cmd::Add { track } => {
+            app.jam.record(Activity::Add, &track.title);
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
             let Some(i) = app.queue.index else {
@@ -730,6 +744,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             reorder(app);
         }
         Cmd::Next { track } => {
+            app.jam.record(Activity::Next, &track.title);
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             let jam = QueueEntry::new(from, Some(name));
             app.jam.next = Some(jam.id.clone());
@@ -741,6 +756,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             reorder(app);
         }
         Cmd::PlayNow { track } => {
+            app.jam.record(Activity::Pick, &track.title);
             app.toast(crate::tr!("jam-guest-playing", name = name.as_str(), title = track.title.as_str()));
             app.drop_pending_play();
             app.radio_pending = None;
@@ -761,11 +777,13 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 }
             } else if app.buffering && !app.audio.status.started(app.generation) {
                 if !on {
+                    app.jam.record(Activity::Pause, "");
                     app.stop_pending_audio();
                     app.resume_at = Some(Duration::ZERO);
                     app.resume_counts = true;
                 }
             } else {
+                if on != app.playing() { app.jam.record(if on { Activity::Resume } else { Activity::Pause }, ""); }
                 app.audio.send(if on { AudioCmd::Resume } else { AudioCmd::Pause });
             }
         }
@@ -833,6 +851,7 @@ pub fn shuffle_once(app: &mut App) {
     if app.jam.guest() {
         return collaboration::edit(app, Edit::Shuffle);
     }
+    app.jam.record(Activity::Edit, "");
     shuffle_upcoming(&mut app.queue);
     app.jam.order = Order::Added;
     app.jam.next = None;
@@ -1450,6 +1469,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     });
+    app.jam.feed.show(ui);
 }
 
 #[test]
