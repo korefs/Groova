@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.9.0](https://github.com/korefs/Groova/compare/groova-0.8.0...groova-0.9.0) (2026-12-17)
+
+
+### Features
+
+* **audio:** isolate jam previews on the local output ([aa31924](https://github.com/korefs/Groova/commit/aa319242de02da95cb53ba8de11953919b0844bc))
+* **jam:** listen privately with Alt or a hold button ([41d39bb](https://github.com/korefs/Groova/commit/41d39bb046d616f6f4f9bfc360c6615ca3a4c037))
+* **jam:** preview a song privately while the room keeps playing ([ce22f09](https://github.com/korefs/Groova/commit/ce22f094f75ad0c1b79e0070da3bf4a0532f2de8))
+* **themes:** add a dark pane layout with compact Home shortcuts ([4ce3873](https://github.com/korefs/Groova/commit/4ce38733d37ac22d342af7bf02ab71d4864dd053))
+* **ui:** show hours on timestamps from one hour onward ([e9f7892](https://github.com/korefs/Groova/commit/e9f7892b03c3b3a83ee9c008253370699ddb34ec))
+
+
+### Bug Fixes
+
+* **home:** keep recommended songs marked as videos ([7c5744e](https://github.com/korefs/Groova/commit/7c5744e994f6dbd7a7fd38053bccc42785268512))
+* **home:** keep recommended songs marked as videos ([3858494](https://github.com/korefs/Groova/commit/385849428875a4c0034815871ca6d83cbb3ab7b1))
+* **jam:** defer automatic queue scrolling during private previews ([d9d9163](https://github.com/korefs/Groova/commit/d9d916305095253d5abccb58269c71bd2969ac5d))
+* **jam:** recover fresh Option gestures and require a 1.5-second button hold ([3495232](https://github.com/korefs/Groova/commit/34952320cb38eb1199a61e6c2302629e83c9fb0c))
+* **landing:** publish downloads and guides to the Worker serving groova.cc ([53a2650](https://github.com/korefs/Groova/commit/53a2650c0faeb7f8e70311255834948b5e46d4f0))
+* **landing:** target the production Worker and exclude Finder metadata ([a78b328](https://github.com/korefs/Groova/commit/a78b3284c20d3772534eb483fb3c069fb7d5fef7))
+* **network:** distinguish short page diagnostics without exposing URLs ([c3e6f12](https://github.com/korefs/Groova/commit/c3e6f125cc76fa5c3df1d2172a3e66968e95566f))
+* **network:** distinguish short page diagnostics without exposing URLs ([74410fd](https://github.com/korefs/Groova/commit/74410fd8128dc264009558379ecec79f4cdad4cc))
+* **playlists:** follow bundled continuations on vote-sorted lists ([3bfda9f](https://github.com/korefs/Groova/commit/3bfda9f591481732ba18e199ca0dd7c86a0bcf53))
+* **playlists:** follow bundled continuations on vote-sorted lists ([#36](https://github.com/korefs/Groova/issues/36)) ([5bb28fa](https://github.com/korefs/Groova/commit/5bb28faff8a356d33ba5ef6652c7adb6dc9f31d0))
+* **queue:** play the cover once and exit implicit selection when cleared ([4703dff](https://github.com/korefs/Groova/commit/4703dffd8cd2e7bfd3572a43410917a34c92e454))
+* **queue:** play the cover once and exit implicit selection when cleared ([4cb781c](https://github.com/korefs/Groova/commit/4cb781c9d7f8d6b95d7da35b1058282574ff314c))
+* **settings:** match search words without accents ([a1ad186](https://github.com/korefs/Groova/commit/a1ad186ab676bee6da7bd065da64ecb61ddc37da))
+* **settings:** match search words without accents ([6c07ee5](https://github.com/korefs/Groova/commit/6c07ee5c440e598a1c9459208667ff6ec08eff6f))
+* **themes:** rename the dark green preset to Jade ([e2a55f7](https://github.com/korefs/Groova/commit/e2a55f7722132c78712ab24be8adab284c540da2))
+* **themes:** rename the Spotify theme to Jade ([3127402](https://github.com/korefs/Groova/commit/31274020edf4bfedb87134c5695d68882b50c630))
+
+
+### Performance Improvements
+
+* **lists:** skip metadata folding for empty queries ([33898cb](https://github.com/korefs/Groova/commit/33898cb003fa8096f055a7f6d5fed4174adc282a))
+* **lists:** skip metadata folding for empty queries ([5cc6d40](https://github.com/korefs/Groova/commit/5cc6d40b79addc6093505f6351049fd90013351f))
+
 ## [0.8.0](https://github.com/korefs/Groova/compare/groova-0.7.1...groova-0.8.0) (2026-12-17)
 
 

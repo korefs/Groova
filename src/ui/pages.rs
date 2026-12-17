@@ -769,6 +769,23 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
+    if crate::preset::active().app.compact_dial {
+        let (width, rows) = dial_grid(ui.available_width(), cards.len());
+        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), width, DIAL_GAP, |ui| {
+            ui.spacing_mut().item_spacing.x = DIAL_GAP;
+            for (col, stack) in cards.chunks(rows).enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = DIAL_GAP;
+                    for (row, c) in stack.iter().enumerate() {
+                        let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+                        arrive::item(ui, g, 1 + col * rows + row, 6.0, |ui| widgets::dial_tile(ui, c, width, is_liked, acts));
+                    }
+                });
+            }
+        });
+        return;
+    }
     if !speed_dial_wide(cards, widescreen) {
         let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
         h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
@@ -808,6 +825,14 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
             });
         }
     });
+}
+
+const DIAL_GAP: f32 = 8.0;
+
+fn dial_grid(available: f32, count: usize) -> (f32, usize) {
+    let columns = widgets::shelf_visible(available, 176.0, DIAL_GAP).min(4);
+    let width = (available + DIAL_GAP) / columns as f32 - DIAL_GAP;
+    (width, if count > columns { 2 } else { 1 })
 }
 
 /// The speed dial's rows: two, its columns of two cards (the last alone when the cards are
@@ -1472,7 +1497,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let active = widgets::active_state(ui, &c.target);
         // A song's: Alt held over it plays a bit of its hook (hook_preview), bars on its cover.
         if let Target::Song(t) = &c.target
-            && super::hook_preview::row(ui, t, widgets::pointer_on(&resp) && active.is_none())
+            && super::hook_preview::row(&resp, t, active.is_none())
         {
             ui.painter().rect_filled(img, theme::card_radius(), theme::shade(0.45));
             widgets::equalizer(ui, img.shrink(32.0), ui.input(|i| i.time), true, Color32::WHITE);
@@ -2461,9 +2486,12 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section, as it's spelt there or in either
-/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
-/// lowercase.
+fn settings_words(query: &str) -> Vec<String> {
+    super::find::fold(query).split_whitespace().map(str::to_owned).collect()
+}
+
+/// Every word is in the text or section name, ignoring case and accents. Also try
+/// the original spelling so a word half typed ("colou") still finds "colours".
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
     words_in(words, section, text, false)
 }
@@ -2476,7 +2504,7 @@ fn theme_match(words: &[String], section: &str, text: &str) -> bool {
 }
 
 fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
-    let (section, text) = (section.to_lowercase(), text.to_lowercase());
+    let (section, text) = (super::find::fold(section), super::find::fold(text));
     let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
     words.iter().enumerate().all(|(i, w)| {
         let (one, last) = (one_spelling(w), i + 1 == words.len());
@@ -2548,7 +2576,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         app.settings_page = false;
         return;
     }
-    let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
@@ -3831,7 +3859,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
-            toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
+            let mut centered = app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty());
+            if toggle(ui, &mut centered, tr!("settings-centered-search-bar")).changed() {
+                app.centered_search_bar = Some(centered);
+            }
         });
         if crate::backdrop::supported() {
             divider(ui);
@@ -5190,6 +5221,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         });
     });
     if let Some((to, name)) = pick {
+        if app.jam.active() { app.hook_preview.cancel_private(); }
         app.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         app.destination = to;
         app.destination_name = name;
@@ -5968,8 +6000,24 @@ mod settings_search_tests {
         assert!(!de.matches("romana"));
     }
 
-    fn words(q: &str) -> Vec<String> {
-        q.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    use super::settings_words as words;
+
+    #[test]
+    fn settings_match_portuguese_words_across_section_and_label() {
+        let matches = |q| words_match(&words(q), "Reprodução", "Qualidade de áudio");
+        assert!(matches("reproducao audio"));
+        assert!(matches("  ÁUD   reprod  "));
+        assert!(matches("qualid a\u{301}udio"));
+        assert!(!matches("reproducao video"));
+        assert!(words_match(&words("saída"), "Audio", "Saida"));
+    }
+
+    #[test]
+    fn settings_ignore_accents_in_queries_sections_and_labels() {
+        assert!(words_match(&words("redare automata"), "Redare", "Redare automată"));
+        assert!(words_match(&words("tastatura ÎNAINTE"), "Comenzi rapide de la tastatură", "Înainte"));
+        assert!(words_match(&words("automată"), "Redare", "Automata"));
+        assert!(!words_match(&words("redare manuala"), "Redare", "Redare automată"));
     }
 
     #[test]
@@ -6091,6 +6139,14 @@ mod eq_preset_tests {
 #[cfg(test)]
 mod speed_dial_tests {
     use super::{CARD, CARD_WIDE, Card, Target, Track, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+
+    #[test]
+    fn compact_dial_fits_whole_columns_and_uses_a_second_row_only_when_needed() {
+        assert_eq!(super::dial_grid(800.0, 8), (194.0, 2));
+        assert_eq!(super::dial_grid(800.0, 4), (194.0, 1));
+        assert_eq!(super::dial_grid(420.0, 5), (206.0, 2));
+        assert_eq!(super::dial_grid(170.0, 3), (170.0, 2));
+    }
 
     fn item(video: bool) -> Card {
         Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }

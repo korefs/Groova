@@ -1,0 +1,53 @@
+{
+  "id": "spotify",
+  "name": "Jade",
+  "creators": ["Groova"],
+  "blurb": "A black player, charcoal panels, compact shortcuts and green play buttons. Bold, left-aligned lyrics over the colors of the cover.",
+  "source": "groova.cc",
+  "accent": "#1ed760",
+  "background": {
+    "mode": "cover_static", "solid": "#000000", "np_dim": 0.48,
+    "saturation": 1.35, "crossfade_secs": 0.45
+  },
+  "lyrics": {
+    "font": "Figtree", "weight": "bold", "agent_align": "same",
+    "font_rem": [[0, 2.6], [960, 3.2], [1300, 3.8], [1720, 4.4]],
+    "line_height": 1.18, "line_padding_rem": 1.1, "anchor": 0.4,
+    "dim_alpha": 0.53, "past": [[0.65, 0]], "sung_color": "white",
+    "wobble": false, "letter_wave": { "on": false },
+    "opacity_transition": { "secs": 0.18 }, "scroll_secs": 0.32
+  },
+  "cover": { "radius": 8, "shadow": 0.48, "shadow_blur": 32 },
+  "now_playing": {
+    "title_align": "left", "title_px": 28, "artist_px": 17, "artist_alpha": 0.8,
+    "panel_frac": [0.45, 0.42]
+  },
+  "chrome": {
+    "player_bar": "docked", "bar_color": "#000000", "bar_height": 88, "bar_pad": [14, 0],
+    "thumb_px": 56, "thumb_radius": 5, "bar_title_px": 14, "bar_byline_px": 12,
+    "progress_at": "below_transport", "progress_color": "white", "progress_px": 4,
+    "progress_radius": 2, "progress_track": 0.3, "progress_width_frac": 0.33,
+    "play_button": "disc", "play_scale": 0.8, "transport_gap": 0.85,
+    "icon_scale": 0.94, "side_alpha": 0.8, "time_weight": "medium"
+  },
+  "app": {
+    "font": "Figtree", "text_color": "#ffffff", "text_dim": "#b3b3b3",
+    "page_bg": "solid", "pane_color": "#121212", "panel_radius": 8,
+    "compact_dial": true, "queue_look": { "artwork": true, "current_gap": 6 },
+    "nav_item": { "width": 260, "height": 44, "radius": 6, "selected": 0.095, "hover": 0.055, "hide_divider": true },
+    "search_radius": 24, "search_alpha": 1,
+    "search_look": { "height": 46, "max_px": 490, "color": "#202020", "focus_color": "white", "focus_ring": 2, "drop_radius": 12 },
+    "chip_radius": 18, "chip_look": { "height": 32, "fill": 0.11, "hover": 0.17, "weight": "medium" },
+    "heading_px": 25, "heading_tracking_em": -0.02, "header_title_px": 48,
+    "controls": { "accent_primary": true, "play_hover_scale": 1.06, "press_scale": 0.96, "hover_scale": 1.05 },
+    "card_radius": 7, "thumb_radius": 4,
+    "card_look": {
+      "title_px": 15, "title_weight": "semibold", "image_zoom": 0.025, "image_dim": 0.08,
+      "shadow": [5, 16, 0.35], "shadow_rest": true, "play_px": 46, "play_alpha": 1,
+      "play_color": "#1ed760", "play_glyph_color": "#000000", "play_hover_scale": 1.05
+    },
+    "row_look": { "height": 56, "radius": 5, "hover": 0.09, "current": 0.08, "current_color": "accent", "menu_dots_across": true },
+    "menu_color": "#282828", "menu_radius": 6, "menu_look": { "row_radius": 4, "hover": 0.1 },
+    "tabular_digits": true, "scrollbar": [8, 3]
+  }
+}

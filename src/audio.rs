@@ -19,6 +19,9 @@ pub use crate::stream::TrackDecoder;
 
 pub mod eq;
 pub mod limiter;
+mod private;
+pub use private::{PrivatePreview, PrivateState};
+pub(crate) use private::Clip;
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
@@ -65,6 +68,8 @@ pub enum AudioCmd {
     /// Play a song's hook over the paused song, `decoder` placed at it, for `hook::PREVIEW_SECS`
     /// at most; the song plays on afterwards. Dropped unless `seq` is `preview_seq`.
     Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared> },
+    /// A fully buffered excerpt for the current local output only.
+    Private(Clip),
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
     /// Connecting to network speakers (`key`, called `name`) is done, on a thread of its
@@ -121,6 +126,8 @@ pub struct AudioStatus {
     /// The hook preview the UI wants (`AudioCmd::Preview`): a later number calls off one
     /// still on its way.
     pub preview_seq: AtomicU64,
+    /// Independent of playback generations: room transitions must keep running.
+    private_epoch: Arc<AtomicU64>,
     /// A hook preview is playing.
     pub previewing: AtomicBool,
     /// Generation the engine last started, set once its length is in.
@@ -1231,6 +1238,7 @@ struct Output {
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     sink: Option<MixerDeviceSink>,
+    private: Option<Sender<Clip>>,
     /// The network speakers playing, in place of `sink`.
     remote: Option<destination::Stream>,
     /// The network speakers being connected to (`Destination::key`): a sound card playing
@@ -1282,6 +1290,7 @@ impl Output {
             mixer,
             slot: Arc::new(std::sync::Mutex::new(Some(source))),
             sink: None,
+            private: None,
             remote: None,
             connecting: None,
             handshake: None,
@@ -1309,6 +1318,7 @@ impl Output {
     /// Lets go of the device or speaker. A handshake still going is forgotten: its session
     /// is dropped when it comes.
     fn close(&mut self) {
+        self.private = None;
         self.sink = None;
         self.remote = None;
         self.connecting = None;
@@ -1384,6 +1394,7 @@ impl Output {
             }
         };
         // The sound card that played meanwhile gives the mixer back.
+        self.private = None;
         self.sink = None;
         // Failing from here, the sound card stands in, and isn't left to try them again
         // (and fail again) at once: `open` would otherwise connect anew.
@@ -1415,7 +1426,10 @@ impl Output {
     }
 
     /// Opens the picked device, or the default one. False if there's none to open.
-    fn open(&mut self, tx: Sender<AudioCmd>, status: &AudioStatus) -> bool {
+    fn open(&mut self, tx: Sender<AudioCmd>, status: &Arc<AudioStatus>) -> bool {
+        if self.is_open() {
+            status.private_epoch.fetch_add(1, Ordering::AcqRel);
+        }
         self.checked = Instant::now();
         // Connecting to speakers takes a while (seconds, for an AirPlay 2 one's clock), so
         // it goes on elsewhere and comes back as `AudioCmd::Connected`. Failing, the sound
@@ -1515,7 +1529,11 @@ impl Output {
         sink.log_on_drop(false);
         // A mono device would keep only the left of what it's given: balanced right, nothing.
         let stereo = sink.config().channel_count().get() >= 2;
-        sink.mixer().add(Bridge::new(source, self.slot.clone(), status, stereo));
+        let (send, local) = private::Local::new(status.clone(), &source);
+        let mut bridge = Bridge::new(source, self.slot.clone(), status, stereo);
+        bridge.local = Some(local);
+        self.private = Some(send);
+        sink.mixer().add(bridge);
         // The position counts samples handed to the device; it plays them a buffer later
         // (rodio asks for ~50 ms), plus the shared-mode device period (~10 ms) and the
         // limiter's lookahead.
@@ -1915,6 +1933,8 @@ fn alsa_rank(id: &str) -> Option<u8> {
 /// Our mixer's output, as a source in the device's mixer. Never ends, so the device
 /// keeps it; gives the mixer back when the device's stream drops it.
 struct Bridge {
+    /// Never attached to a network speaker.
+    local: Option<private::Local>,
     inner: Option<MixerSource>,
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     /// A frame is taken from the mixer whole, so crossfeed, mono and balance can mix its
@@ -1941,7 +1961,7 @@ impl Bridge {
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
         let stereo = stereo.then(|| stereo::Stereo::new(status.stereo.clone(), rate));
         let limiter = limiter::Limiter::new(status.limit.clone(), rate, channels);
-        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter }
+        Self { local: None, inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter }
     }
 }
 
@@ -1964,8 +1984,14 @@ impl Iterator for Bridge {
                     self.limiter.boost();
                 }
             }
+            for (c, sample) in self.frame.iter_mut().enumerate() {
+                *sample = self.limiter.process(*sample, c);
+            }
+            if let Some(local) = &mut self.local {
+                local.replace(&mut self.frame);
+            }
         }
-        Some(self.limiter.process(self.frame[channel], channel))
+        Some(self.frame[channel])
     }
 }
 
@@ -2120,6 +2146,7 @@ fn run(
     let mut on_speaker = false;
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
+    let mut private: Option<private::Ticket> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
     loop {
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
@@ -2338,6 +2365,21 @@ fn run(
                 wake();
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
+            Ok(AudioCmd::Private(clip)) => {
+                // No fallback to a network speaker, not even during its handshake.
+                let ticket = clip.ticket.clone();
+                if ticket.current() {
+                    let ready = !output.destination.is_remote() && output.remote.is_none() && output.connecting.is_none()
+                        && !output.lost.load(Ordering::Acquire)
+                        && (output.is_open() || output.open(tx.clone(), &status))
+                        && !output.default_changed();
+                    if ready && output.private.as_ref().is_some_and(|tx| tx.try_send(clip).is_ok()) {
+                        private = Some(ticket);
+                    } else {
+                        ticket.fail();
+                    }
+                }
+            }
             Ok(AudioCmd::Preview { seq, decoder, shared: s }) => {
                 if seq != status.preview_seq.load(Ordering::Relaxed) {
                     s.cancel();
@@ -2622,6 +2664,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::DeviceLost) => {
+                status.private_epoch.fetch_add(1, Ordering::AcqRel);
                 drop_previews(&mut preview, &mut leaving, &status);
                 wake();
                 let was = output.device.clone();
@@ -2664,6 +2707,7 @@ fn run(
                 // as it is. A retry after a failure still connects: `remote_retry` is on
                 // again, and the card in use isn't the speakers.
                 if to != output.destination {
+                    status.private_epoch.fetch_add(1, Ordering::AcqRel);
                     *status.remote.lock().unwrap() = RemoteState::Idle;
                 }
                 output.destination = to;
@@ -2791,8 +2835,10 @@ fn run(
         }
         // Follow the default device while playing (headphones connecting take over).
         // A failed device is `DeviceLost`'s to handle (it decides whether to pause).
-        if (current != 0 || !fading.is_empty())
-            && !player.is_paused()
+        if private.as_ref().is_some_and(|ticket| !ticket.active()) {
+            private = None;
+        }
+        if (private.is_some() || ((current != 0 || !fading.is_empty()) && !player.is_paused()))
             && output.checked.elapsed() >= DEVICE_CHECK
             && !output.lost.load(Ordering::Relaxed)
             && (!output.is_open() || output.default_changed())
@@ -2830,7 +2876,7 @@ fn run(
             wake();
         }
         // Let go of the device once nothing has played for a while; playing opens it again.
-        if ((current != 0 || !fading.is_empty()) && !player.is_paused()) || preview.is_some() || !leaving.is_empty() {
+        if ((current != 0 || !fading.is_empty()) && !player.is_paused()) || preview.is_some() || private.is_some() || !leaving.is_empty() {
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= IDLE_CLOSE && output.is_open() {
             log::info!("audio: nothing playing, letting go of the output device");
@@ -3639,7 +3685,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Let go of while paused: nothing pulls the mixer.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, private: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.5);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.0; 96_000]));
@@ -3657,7 +3703,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Playing, through a device that stopped pulling before it reported itself gone.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, private: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.25);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.5; 96_000]));
@@ -3686,7 +3732,7 @@ mod tests {
         let slot = Arc::new(std::sync::Mutex::new(None));
         let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let reverb = reverb::Reverb::new(status.reverb.clone(), 48_000);
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter };
+        let bridge = Bridge { local: None, inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter };
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));

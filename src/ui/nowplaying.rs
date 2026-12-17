@@ -1023,6 +1023,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     }
     widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+    super::hook_preview::playing_cover(&cover, track, ui.scope_id());
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
     }
@@ -1074,6 +1075,7 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
     widgets::paint_cover(ui, art, &track.thumbs, 8.0, 1.0);
+    super::hook_preview::row(&ui.interact(r, ui.scope_id().with("info-card"), Sense::hover()), track, false);
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
         text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
@@ -1280,6 +1282,14 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     resp
 }
 
+fn cover_seek_rects(art: Rect, long_label: Option<f32>) -> (Rect, Rect) {
+    let inset = long_label.map_or(55.0, |w| w + 20.0);
+    let min_width = if long_label.is_some() { 2.0 * inset + 40.0 } else { 120.0 };
+    let cap = Rect::from_center_size(pos2(art.center().x, art.bottom() - 34.0), vec2((art.width() - 40.0).max(min_width), 34.0));
+    let line = Rect::from_center_size(cap.center(), vec2((cap.width() - 2.0 * inset).max(40.0), 4.0));
+    (cap, line)
+}
+
 /// Artwork with the title and artists under it, laid out in `col`. `px`: the size to
 /// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
 /// the stacked portrait layout.
@@ -1405,6 +1415,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // answers on the disc, not in the corners of its square.
     let hit = art.with_min_y(art.top().max(col.top()));
     let cover = named(ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    super::hook_preview::playing_cover(&cover, track, ui.scope_id());
     let on_art = !round || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.distance(art.center()) <= art.width() / 2.0);
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
     // Full screen has no player bar: the cover is the player there, its own buttons and dimming.
@@ -1436,15 +1447,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let status = app.audio.status.clone();
         let total = status.duration().map_or(0.0, |d| d.as_secs_f32());
         let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
-        let cap = Rect::from_center_size(pos2(art.center().x, art.bottom() - 34.0), vec2((art.width() - 40.0).max(120.0), 34.0));
+        let font = theme::semibold(12.0);
+        // Reserve both ends for the widest countdown so the seek target stays put.
+        let long_label = (total >= 3600.0).then(|| {
+            widgets::time_galley(ui, &super::fmt_end(0.0, total, true), font.clone(), Color32::WHITE).size().x
+        });
+        let (cap, line) = cover_seek_rects(art, long_label);
         if let Some(g) = look.app.glass.tabs {
             crate::shader::frost(ui.painter(), cap, crate::shader::Frost { look: g, radius: 17.0, opacity: 1.0, fade: 0.0 });
         }
         ui.painter().rect_filled(cap, 17.0, theme::shade(0.4));
-        let font = theme::semibold(12.0);
         widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
         widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
-        let line = Rect::from_center_size(cap.center(), vec2((cap.width() - 110.0).max(40.0), 4.0));
         let seek = named(ui.interact(line.expand2(vec2(0.0, 10.0)), ui.scope_id().with("cover-seek"), Sense::click()), crate::tr!("ui-seek")).on_hover_cursor(egui::CursorIcon::PointingHand);
         app.seek_wheel.hover(&seek);
         ui.painter().rect_filled(line, 2.0, theme::with_alpha(Color32::WHITE, 0.25));
@@ -1653,6 +1667,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         None => video_placeholder(ui, picture, track, radius.nw as f32),
     }
     let cover = named(ui.interact(picture, ui.scope_id().with(("video-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+    super::hook_preview::playing_cover(&cover, track, ui.scope_id());
     let hover = theme::anim_bool(ui.ctx(), ("video-playback-hover", &track.id), cover.hovered(), 0.16);
     if hover > 0.0 {
         ui.painter().circle_filled(picture.center(), 38.0, theme::shade(0.58 * hover));
@@ -1806,6 +1821,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         None => video_placeholder(ui, picture, track, 0.0),
     }
     let stage = named(ui.interact(rect, ui.scope_id().with("video-full-stage"), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    super::hook_preview::row(&stage, track, false);
     if stage.double_clicked() {
         // The first of the two clicks paused it, or played it: back as it was.
         app.actions.push(Action::TogglePlay);
@@ -2795,6 +2811,22 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hours_leave_room_to_seek_on_small_covers() {
+        for side in [160.0, 240.0, 520.0] {
+            let art = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(side));
+            let (cap, line) = super::cover_seek_rects(art, None);
+            assert_eq!(cap.width(), (side - 40.0).max(120.0));
+            assert_eq!(line.width(), (cap.width() - 110.0).max(40.0));
+            for label in [48.0, 60.0, 72.0] {
+                let (cap, line) = super::cover_seek_rects(art, Some(label));
+                assert!(line.width() >= 40.0);
+                assert!(cap.left() + 14.0 + label < line.left());
+                assert!(cap.right() - 14.0 - label > line.right());
+            }
+        }
+    }
+
     #[test]
     fn quality_pill_keeps_clear_of_the_song_video_switch() {
         use egui::{Rect, pos2, vec2};

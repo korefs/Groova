@@ -1858,9 +1858,14 @@ fn two_rows(items: &[Value]) -> Vec<Card> {
     items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect()
 }
 
-/// The token of a trailing "load more" item.
+/// A vote-sorted playlist can bundle the next page with a voting popup update.
+/// Read only the continuation, whether standalone or anywhere in that bundle.
 fn item_token(items: &[Value]) -> Option<String> {
-    items.iter().find_map(|i| i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned))
+    items.iter().find_map(|i| {
+        let endpoint = &i["continuationItemRenderer"]["continuationEndpoint"];
+        let commands = arr(&endpoint["commandExecutorCommand"]["commands"]);
+        std::iter::once(endpoint).chain(commands).find_map(|c| c["continuationCommand"]["token"].as_str()).map(str::to_owned)
+    })
 }
 
 pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
@@ -2918,11 +2923,10 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     // is sent.
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
     let speed_dial = own || listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
-    // Music videos stay out of the feed while "Show music videos on Home" is off, which
-    // empties a shelf of nothing but videos. Listen again still hides its videos when songs
-    // remain, and keeps them only when filtering would leave it empty (#1048).
+    // Only hide video cards. Quick picks and Recommended songs also serve audio rows
+    // marked as videos. Listen again keeps its cards if it would otherwise be empty.
     let raw = arr(&r["contents"]);
-    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || !is_video(i)).collect();
+    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || i["musicResponsiveListItemRenderer"].is_object() || !is_video(i)).collect();
     if items.is_empty() && speed_dial {
         items = raw.iter().collect();
     }
@@ -4560,6 +4564,39 @@ mod tests {
         assert_eq!(token.as_deref(), Some("NEXT"));
     }
 
+    #[test]
+    fn vote_sorted_playlist_continues_after_a_hundred_songs_in_either_command_order() {
+        let song = |n: usize| {
+            let mut item: Value = serde_json::from_str(PLAYLIST_ROW).unwrap();
+            item["musicResponsiveListItemRenderer"]["playlistItemData"] = json!({"videoId": format!("song{n}"), "playlistSetVideoId": format!("entry{n}")});
+            item
+        };
+        let more = |endpoint: Value| json!({"continuationItemRenderer": {"continuationEndpoint": endpoint}});
+        let bundle = |commands: Value| json!({"commandExecutorCommand": {"commands": commands}});
+        let next = json!({"continuationCommand": {"token": "NEXT"}});
+        let votes = json!({"playlistVotingRefreshPopupCommand": {}});
+        let mut items: Vec<_> = (0..100).map(song).collect();
+        for endpoint in [next.clone(), bundle(json!([votes, next])), bundle(json!([next, votes])), bundle(json!([votes, next, next]))] {
+            items.push(more(endpoint));
+            let (mut tracks, mut ids, token) = list_page(&items);
+            items.pop();
+            assert_eq!(token.as_deref(), Some("NEXT"));
+            let page = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {
+                "continuationItems": [song(100), more(bundle(json!([votes])))]
+            }}]});
+            let (last, entries, end) = playlist_continuation(&page).unwrap();
+            assert_eq!(end, None);
+            tracks.extend(last);
+            ids.extend(entries);
+            assert_eq!((tracks.len(), ids.len()), (101, 101));
+            for (n, track) in tracks.iter().enumerate() {
+                assert_eq!(track.id, format!("song{n}"));
+                assert_eq!(ids[n], Some(format!("entry{n}")));
+            }
+        }
+        assert_eq!(item_token(&[more(bundle(json!([votes, {"continuationCommand": {}}])))]), None);
+    }
+
     fn release_grid_card(id: &str) -> Value {
         json!({"musicTwoRowItemRenderer": {
             "title": {"runs": [{"text": id}]},
@@ -5831,6 +5868,34 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+    }
+
+    #[test]
+    fn home_keeps_video_typed_song_rows_with_either_video_setting() {
+        let song = |id: &str, kind: &str| {
+            let watch = json!({"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": kind}}});
+            json!({"musicResponsiveListItemRenderer": {
+                "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": id, "navigationEndpoint": {"watchEndpoint": watch}}]}}}],
+                "playlistItemData": {"videoId": id}
+            }})
+        };
+        let audio = song("audio", "MUSIC_VIDEO_TYPE_ATV");
+        let cover = song("cover", "MUSIC_VIDEO_TYPE_UGC");
+        let official = song("official", "MUSIC_VIDEO_TYPE_OMV");
+        assert!(is_video(&cover) && is_video(&official) && !is_video(&audio));
+        for (title, items, expected) in [
+            ("Quick picks", json!([audio, cover, official]), vec!["audio", "cover", "official"]),
+            ("Recommended songs", json!([official, cover]), vec!["official", "cover"]),
+        ] {
+            let section = json!({"musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}},
+                "contents": items
+            }});
+            for videos in [false, true] {
+                let ShelfKind::Songs { tracks, .. } = shelf(&section, videos).unwrap().kind else { panic!("expected songs") };
+                assert_eq!(tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), expected);
+            }
+        }
     }
 
     #[test]

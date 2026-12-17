@@ -20,6 +20,11 @@ backend-offline-proxy = Can't reach YouTube Music through the proxy (Settings â€
 backend-unreachable = can't reach YouTube Music
 backend-stream-refused = YouTube refused each stream it had for this song lately; try again later
 backend-proxy-region = YouTube Music isn't available where your proxy connects from. Try another proxy or server (Settings â€º Network)
+backend-region = YouTube Music isn't available in your region.
+backend-verification = Google is asking to verify that you're not a robot.
+backend-consent = YouTube Music is asking for cookie consent.
+backend-incomplete-page = YouTube Music returned an empty or incomplete page.
+backend-proxy-auth = The proxy requires authentication.
 backend-signed-out = YouTube Music signed this session out; sign in again
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music returned HTTP { $status }

@@ -150,6 +150,10 @@ impl Session {
         self.conn.is_some()
     }
 
+    pub(super) fn connected(&self) -> bool {
+        self.active() && self.welcomed && !self.reconnecting && !self.waiting_host()
+    }
+
     pub fn is_host(&self) -> bool {
         self.active() && if self.welcomed { self.you == self.host } else { self.created }
     }
@@ -290,6 +294,10 @@ fn join_on(app: &mut App, code: &str, server: Option<String>) {
 /// Leave the room (the host ends it for everyone). Playback carries on locally.
 pub fn leave(app: &mut App) {
     let active = app.jam.active();
+    if !active {
+        super::hook_preview::end_regular(app);
+    }
+    app.hook_preview.cancel_private();
     cancel_list(app);
     app.jam.leave();
     fresh(app, false);
@@ -454,6 +462,7 @@ fn on_event(app: &mut App, e: Event) {
             s.party = party;
             s.revision = None;
             let rejoin = s.welcomed;
+            if rejoin { app.hook_preview.cancel_private(); }
             let was_host = s.is_host();
             s.you = you;
             s.host = host;
@@ -568,6 +577,7 @@ fn on_event(app: &mut App, e: Event) {
         }
         Event::Direct(count) => s.direct = count,
         Event::Reconnecting => {
+            app.hook_preview.cancel_private();
             s.direct = 0;
             s.reconnecting = true;
             s.feed.take_pending();

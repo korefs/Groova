@@ -917,7 +917,7 @@ pub struct App {
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
     /// Center the search box in the top bar when there is room.
-    centered_search_bar: bool,
+    centered_search_bar: Option<bool>,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1622,7 +1622,7 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
-            centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
+            centered_search_bar: get("centered_search_bar").map(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -2232,11 +2232,7 @@ impl App {
         let secs = track
             .duration
             .or_else(|| self.audio.status.duration().map(|d| d.as_secs() as u32).filter(|&s| s > 0));
-        let duration = match secs {
-            Some(s) if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
-            Some(s) => format!("{}:{:02}", s / 60, s % 60),
-            None => String::new(),
-        };
+        let duration = secs.map(fmt_time).unwrap_or_default();
         // A day at most: no song is longer, and it keeps the milliseconds in range.
         let track_duration_ms = secs.map_or(0, |s| s.min(86_400) as i32 * 1000);
         self.dialog = Some(Dialog::ManualLyrics(dialogs::ManualLyrics {
@@ -2787,6 +2783,7 @@ impl eframe::App for App {
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
             mini::video_pip(self, ui, now);
+            hook_preview::finish(self, &ctx);
             // Any shape: by every edge and corner, unlike the strip.
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx);
@@ -2797,6 +2794,7 @@ impl eframe::App for App {
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, frame, now);
+            hook_preview::finish(self, &ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
@@ -2805,6 +2803,7 @@ impl eframe::App for App {
             shell::background(self, ui, screen, now);
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
+                hook_preview::finish(self, &ctx);
                 titlebar::resize_sides(&ctx);
                 // "Sign in to like songs" and such: shown here too, not timed out unseen.
                 shell::toast(self, &ctx);
@@ -2920,6 +2919,19 @@ impl eframe::App for App {
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
+            // A single row above the panes leaves the library and queue aligned.
+            let pane = crate::preset::hex(&app_style.pane_color).map(|c| {
+                shell::flat_bar_color(self).unwrap_or(if light { Color32::WHITE } else { c })
+            });
+            let header = pane.map(|_| {
+                let left = if cfg!(target_os = "macos") { 120 } else { 16 };
+                egui::Panel::top("browse-header").resizable(false)
+                    .exact_size(app_style.search_look.height.max(42.0) + 16.0)
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left, right: 0, top: 8, bottom: 8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| shell::top_bar(self, ui)).inner
+            });
+            let pane_frame = |color| egui::Frame::new().fill(color).corner_radius(theme::panel_radius());
             // The logo's row is 32 points tall.
             // On macOS the window controls and sidebar toggle occupy the row above it.
             let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
@@ -2936,6 +2948,9 @@ impl eframe::App for App {
                     .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
+            let side_frame = pane.map_or(side_frame, |color| pane_frame(color)
+                .outer_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 })
+                .inner_margin(egui::Margin::symmetric(10, 14)));
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
@@ -2981,9 +2996,12 @@ impl eframe::App for App {
                 // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
                 let w = shell::queue_w(self, room);
+                let frame = pane.map_or_else(|| egui::Frame::new().fill(theme::panel(0.42)), |color| {
+                    pane_frame(color).outer_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 0 })
+                });
                 let panel = egui::Panel::right("queue").resizable(false)
                     .exact_size(w * q)
-                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
+                    .frame(frame.inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
                 // Once it's all the way out: the left edge drags.
@@ -2992,9 +3010,24 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            let frame = if let Some(color) = pane {
+                pane_frame(color).outer_margin(egui::Margin::symmetric(8, 0))
+                    .inner_margin(egui::Margin { left: 22, right: 0, top: 12, bottom: 0 })
+            } else {
+                egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 })
+            };
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(frame)
                 .show(ui, |ui| {
+                    if let Some(back) = header {
+                        self.page_insets = [0.0, 0.0];
+                        if !light && shell::flat_bar_color(self).is_none() {
+                            let r = ui.max_rect() + frame.inner_margin;
+                            shell::pane_wash(ui, r, self.accent);
+                        }
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
+                        return back;
+                    }
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
                     let under_bar = glass && app_style.glass.bar.is_some() && floating_slot.is_some();
@@ -3077,6 +3110,7 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
+        hook_preview::finish(self, &ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
@@ -3106,6 +3140,7 @@ impl eframe::App for App {
         {
             self.focus_mini_interacted = true;
         }
+        self.hook_preview.filter(ctx, raw, self.jam.active());
         row_drag::note_pointer(ctx, &raw.events);
         pointer_hide::note_input(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
@@ -3357,7 +3392,9 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
-        storage.set_string("centered_search_bar", b(self.centered_search_bar));
+        if let Some(centered) = self.centered_search_bar {
+            storage.set_string("centered_search_bar", b(centered));
+        }
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
@@ -3675,7 +3712,11 @@ fn updatable() -> bool {
 }
 
 pub fn fmt_time(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
 }
 
 /// The time still to go ("-0:51"), with `left` and a length to count down from. Whole
@@ -3683,7 +3724,10 @@ pub fn fmt_time(secs: u32) -> String {
 /// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
     // At the end it's none, though the length was rounded up past it.
-    (left && total > 0.0).then(|| format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) })))
+    (left && total > 0.0).then(|| {
+        let remaining = if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) };
+        format!("-{}", fmt_rounded(remaining, total))
+    })
 }
 
 /// A stream's length in whole seconds, rounded as the song's listed length is: cut short,
@@ -3692,16 +3736,22 @@ fn whole_length(total: f32) -> u32 {
     total.round() as u32
 }
 
+/// A sub-hour stream can round up to 60:00. Keep that label until the stream itself
+/// reaches an hour, without changing how elapsed and remaining seconds add up.
+fn fmt_rounded(secs: u32, total: f32) -> String {
+    if total < 3600.0 && secs == 3600 { "60:00".to_owned() } else { fmt_time(secs) }
+}
+
 /// The right end of a time split along a seek bar: the song's length, or with `left` the
 /// time still to go ("0:36 ... -0:51").
 pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
-    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(whole_length(total)))
+    fmt_left(pos, total, left).unwrap_or_else(|| fmt_rounded(whole_length(total), total))
 }
 
 /// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
 /// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
 pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
-    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(whole_length(total)))
+    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_rounded(whole_length(total), total))
 }
 
 /// While a page says YouTube Music can't be reached, the first check whether it can be
@@ -3761,7 +3811,44 @@ mod toast_tests {
 
 #[cfg(test)]
 mod time_tests {
-    use super::{fmt_end, fmt_running};
+    use super::{fmt_end, fmt_running, fmt_time};
+
+    #[test]
+    fn short_timestamps_keep_their_original_format_even_on_long_tracks() {
+        for secs in 0..3600 {
+            let short = format!("{}:{:02}", secs / 60, secs % 60);
+            assert_eq!(fmt_time(secs), short);
+            assert_eq!(fmt_end(0.0, secs as f32, false), short);
+            assert_eq!(fmt_running(secs as f32, 5160.0, false), format!("{short} / 1:26:00"));
+            assert_eq!(fmt_end((5160 - secs) as f32, 5160.0, true), format!("-{short}"));
+        }
+    }
+
+    #[test]
+    fn rounding_a_short_stream_does_not_change_its_format() {
+        assert_eq!(fmt_end(0.0, 3599.49, false), "59:59");
+        for total in [3599.5, 3599.99, 3599.999] {
+            assert_eq!(fmt_end(0.0, total, false), "60:00");
+            assert_eq!(fmt_end(0.0, total, true), "-60:00");
+            assert_eq!(fmt_running(0.0, total, false), "0:00 / 60:00");
+            assert_eq!(fmt_running(0.0, total, true), "-60:00 / 60:00");
+            assert_eq!(fmt_running(1.0, total, true), "-59:59 / 60:00");
+            assert_eq!(fmt_end(total, total, true), "-0:00");
+        }
+        assert_eq!(fmt_end(0.0, 3600.0, false), "1:00:00");
+        assert_eq!(fmt_running(0.0, 3600.0, true), "-1:00:00 / 1:00:00");
+    }
+
+    #[test]
+    fn each_timestamp_switches_to_hours_independently() {
+        assert_eq!(fmt_running(545.0, 3600.0, false), "9:05 / 1:00:00");
+        assert_eq!(fmt_running(3599.9, 7200.0, false), "59:59 / 2:00:00");
+        assert_eq!(fmt_running(3600.0, 7200.0, true), "-1:00:00 / 2:00:00");
+        assert_eq!(fmt_running(3601.0, 7200.0, true), "-59:59 / 2:00:00");
+        assert_eq!(fmt_running(3725.0, 36_000.0, false), "1:02:05 / 10:00:00");
+        assert_eq!(fmt_time(86_400), "24:00:00");
+        assert_eq!(fmt_time(360_001), "100:00:01");
+    }
 
     #[test]
     fn the_time_left_adds_up_to_the_length() {
@@ -3769,7 +3856,7 @@ mod time_tests {
         assert_eq!(fmt_end(36.7, 87.9, false), "1:28");
         assert_eq!(fmt_end(36.7, 87.9, true), "-0:52");
         assert_eq!(fmt_end(0.0, 369.6, false), "6:10");
-        assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
+        assert_eq!(fmt_end(0.0, 3725.0, true), "-1:02:05");
         // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");

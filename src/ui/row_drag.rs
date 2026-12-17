@@ -95,6 +95,8 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
         // pointer has moved too far (or held too long) for a click. A drag some other list
         // left behind gives way.
         let grip = ui.interact(rect, id, Sense::DRAG);
+        // The grip also covers the spacing below the visible row.
+        super::hook_preview::capture_area(&grip);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
             *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
