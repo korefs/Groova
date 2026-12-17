@@ -19,7 +19,7 @@ const files = new Map([
 ]);
 
 const headers = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };
@@ -57,7 +57,7 @@ export default {
     const url = new URL(request.url);
     const head = request.method === 'HEAD';
     if (!head && request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
-    if (url.pathname === '/music/groova.mp4') {
+    if (url.pathname.startsWith('/music/') && url.pathname.endsWith('.mp4')) {
       return videoResponse(request, await env.ASSETS.fetch(request));
     }
     if (files.has(url.pathname)) {
