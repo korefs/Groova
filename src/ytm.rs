@@ -2923,11 +2923,10 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     // is sent.
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
     let speed_dial = own || listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
-    // Music videos stay out of the feed while "Show music videos on Home" is off, which
-    // empties a shelf of nothing but videos. Listen again still hides its videos when songs
-    // remain, and keeps them only when filtering would leave it empty (#1048).
+    // Only hide video cards. Quick picks and Recommended songs also serve audio rows
+    // marked as videos. Listen again keeps its cards if it would otherwise be empty.
     let raw = arr(&r["contents"]);
-    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || !is_video(i)).collect();
+    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || i["musicResponsiveListItemRenderer"].is_object() || !is_video(i)).collect();
     if items.is_empty() && speed_dial {
         items = raw.iter().collect();
     }
@@ -5869,6 +5868,34 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+    }
+
+    #[test]
+    fn home_keeps_video_typed_song_rows_with_either_video_setting() {
+        let song = |id: &str, kind: &str| {
+            let watch = json!({"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": kind}}});
+            json!({"musicResponsiveListItemRenderer": {
+                "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": id, "navigationEndpoint": {"watchEndpoint": watch}}]}}}],
+                "playlistItemData": {"videoId": id}
+            }})
+        };
+        let audio = song("audio", "MUSIC_VIDEO_TYPE_ATV");
+        let cover = song("cover", "MUSIC_VIDEO_TYPE_UGC");
+        let official = song("official", "MUSIC_VIDEO_TYPE_OMV");
+        assert!(is_video(&cover) && is_video(&official) && !is_video(&audio));
+        for (title, items, expected) in [
+            ("Quick picks", json!([audio, cover, official]), vec!["audio", "cover", "official"]),
+            ("Recommended songs", json!([official, cover]), vec!["official", "cover"]),
+        ] {
+            let section = json!({"musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}},
+                "contents": items
+            }});
+            for videos in [false, true] {
+                let ShelfKind::Songs { tracks, .. } = shelf(&section, videos).unwrap().kind else { panic!("expected songs") };
+                assert_eq!(tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), expected);
+            }
+        }
     }
 
     #[test]
