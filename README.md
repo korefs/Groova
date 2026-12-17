@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <a href="https://groova.cc/">Download Groova</a> ·
-  <a href="https://groova.cc/en/#video">Watch the demo</a> ·
+  <a href="https://groova.cc/" target="_blank">Download Groova</a> ·
+  <a href="https://groova.cc/#video" target="_blank">Watch the demo</a> ·
   <a href="https://github.com/korefs/Groova/releases">Releases</a> ·
   <a href="server/README.md">Host a relay</a>
 </p>
 
 <p align="center">
-  <a href="https://groova.cc/music/groova.mp4">
+  <a href="https://groova.cc/#video" target="_blank">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/groova-still.webp">
       <img src="docs/readme/groova.webp" width="900" alt="Watch the 32-second Groova intro: start a room, listen in sync, and share a queue">
@@ -28,7 +28,7 @@
 
 1. Open **Listen together**, start a room, and share the invitation link or six-character code.
 2. Friends open the invitation, choose **Open in Groova**, then click **Join**. Each listener streams from YouTube Music with their own account.
-3. Choose who can add songs, edit the shared queue, or control playback. You can hand the room to another listener without sharing your private queue.
+3. Guests can control playback, edit the shared queue, and add unlimited songs by default. You can change these permissions, set a per-guest limit, or hand the room to another listener without sharing your private queue.
 
 The room queue is temporary. Replacing it with an album or playlist never changes a saved playlist. After 15 minutes without guests, the room closes and local playback continues.
 

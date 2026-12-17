@@ -43,3 +43,5 @@ discord-preview-paused = The card is hidden while paused. Turn on Show when paus
 discord-preview-buttons = Only others see the buttons.
 discord-listening-to = Listening to { $name }
 discord-listen-on-youtube = Listen on YouTube Music
+discord-promote-groova = Promote Groova
+discord-listen-on-groova = Listen on Groova

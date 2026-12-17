@@ -13,6 +13,7 @@ mod collections;
 mod colorpick;
 mod comments;
 mod related;
+mod suggested;
 mod dev;
 mod dialogs;
 mod find;
@@ -50,6 +51,7 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
+mod hook_preview;
 mod undo;
 mod vector;
 mod wheel;
@@ -638,6 +640,9 @@ pub struct App {
     // page data
     home: Option<HomeState>,
     home_loading: bool,
+    /// Home is asked for on the next visit: none has arrived yet, the last request
+    /// failed, or something changed it.
+    home_stale: bool,
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
@@ -676,6 +681,8 @@ pub struct App {
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
+    /// One (song id, toast) per single-song request, including repeated clicks.
+    song_downloads: Arc<Vec<(String, String)>>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -769,6 +776,9 @@ pub struct App {
     keep_screen_on: bool,
     high_quality: bool,
     backup_stream: bool,
+    /// Settings › Storage › Keep played songs on disk, and the size it's kept to (GB).
+    audio_cache: bool,
+    audio_cache_gb: u32,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
     backup_prompt: BackupPrompt,
@@ -819,6 +829,9 @@ pub struct App {
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
+    /// The play (its generation) whose music video is still being looked up as a song:
+    /// whether a song version or the video plays isn't known yet.
+    song_lookup: Option<u64>,
     /// The Song/Video switch's choice for the current play, apart from the "Show music
     /// videos" setting. A new play starts from the setting again.
     video_choice: Option<VideoChoice>,
@@ -943,6 +956,9 @@ pub struct App {
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: Option<std::time::Instant>,
+    /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
+    /// way, or when the video has none.
+    heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -974,6 +990,9 @@ pub struct App {
     np_open: bool,
     np_tab: NpTab,
     related: related::State,
+    suggested: suggested::State,
+    /// Settings › Content: the suggested songs under your own playlists.
+    playlist_suggestions: bool,
     queue_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
@@ -1004,14 +1023,15 @@ pub struct App {
     lyric_edits: lyrics_ask::LyricEdits,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
-    /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
-    /// Bumped when the shown lyrics change under an ask still on its way (a custom pick, a
-    /// reset), so an answer about the lyrics that were shown before is dropped.
+    /// Which extras are in hand or not needed for the shown lyrics, so each is requested once.
+    extras_asked: Option<playback::ExtrasAsked>,
+    /// Bumped by every extras request, and when the shown lyrics change under one still on
+    /// its way (a custom pick, a reset), so only the latest request's answer is shown.
     lyrics_extras_gen: u64,
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,
     show_roman: bool,
+    roman_only: bool,
     show_trans: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.
     quick_lyric_scroll: bool,
@@ -1034,6 +1054,8 @@ pub struct App {
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
     recognizing: recognize::Recognizing,
+    /// Alt over a song row: the preview of its hook it's playing.
+    hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     jam_server: jam::ServerSetting,
@@ -1085,6 +1107,10 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
+    close_choice_made: bool,
+    close_choice_open: bool,
+    close_choice_quit: bool,
+    close_to_tray_pending: bool,
     /// Settings › General › Open when you sign in.
     autostart: crate::autostart::Start,
     /// Why the system's list of apps to start couldn't be changed, shown under the setting.
@@ -1278,6 +1304,9 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
+        let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
+        let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
+        backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
@@ -1377,6 +1406,7 @@ impl App {
             suggest_due: None,
             home: None,
             home_loading: true,
+            home_stale: true,
             explore: None,
             mood: None,
             search: None,
@@ -1398,6 +1428,7 @@ impl App {
             offline_playlist_scope,
             offline_playlist: None,
             offline_play_pending: None,
+            song_downloads: Arc::default(),
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -1451,12 +1482,14 @@ impl App {
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             backup_stream,
+            audio_cache,
+            audio_cache_gb,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
             backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
-            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_none_or(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
@@ -1465,7 +1498,7 @@ impl App {
             video_content_at: 0.0,
             ambient_light: get("ambient_light").is_none_or(|v| v == "1"),
             glow: None,
-            animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_some_and(|v| v == "1"),
+            animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_none_or(|v| v == "1"),
             cover_clip: None,
             album_asked: None,
             clip_art: None,
@@ -1478,6 +1511,7 @@ impl App {
             restricted_mode,
             locale,
             playing_as: None,
+            song_lookup: None,
             video_choice: None,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
@@ -1495,6 +1529,10 @@ impl App {
                 crate::update::flatpak(),
             ),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
+            close_choice_made: get("close_choice_made").map_or_else(|| get("close_to_tray").is_some(), |v| v == "1"),
+            close_choice_open: false,
+            close_choice_quit: get("close_choice_quit").is_some_and(|v| v == "1"),
+            close_to_tray_pending: false,
             autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
             autostart_error: None,
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
@@ -1608,6 +1646,7 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
+            heatmaps: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
@@ -1627,6 +1666,8 @@ impl App {
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: get("queue_open").is_some_and(|v| v == "1"),
+            suggested: Default::default(),
+            playlist_suggestions: get("playlist_suggestions").is_none_or(|v| v == "1"),
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
@@ -1647,6 +1688,7 @@ impl App {
             extras_asked: None,
             lyrics_extras_gen: 0,
             lyrics_ask: Default::default(),
+            roman_only: get("roman_only").is_some_and(|v| v == "1"),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
@@ -1669,6 +1711,7 @@ impl App {
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
+            hook_preview: Default::default(),
             jam: Default::default(),
             jam_server: Default::default(),
             jam_invite: None,
@@ -1840,8 +1883,11 @@ impl App {
             self.search_all = None;
         }
         if page == self.page {
-            // Clicking the page you're on refreshes it.
-            self.refresh();
+            // Clicking the page you're on refreshes it. Not Home, which only the refresh
+            // button reloads, unless a visit would load it.
+            if page != Page::Home || self.home_due() {
+                self.refresh();
+            }
             return;
         }
         let prev = std::mem::replace(&mut self.page, page);
@@ -1892,9 +1938,17 @@ impl App {
                 _ => {}
             }
         }
+        if self.page == Page::Home {
+            self.home_stale = true;
+        }
         let changed = self.page_changed;
         self.page_loaded();
         self.page_changed = changed;
+    }
+
+    /// Whether a visit to Home asks for it.
+    fn home_due(&self) -> bool {
+        home_due(self.home_loading, self.home_stale, self.home.as_ref().map(|h| h.shelves.len()))
     }
 
     /// The search box holds the query of the search page you're on, and is empty elsewhere.
@@ -1907,9 +1961,10 @@ impl App {
         self.suggest_sel = None;
     }
 
-    /// Start the page transition and (re)load the page's data. Every page refreshes on
-    /// each visit (things change outside the app: likes, other devices, new releases),
-    /// showing the cached copy meanwhile.
+    /// Start the page transition and (re)load the page's data. A page refreshes on each
+    /// visit (things change outside the app: likes, other devices, new releases), showing
+    /// the cached copy meanwhile. Home doesn't: its feed stays until it's refreshed, and a
+    /// visit asks for it only when it's due (`home_stale`).
     fn page_loaded(&mut self) {
         self.offline_play_pending = None;
         self.page_changed = -1.0; // stamped with the frame time on the next pass
@@ -1927,7 +1982,7 @@ impl App {
             self.lists.move_to_front(&id);
         }
         let req = match &self.page.clone() {
-            Page::Home if !self.home_loading => {
+            Page::Home if self.home_due() => {
                 self.home_loading = true;
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
@@ -2015,6 +2070,7 @@ impl App {
 
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
     pub(super) fn request_home(&mut self, params: Option<String>) {
+        self.home_stale = true;
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
     }
@@ -2228,6 +2284,12 @@ impl App {
 
     /// Settings › Storage's Clear cache, once asked. An update that's downloading or
     /// waiting to install keeps its files.
+    /// Settings › Storage › Keep played songs on disk, as set now, to the backend; a smaller
+    /// size is trimmed to at once.
+    pub(super) fn apply_audio_cache(&mut self) {
+        self.backend.set_audio_cache(if self.audio_cache { crate::audio_cache::cap_bytes(self.audio_cache_gb) } else { 0 });
+    }
+
     fn clear_cache(&mut self, ctx: &egui::Context) {
         use crate::update::State;
         let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
@@ -2599,6 +2661,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
+        hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at
         // ~30 fps so the seekbar glides; a still page at 10. The synced lyrics ask for 60 while they
@@ -2756,6 +2819,7 @@ impl eframe::App for App {
         } else {
             shell::background(self, ui, screen, now);
         }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("song-downloads"), Arc::clone(&self.song_downloads)));
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
         // The snapshots are consumed by page widgets. Keep their allocations while the
@@ -3002,6 +3066,7 @@ impl eframe::App for App {
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
         jam::draw_invite(self, &ctx);
+        self.close_choice_dialog(&ctx);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
@@ -3176,6 +3241,8 @@ impl App {
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("audio_cache", b(self.audio_cache));
+        storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
@@ -3187,6 +3254,7 @@ impl App {
         storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("home_video_widescreen", b(self.home_video_widescreen));
         storage.set_string("hide_explicit", b(self.hide_explicit));
+        storage.set_string("playlist_suggestions", b(self.playlist_suggestions));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
@@ -3228,6 +3296,8 @@ impl App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("close_choice_made", b(self.close_choice_made));
+        storage.set_string("close_choice_quit", b(self.close_choice_quit));
         storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
@@ -3304,6 +3374,7 @@ impl App {
         storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());
         storage.set_string("show_roman", b(self.show_roman));
+        storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
@@ -3711,6 +3782,31 @@ mod time_tests {
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
         // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
+    }
+}
+
+/// Whether a visit to Home asks for its feed: not while one is on its way, and otherwise
+/// only when it's stale or there's none to show (`shelves`: how many the one kept has).
+fn home_due(loading: bool, stale: bool, shelves: Option<usize>) -> bool {
+    !loading && (stale || shelves.is_none_or(|n| n == 0))
+}
+
+#[cfg(test)]
+mod home_due_tests {
+    use super::home_due;
+
+    #[test]
+    fn a_visit_asks_for_home_only_when_it_is_due() {
+        // Loaded: a visit shows the feed as it is.
+        assert!(!home_due(false, false, Some(8)));
+        // Stale (the last request failed, or something changed it): asked for again.
+        assert!(home_due(false, true, Some(8)));
+        // One on its way is waited for, stale or not.
+        assert!(!home_due(true, true, Some(8)));
+        assert!(!home_due(true, true, None));
+        // Nothing to show: asked for.
+        assert!(home_due(false, false, None));
+        assert!(home_due(false, false, Some(0)));
     }
 }
 

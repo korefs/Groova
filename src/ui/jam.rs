@@ -176,6 +176,29 @@ impl Session {
         self.members.len()
     }
 
+    /// A new host opts in once. A retry joins an existing room even if the
+    /// first connection dropped before we received a welcome.
+    fn welcome_permissions(&mut self, control: bool, queue: bool, edit: bool) {
+        if self.created && !self.welcomed && !self.reconnecting && self.you == self.host {
+            self.guest_waiting = GuestCap::UNLIMITED;
+            self.edit = self.party;
+            self.set_control(true, true);
+        } else {
+            self.control = control;
+            self.queue = queue;
+            self.edit = edit;
+        }
+    }
+
+    fn set_control(&mut self, on: bool, queue: bool) {
+        self.control = on;
+        self.queue = queue;
+        self.edit &= on && queue;
+        if let Some(c) = &self.conn {
+            c.set_control(on, queue, self.edit);
+        }
+    }
+
     pub(super) fn transfer_to(&self, id: &str) {
         if self.transfer && self.is_host() && !self.reconnecting && id != self.you
             && self.members.iter().any(|m| m.id == id) && let Some(conn) = &self.conn
@@ -301,11 +324,11 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             "skip" => app.next(),
             "prev" => app.prev(),
             "toggle" => app.toggle(),
-            "control=on" => set_control(app, true, app.jam.queue),
-            "control=off" => set_control(app, false, app.jam.queue),
+            "control=on" => app.jam.set_control(true, app.jam.queue),
+            "control=off" => app.jam.set_control(false, app.jam.queue),
             "edit=on" => {
                 app.jam.edit = true;
-                set_control(app, true, true);
+                app.jam.set_control(true, true);
             }
             a if a.starts_with("play=") => {
                 let track = Track { id: a[5..].into(), title: a[5..].into(), ..Default::default() };
@@ -315,8 +338,8 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
                 let tracks = a[5..].split('+').map(|id| Track { id: id.into(), title: id.into(), ..Default::default() }).collect();
                 app.apply(Action::PlayAll(tracks));
             }
-            "queue=on" => set_control(app, app.jam.control, true),
-            "queue=off" => set_control(app, app.jam.control, false),
+            "queue=on" => app.jam.set_control(app.jam.control, true),
+            "queue=off" => app.jam.set_control(app.jam.control, false),
             "order=added" => set_order(app, Order::Added),
             "order=listener" => set_order(app, Order::ByListener),
             "shuffle" => shuffle_once(app),
@@ -413,17 +436,15 @@ fn on_event(app: &mut App, e: Event) {
             s.transfer = transfer;
             s.p2p_first = p2p_first;
             s.party = party;
-            s.edit = edit;
             s.revision = None;
             let rejoin = s.welcomed;
             let was_host = s.is_host();
+            s.you = you;
+            s.host = host;
+            s.welcome_permissions(control, queue, edit);
             s.welcomed = true;
             s.reconnecting = false;
             s.error = None;
-            s.you = you;
-            s.host = host;
-            s.control = control;
-            s.queue = queue;
             s.members = members;
             // Send our state straight away when hosting.
             s.sent_sig = 0;
@@ -432,7 +453,7 @@ fn on_event(app: &mut App, e: Event) {
             } else if rejoin && !was_host && s.is_host() {
                 app.queue.drop_explicit();
                 app.toast(crate::tr!("jam-became-host"));
-            } else if !rejoin && s.created {
+            } else if !rejoin && s.created && s.is_host() && restore.is_none() {
                 app.toast(crate::tr!("jam-started"));
             } else if !rejoin {
                 // A reconnecting leader keeps the full local queue. A new leader
@@ -954,16 +975,6 @@ fn jump_target(sent_from: usize, index: usize, len: usize) -> Option<usize> {
     sent_from.checked_add(index).filter(|&i| i < len)
 }
 
-/// Host: what guests may do (control playback, add songs).
-fn set_control(app: &mut App, on: bool, queue: bool) {
-    app.jam.control = on;
-    app.jam.queue = queue;
-    app.jam.edit &= on && queue;
-    if let Some(c) = &app.jam.conn {
-        c.set_control(on, queue, app.jam.edit);
-    }
-}
-
 // ----------------------------------------------------------------------- guest
 
 fn apply_state(app: &mut App, state: RoomState, at: Instant) {
@@ -1366,7 +1377,7 @@ fn room(app: &mut App, ui: &mut Ui) {
             let (mut queue, mut on) = (app.jam.queue, app.jam.control);
             setting_row(ui, crate::tr!("jam-allow-add"), Some(crate::tr!("jam-allow-add-desc")), |ui| {
                 if toggle(ui, &mut queue, crate::tr!("jam-allow-add")).changed() {
-                    set_control(app, on, queue);
+                    app.jam.set_control(on, queue);
                 }
             });
             divider(ui);
@@ -1377,7 +1388,7 @@ fn room(app: &mut App, ui: &mut Ui) {
             let desc = if app.jam.party && queue { crate::tr!("jam-control-party-desc") } else { crate::tr!("jam-allow-control-desc") };
             setting_row(ui, crate::tr!("jam-allow-control"), Some(desc), |ui| {
                 if toggle(ui, &mut on, crate::tr!("jam-allow-control")).changed() {
-                    set_control(app, on, queue);
+                    app.jam.set_control(on, queue);
                 }
             });
             if app.jam.party {
@@ -1386,7 +1397,7 @@ fn room(app: &mut App, ui: &mut Ui) {
                 setting_row(ui, crate::tr!("jam-allow-edit"), Some(crate::tr!("jam-allow-edit-desc")), |ui| {
                     if toggle(ui, &mut edit, crate::tr!("jam-allow-edit")).changed() {
                         app.jam.edit = edit;
-                        set_control(app, edit || on, edit || queue);
+                        app.jam.set_control(edit || on, edit || queue);
                     }
                 });
             }
@@ -1654,6 +1665,41 @@ mod leave_tests {
     fn connected(created: bool, welcomed: bool, host: &str) -> (Session, impl FnMut() -> Vec<Value>) {
         let (conn, commands) = Jam::test_connection();
         (Session { conn: Some(conn), created, welcomed, you: "me".into(), host: host.into(), ..Default::default() }, commands)
+    }
+
+    #[test]
+    fn new_rooms_allow_guest_control_and_unlimited_songs() {
+        for party in [true, false] {
+            let (mut s, mut commands) = connected(true, false, "me");
+            s.party = party;
+            s.welcome_permissions(false, true, false);
+            assert!(s.control && s.queue);
+            assert_eq!(s.edit, party);
+            assert_eq!(s.guest_waiting, GuestCap::UNLIMITED);
+            assert_eq!(commands(), [json!({"t":"control", "on":true, "queue":true, "edit":party})]);
+
+            s.welcomed = true;
+            s.set_control(false, true);
+            s.guest_waiting = GuestCap::songs(10);
+            assert_eq!(commands(), [json!({"t":"control", "on":false, "queue":true, "edit":false})]);
+            s.welcome_permissions(false, true, false);
+            assert!(!s.control && !s.edit && s.queue);
+            assert_eq!(s.guest_waiting, GuestCap::songs(10));
+            assert!(commands().is_empty());
+        }
+    }
+
+    #[test]
+    fn joining_or_recovering_a_room_never_publishes_creation_defaults() {
+        for (created, retry, host) in [(false, false, "other"), (false, false, "me"), (true, true, "me"), (true, true, "other")] {
+            let (mut s, mut commands) = connected(created, false, host);
+            s.party = true;
+            s.reconnecting = retry;
+            s.welcome_permissions(true, false, false);
+            assert!(s.control && !s.queue && !s.edit);
+            assert_eq!(s.guest_waiting, GuestCap::songs(5));
+            assert!(commands().is_empty());
+        }
     }
 
     #[test]

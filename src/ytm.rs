@@ -449,14 +449,24 @@ pub async fn suggestions(api: &Api, input: &str, auth: bool) -> anyhow::Result<(
     Ok((parse_suggestions(&v), parse_suggested_hits(&v)))
 }
 
-/// The answer's second section: what the typed words most likely mean, as rows.
+fn suggestion_items(v: &Value) -> Vec<&Value> {
+    let mut items = Vec::new();
+    for section in arr(&v["contents"]) {
+        items.extend(arr(&section["searchSuggestionsSectionRenderer"]["contents"]));
+        for child in arr(&section["sectionListRenderer"]["contents"]) {
+            items.extend(arr(&child["musicShelfRenderer"]["contents"]));
+        }
+    }
+    items
+}
+
 fn parse_suggested_hits(v: &Value) -> Vec<Card> {
     parse_suggested_hits_with(v, podcasts())
 }
 
 /// [`parse_suggested_hits`], with podcasts shown or not.
 fn parse_suggested_hits_with(v: &Value, podcasts: bool) -> Vec<Card> {
-    arr(&v["contents"][1]["searchSuggestionsSectionRenderer"]["contents"]).iter().filter_map(|i| suggested_hit(&i["musicResponsiveListItemRenderer"], podcasts)).collect()
+    suggestion_items(v).into_iter().filter_map(|i| suggested_hit(&i["musicResponsiveListItemRenderer"], podcasts)).collect()
 }
 
 /// An artist or album opens its page; a song, video or episode plays. Episodes only
@@ -489,9 +499,8 @@ fn suggested_hit(r: &Value, podcasts: bool) -> Option<Card> {
 }
 
 fn parse_suggestions(v: &Value) -> Vec<Suggestion> {
-    let items = &v["contents"][0]["searchSuggestionsSectionRenderer"]["contents"];
-    arr(items)
-        .iter()
+    suggestion_items(v)
+        .into_iter()
         .filter_map(|i| {
             let past = &i["historySuggestionRenderer"];
             let r = if past.is_null() { &i["searchSuggestionRenderer"] } else { past };
@@ -944,6 +953,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     Some((a, videos))
 }
@@ -1081,6 +1091,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     (c, token)
 }
@@ -1135,6 +1146,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
             set_ids,
             owned: owned(two),
             sorts: sorts(shelf),
+            suggestions_token: suggestions_token(v),
         },
         token,
         count,
@@ -1187,6 +1199,62 @@ fn mix(h: &Value) -> Option<String> {
 /// Your own playlists have the editable header.
 fn owned(two: &Value) -> bool {
     !two["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0]["musicEditablePlaylistDetailHeaderRenderer"].is_null()
+}
+
+/// Songs YouTube Music suggests for one of your own playlists, and the token that asks for
+/// the next batch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuggestedSongs {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+}
+
+/// A batch of an own playlist's suggestions. The playlist's page, loaded to show it, names
+/// the token of its extra sections ([`Collection::suggestions_token`]); with that, at most
+/// two asks: the sections hold a Suggestions shelf, usually empty, with a reload token,
+/// and the reload token brings the songs and the next one. With `refresh`, `token` is
+/// such a reload token, for the next batch: one ask.
+pub async fn playlist_suggestions(api: &Api, token: &str, refresh: bool) -> anyhow::Result<SuggestedSongs> {
+    if refresh {
+        return suggestions_batch(api, token).await;
+    }
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    let first = parse_suggested_section(&v["continuationContents"]["sectionListContinuation"]["contents"]);
+    match first.next.as_deref() {
+        Some(next) if first.tracks.is_empty() => suggestions_batch(api, next).await,
+        _ => Ok(first),
+    }
+}
+
+async fn suggestions_batch(api: &Api, token: &str) -> anyhow::Result<SuggestedSongs> {
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    let shelf = &v["continuationContents"]["musicShelfContinuation"];
+    anyhow::ensure!(!shelf.is_null(), "no suggestions page");
+    Ok(suggested_songs(shelf))
+}
+
+/// The token of an own playlist's extra sections; other pages have none.
+fn suggestions_token(page: &Value) -> Option<String> {
+    let two = &page["contents"]["twoColumnBrowseResultsRenderer"];
+    owned(two).then(|| continuation(&two["secondaryContents"]["sectionListRenderer"]))?
+}
+
+/// The Suggestions shelf of the extra sections: any songs it already holds, and its token.
+fn parse_suggested_section(sections: &Value) -> SuggestedSongs {
+    let shelf = arr(sections).iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null());
+    shelf.map(suggested_songs).unwrap_or_default()
+}
+
+fn suggested_songs(shelf: &Value) -> SuggestedSongs {
+    let c = &shelf["continuations"][0];
+    let next = c["reloadContinuationData"]["continuation"].as_str().or_else(|| c["nextContinuationData"]["continuation"].as_str());
+    let tracks = arr(&shelf["contents"])
+        .iter()
+        .map(|i| &i["musicResponsiveListItemRenderer"])
+        .filter(|r| r["musicItemRendererDisplayPolicy"].as_str() != Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"))
+        .filter_map(list_item)
+        .collect();
+    SuggestedSongs { tracks, next: next.map(str::to_owned) }
 }
 
 /// A page of a list's songs: the songs, their entry ids, and the next page's token.
@@ -2103,6 +2171,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     Some((a, shelf.and_then(continuation)))
 }
@@ -2844,10 +2913,19 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     let strap_thumb = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]).into_iter().next().map(|t| t.url);
     let own = page_type(&h["thumbnail"]["musicThumbnailRenderer"]["onTap"]) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL");
     // The speed dial opens Listen again from its More button, and sometimes from its title.
-    // The title is translated, so the id is what tells it apart.
+    // The title is translated, so the id is what tells it apart. It carries the account's
+    // own channel as its thumbnail (`own`) too, which is how it is told when neither link
+    // is sent.
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
-    let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
-    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| include_videos || !is_video(i)).collect();
+    let speed_dial = own || listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
+    // Music videos stay out of the feed while "Show music videos on Home" is off, which
+    // empties a shelf of nothing but videos. Listen again still hides its videos when songs
+    // remain, and keeps them only when filtering would leave it empty (#1048).
+    let raw = arr(&r["contents"]);
+    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || !is_video(i)).collect();
+    if items.is_empty() && speed_dial {
+        items = raw.iter().collect();
+    }
     let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
@@ -3563,22 +3641,25 @@ mod tests {
     #[test]
     fn past_searches_come_with_their_remove_token() {
         // Trimmed from a signed-in get_search_suggestions answer (October 2026).
-        let v = json!({"contents": [
-            {"searchSuggestionsSectionRenderer": {"contents": [
-                {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "lo", "bold": true}, {"text": "fi beats"}]},
-                    "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "tok"}},
-                    "navigationEndpoint": {"searchEndpoint": {"query": "lofi beats"}}}},
-                {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "lo"}, {"text": "ve songs"}]}}}
-            ]}},
+        let terms = json!([
+            {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "lo", "bold": true}, {"text": "fi beats"}]},
+                "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "tok"}},
+                "navigationEndpoint": {"searchEndpoint": {"query": "lofi beats"}}}},
+            {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "lo"}, {"text": "ve songs"}]}}}
+        ]);
+        let old = json!({"contents": [
+            {"searchSuggestionsSectionRenderer": {"contents": terms.clone()}},
             {"searchSuggestionsSectionRenderer": {"contents": [{"musicResponsiveListItemRenderer": {}}]}}
         ]});
-        assert_eq!(
-            parse_suggestions(&v),
-            [
-                Suggestion { text: "lofi beats".into(), forget: Some("tok".into()) },
-                Suggestion { text: "love songs".into(), forget: None },
-            ]
-        );
+        let new = json!({"contents": [{"sectionListRenderer": {"contents": [{"musicShelfRenderer": {
+            "contents": [terms[0].clone(), {"musicResponsiveListItemRenderer": {}}, terms[1].clone()]
+        }}]}}]});
+        let expected = [
+            Suggestion { text: "lofi beats".into(), forget: Some("tok".into()) },
+            Suggestion { text: "love songs".into(), forget: None },
+        ];
+        assert_eq!(parse_suggestions(&old), expected);
+        assert_eq!(parse_suggestions(&new), expected);
     }
 
     #[test]
@@ -3662,11 +3743,23 @@ mod tests {
         let album = json!({"musicResponsiveListItemRenderer": {"thumbnail": thumb, "navigationEndpoint": browse("MPREb_ram", "MUSIC_PAGE_TYPE_ALBUM"),
             "flexColumns": [col(json!([{"text": "Random Access Memories"}])),
                 col(json!([{"text": "Album"}, {"text": " • "}, {"text": "Daft Punk", "navigationEndpoint": daft}, {"text": " • "}, {"text": "2013"}]))]}});
+        let term = json!({"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft punk"}]}}});
         let answer = |rows: Vec<Value>| json!({"contents": [
-            {"searchSuggestionsSectionRenderer": {"contents": [{"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft punk"}]}}}]}},
+            {"searchSuggestionsSectionRenderer": {"contents": [term.clone()]}},
             {"searchSuggestionsSectionRenderer": {"contents": rows}}
         ]});
-        let hits = parse_suggested_hits(&answer(vec![artist, song("Song", "JhulBGMA7G4", "Harder, Better, Faster, Stronger", "401M plays"), album]));
+        let shelf = |rows: Vec<Value>| {
+            let mut items = vec![term.clone()];
+            items.extend(rows);
+            json!({"contents": [{"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": items}}]}}]})
+        };
+        let rows = vec![artist, song("Song", "JhulBGMA7G4", "Harder, Better, Faster, Stronger", "401M plays"), album];
+        let old = answer(rows.clone());
+        let new = shelf(rows);
+        let hits = parse_suggested_hits(&old);
+        assert_eq!(parse_suggested_hits(&new), hits);
+        assert_eq!(parse_suggestions(&old), parse_suggestions(&new));
+        assert_eq!(parse_suggestions(&new), [Suggestion { text: "daft punk".into(), forget: None }]);
         let shown: Vec<_> = hits.iter().map(|c| (c.title.as_str(), c.subtitle.as_str(), c.round)).collect();
         assert_eq!(
             shown,
@@ -4996,7 +5089,8 @@ mod tests {
         let shelf_with = |on_tap: Value| json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {
             "title": {"runs": [{"text": "もう一度聴く"}]}, "thumbnail": {"musicThumbnailRenderer": {"onTap": on_tap}}}}, "contents": [card.clone()]}});
         let channel = json!({"browseEndpoint": {"browseId": "UCme", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
-        assert!(shelf(&shelf_with(channel), false).unwrap().own);
+        let channeled = shelf(&shelf_with(channel), false).unwrap();
+        assert!(channeled.own && channeled.speed_dial);
         assert!(!shelf(&shelf_with(Value::Null), false).unwrap().own);
     }
 
@@ -5475,6 +5569,70 @@ mod tests {
             println!("{} -> {:?}", s.title, found.as_ref().map(|v| (&v.id, &v.title, v.artist_line(), v.duration)));
         }
     }
+
+    fn suggestion_row(id: &str) -> Value {
+        json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": format!("Song {id}"), "navigationEndpoint": {"watchEndpoint": {"videoId": id}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Some Artist"}]}}},
+            ],
+            "playlistItemData": {"videoId": id},
+        }})
+    }
+
+    fn playlist_page(header: Option<&str>) -> Value {
+        let head = header.map_or(json!({}), |h| json!({h: {}}));
+        json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [head]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"continuations": [{"nextContinuationData": {"continuation": "SECTIONS"}}]}},
+        }}})
+    }
+
+    #[test]
+    fn only_your_own_playlist_names_a_suggestions_token() {
+        let own = playlist_page(Some("musicEditablePlaylistDetailHeaderRenderer"));
+        assert_eq!(suggestions_token(&own).as_deref(), Some("SECTIONS"));
+        assert_eq!(suggestions_token(&playlist_page(Some("musicResponsiveHeaderRenderer"))), None);
+    }
+
+    #[test]
+    fn your_own_playlist_page_keeps_its_suggestions_token_apart_from_its_next_page() {
+        let page = |header: Value| {
+            json!({"contents": {"twoColumnBrowseResultsRenderer": {
+                "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [header]}}}}],
+                "secondaryContents": {"sectionListRenderer": {
+                    "contents": [{"musicPlaylistShelfRenderer": {"contents": [
+                        serde_json::from_str::<Value>(PLAYLIST_ROW).unwrap(),
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "NEXT"}}}}
+                    ]}}],
+                    "continuations": [{"nextContinuationData": {"continuation": "SECTIONS"}}],
+                }},
+            }}})
+        };
+        let head = json!({"musicResponsiveHeaderRenderer": {"title": {"runs": [{"text": "Mine"}]}}});
+        let (own, next, _) = parse_playlist(&page(json!({"musicEditablePlaylistDetailHeaderRenderer": {"header": head.clone()}})), "PLx").unwrap();
+        assert!(own.owned);
+        assert_eq!(own.suggestions_token.as_deref(), Some("SECTIONS"));
+        assert_eq!(next.as_deref(), Some("NEXT"), "the songs' next page is another token");
+        // Someone else's playlist: no suggestions to ask for, whatever its page holds.
+        let (theirs, _, _) = parse_playlist(&page(head), "PLx").unwrap();
+        assert!(!theirs.owned && theirs.suggestions_token.is_none());
+    }
+
+    #[test]
+    fn suggestions_shelf_gives_its_songs_and_the_reload_token() {
+        let empty = json!([{"musicShelfRenderer": {"contents": [], "continuations": [{"reloadContinuationData": {"continuation": "RELOAD1"}}]}}]);
+        let first = parse_suggested_section(&empty);
+        assert!(first.tracks.is_empty());
+        assert_eq!(first.next.as_deref(), Some("RELOAD1"));
+
+        let grey = json!({"musicResponsiveListItemRenderer": {"musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"}});
+        let batch = json!({"contents": [suggestion_row("aaaaaaaaaaa"), grey, suggestion_row("bbbbbbbbbbb")], "continuations": [{"reloadContinuationData": {"continuation": "RELOAD2"}}]});
+        let got = suggested_songs(&batch);
+        let ids: Vec<&str> = got.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+        assert_eq!(got.next.as_deref(), Some("RELOAD2"));
+    }
 }
 
 #[cfg(test)]
@@ -5750,5 +5908,99 @@ mod podcast_tests {
         let shown = super::parse_home_more(&more, true);
         assert!(shown.videos);
         assert_eq!(shown.shelves.len(), 2);
+    }
+
+    #[test]
+    fn listen_again_keeps_its_videos_when_home_videos_are_off() {
+        let card = |id: &str, title: &str, vtype: &str| json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "subtitle": {"runs": [{"text": "Artist"}]},
+                "navigationEndpoint": {
+                    "watchEndpoint": {
+                        "videoId": id,
+                        "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": {"musicVideoType": vtype}
+                        }
+                    }
+                }
+            }
+        });
+        // Listen again as it arrives now: no More button, its thumbnail the account's channel.
+        let own_thumb = json!({"musicThumbnailRenderer": {"onTap": {"browseEndpoint": {"browseId": "UCme",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}}}});
+        let home = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}, "thumbnail": own_thumb.clone()}},
+                                                "contents": [
+                                                    card("vid1", "Cover Video", "MUSIC_VIDEO_TYPE_UGC"),
+                                                    card("vid2", "Official MV", "MUSIC_VIDEO_TYPE_OMV")
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Music videos for you"}]}}},
+                                                "contents": [card("vid3", "Official MV", "MUSIC_VIDEO_TYPE_OMV")]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+
+        // Videos off: a history of only videos still leaves Listen again, drawn as the speed
+        // dial, while the shelf of nothing but videos goes as it did.
+        let hidden = super::parse_home_with(&home, false);
+        assert_eq!(hidden.shelves.len(), 1);
+        assert_eq!(hidden.shelves[0].title, "Listen again");
+        assert!(hidden.shelves[0].speed_dial);
+        assert!(matches!(&hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+
+        let shown = super::parse_home_with(&home, true);
+        assert_eq!(shown.shelves.len(), 2);
+
+        // Mixed Listen again: videos still stay out while "Show music videos on Home" is off.
+        let mixed = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicCarouselShelfRenderer": {
+                                            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}, "thumbnail": own_thumb}},
+                                            "contents": [
+                                                card("song1", "Album Song", "MUSIC_VIDEO_TYPE_ATV"),
+                                                card("vid1", "Official MV", "MUSIC_VIDEO_TYPE_OMV")
+                                            ]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let mixed_hidden = super::parse_home_with(&mixed, false);
+        assert_eq!(mixed_hidden.shelves.len(), 1);
+        assert!(mixed_hidden.shelves[0].speed_dial);
+        assert!(matches!(&mixed_hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
+        let mixed_shown = super::parse_home_with(&mixed, true);
+        assert!(matches!(&mixed_shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
     }
 }
