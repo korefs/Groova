@@ -2060,15 +2060,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             vgradient(&p, Rect::from_min_max(pos2(full.left(), full.top() - px), pos2(full.right(), full.top())), Color32::TRANSPARENT, theme::shade(a));
         }
     }
-    let status = app.audio.status.clone();
     let track = app.current().cloned();
     let playing = app.playing();
-    let total = status
-        .duration()
-        .map(|d| d.as_secs_f32())
-        .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
-        .unwrap_or(0.0);
-    let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let total = app.seek_length();
+    let pos = app.seek_position(total);
 
     // The cover showing through the bar while now playing is closed, under the progress line.
     // Its blurred colours: the picture itself, stretched across a thin bar, is an unreadable crop.

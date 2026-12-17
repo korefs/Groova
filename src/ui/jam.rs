@@ -20,6 +20,7 @@ mod activity;
 mod cat;
 mod collaboration;
 mod identity;
+mod room;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
 /// Guests further than this from the host jump to where the host is.
@@ -111,6 +112,7 @@ pub struct Session {
     /// A nickname edited in the room overrides the saved default until we leave.
     nickname: Option<String>,
     direct: usize,
+    controls_open: bool,
     error: Option<String>,
 
     // host
@@ -1266,15 +1268,15 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
 
 pub fn page(app: &mut App, ui: &mut Ui) {
     let avail = ui.available_width();
-    let w = avail.min(720.0);
+    let w = avail.min(if app.jam.active() { 980.0 } else { 720.0 });
     ui.horizontal(|ui| {
         ui.add_space(((avail - w) / 2.0).max(0.0));
         ui.vertical(|ui| {
             ui.set_width(w);
-            page_title(ui, crate::tr!("nav-listen-together"));
             if app.jam.active() {
-                room(app, ui);
+                room::show(app, ui);
             } else {
+                page_title(ui, crate::tr!("nav-listen-together"));
                 lobby(app, ui);
             }
         });
@@ -1340,110 +1342,6 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(14.0);
     });
-}
-
-fn room(app: &mut App, ui: &mut Ui) {
-    let code = app.jam.conn.as_ref().map(|c| c.code.clone()).unwrap_or_default();
-    let host = app.jam.is_host();
-    let status = if !app.jam.welcomed {
-        Some(crate::tr!("jam-connecting"))
-    } else if app.jam.reconnecting || app.jam.waiting_host() {
-        Some(crate::tr!("jam-reconnecting"))
-    } else {
-        None
-    };
-    settings_card(ui, |ui| {
-        ui.add_space(16.0);
-        dim(ui, if host { crate::tr!("jam-share-code") } else { crate::tr!("jam-you-joined") });
-        ui.add_space(6.0);
-        let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
-        ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
-        if let Some(s) = status {
-            ui.horizontal(|ui| {
-                super::widgets::loader(ui);
-                dim(ui, s);
-            });
-        } else if app.jam.members.len() > 1 {
-            if app.jam.direct == 0 {
-                dim(ui, crate::tr!("jam-relay"));
-            } else {
-                dim(ui, &crate::tr!("jam-direct-count", count = app.jam.direct));
-            }
-        }
-        if status.is_none() && host && app.jam.p2p_first && app.jam.members.len() == 1 {
-            dim(ui, crate::tr!("jam-no-guests-expiry"));
-        }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
-                app.share_pending = Some(crate::jam::share_link(app.jam.server.as_deref().unwrap_or_else(|| app.jam_server.effective()), &code));
-                app.toast(crate::tr!("status-link-copied"));
-            }
-            ui.add_space(8.0);
-            if pill(ui, crate::tr!("jam-copy-code"), Some(icon::COPY), false).clicked() {
-                app.share_pending = Some(code.clone());
-                app.toast(crate::tr!("jam-code-copied"));
-            }
-        });
-        ui.add_space(16.0);
-    });
-
-    section_label(ui, crate::tr!("settings-playback"), None);
-    settings_card(ui, |ui| {
-        if host {
-            let (mut queue, mut on) = (app.jam.queue, app.jam.control);
-            setting_row(ui, crate::tr!("jam-allow-add"), Some(crate::tr!("jam-allow-add-desc")), |ui| {
-                if toggle(ui, &mut queue, crate::tr!("jam-allow-add")).changed() {
-                    app.jam.set_control(on, queue);
-                }
-            });
-            divider(ui);
-            if app.jam.queue {
-                guest_waiting_row(app, ui);
-                divider(ui);
-            }
-            let desc = if app.jam.party && queue { crate::tr!("jam-control-party-desc") } else { crate::tr!("jam-allow-control-desc") };
-            setting_row(ui, crate::tr!("jam-allow-control"), Some(desc), |ui| {
-                if toggle(ui, &mut on, crate::tr!("jam-allow-control")).changed() {
-                    app.jam.set_control(on, queue);
-                }
-            });
-            if app.jam.party {
-                divider(ui);
-                let mut edit = app.jam.edit;
-                setting_row(ui, crate::tr!("jam-allow-edit"), Some(crate::tr!("jam-allow-edit-desc")), |ui| {
-                    if toggle(ui, &mut edit, crate::tr!("jam-allow-edit")).changed() {
-                        app.jam.edit = edit;
-                        app.jam.set_control(edit || on, edit || queue);
-                    }
-                });
-            }
-        } else {
-            let desc = match (app.jam.queue, app.jam.control) {
-                _ if app.jam.can_edit() => crate::tr!("jam-guest-edit"),
-                _ if app.jam.can_play_now() => crate::tr!("jam-guest-play-now"),
-                (true, true) => crate::tr!("jam-guest-can-do-both"),
-                (true, false) => crate::tr!("jam-guest-can-add"),
-                (false, true) => crate::tr!("jam-guest-can-control"),
-                (false, false) => crate::tr!("jam-host-controls"),
-            };
-            setting_row(ui, crate::tr!("jam-follow-host"), Some(desc), |_| {});
-        }
-        divider(ui);
-        let (title, desc, label) = if host {
-            (crate::tr!("jam-end"), crate::tr!("jam-end-desc"), crate::tr!("jam-end-button"))
-        } else {
-            (crate::tr!("jam-leave"), crate::tr!("jam-leave-desc"), crate::tr!("jam-leave-button"))
-        };
-        setting_row(ui, title, Some(desc), |ui| {
-            if pill(ui, label, Some(icon::LOG_OUT), false).clicked() {
-                leave(app);
-            }
-        });
-    });
-
-    identity::people(app, ui);
-    app.jam.feed.show(ui);
 }
 
 #[test]

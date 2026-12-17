@@ -208,6 +208,13 @@ impl App {
         status.duration().map(|d| d.as_secs_f32()).or(self.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
     }
 
+    /// A guest joining a paused jam has a resume point but no decoder. Stopping
+    /// the previous song can reset the audio clock after the host's state arrives.
+    pub(super) fn seek_position(&self, total: f32) -> f32 {
+        let at = self.seek_drag.unwrap_or_else(|| self.resume_at.unwrap_or_else(|| self.audio.status.position_smooth()).as_secs_f32());
+        at.min(total.max(0.0))
+    }
+
     /// The target dropped; the position shown, if still its, back to playback's.
     fn seek_wheel_drop(&mut self) {
         if self.seek_drag == self.seek_wheel.target {
@@ -244,7 +251,7 @@ impl App {
     pub(super) fn seek_by_wheel(&mut self, ctx: &egui::Context, events: &mut Vec<Event>, time: f64) {
         self.seek_wheel_keep();
         let total = self.seek_length();
-        let pos = self.seek_drag.unwrap_or(self.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
+        let pos = self.seek_position(total);
         let (down, pointer) = ctx.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
         // Nor for a jam guest the host hasn't given control: the bar would move, then go
         // back once the host said no.
@@ -270,7 +277,7 @@ impl App {
             return;
         }
         let total = self.seek_length();
-        let pos = self.seek_drag.unwrap_or(self.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
+        let pos = self.seek_position(total);
         let now = self.seek_wheel.key(back, repeat, time, pos, total);
         if self.seek_wheel.target.is_some() {
             self.seek_drag = self.seek_wheel.target;

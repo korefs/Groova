@@ -120,3 +120,9 @@ jam-react = React
 jam-happy = Happy
 jam-love = Love it
 jam-wow = Wow
+
+jam-room-title = { $name }’s jam
+jam-room-controls = Room controls
+jam-room-waiting = Choose a song to get the jam going
+jam-room-waiting-guest = Waiting for the first song
+jam-room-paused = Paused

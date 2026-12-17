@@ -120,3 +120,9 @@ jam-react = Reagir
 jam-happy = Feliz
 jam-love = Amei
 jam-wow = Uau
+
+jam-room-title = Jam de { $name }
+jam-room-controls = Controles da sala
+jam-room-waiting = Escolha uma música para começar
+jam-room-waiting-guest = Aguardando a primeira música
+jam-room-paused = Em pausa
