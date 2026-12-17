@@ -1858,9 +1858,14 @@ fn two_rows(items: &[Value]) -> Vec<Card> {
     items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect()
 }
 
-/// The token of a trailing "load more" item.
+/// A vote-sorted playlist can bundle the next page with a voting popup update.
+/// Read only the continuation, whether standalone or anywhere in that bundle.
 fn item_token(items: &[Value]) -> Option<String> {
-    items.iter().find_map(|i| i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned))
+    items.iter().find_map(|i| {
+        let endpoint = &i["continuationItemRenderer"]["continuationEndpoint"];
+        let commands = arr(&endpoint["commandExecutorCommand"]["commands"]);
+        std::iter::once(endpoint).chain(commands).find_map(|c| c["continuationCommand"]["token"].as_str()).map(str::to_owned)
+    })
 }
 
 pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
@@ -4558,6 +4563,39 @@ mod tests {
         assert_eq!(p.artists[0].id.as_deref(), Some("UC0"));
         assert_eq!(p.tracks.len(), 1);
         assert_eq!(token.as_deref(), Some("NEXT"));
+    }
+
+    #[test]
+    fn vote_sorted_playlist_continues_after_a_hundred_songs_in_either_command_order() {
+        let song = |n: usize| {
+            let mut item: Value = serde_json::from_str(PLAYLIST_ROW).unwrap();
+            item["musicResponsiveListItemRenderer"]["playlistItemData"] = json!({"videoId": format!("song{n}"), "playlistSetVideoId": format!("entry{n}")});
+            item
+        };
+        let more = |endpoint: Value| json!({"continuationItemRenderer": {"continuationEndpoint": endpoint}});
+        let bundle = |commands: Value| json!({"commandExecutorCommand": {"commands": commands}});
+        let next = json!({"continuationCommand": {"token": "NEXT"}});
+        let votes = json!({"playlistVotingRefreshPopupCommand": {}});
+        let mut items: Vec<_> = (0..100).map(song).collect();
+        for endpoint in [next.clone(), bundle(json!([votes, next])), bundle(json!([next, votes])), bundle(json!([votes, next, next]))] {
+            items.push(more(endpoint));
+            let (mut tracks, mut ids, token) = list_page(&items);
+            items.pop();
+            assert_eq!(token.as_deref(), Some("NEXT"));
+            let page = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {
+                "continuationItems": [song(100), more(bundle(json!([votes])))]
+            }}]});
+            let (last, entries, end) = playlist_continuation(&page).unwrap();
+            assert_eq!(end, None);
+            tracks.extend(last);
+            ids.extend(entries);
+            assert_eq!((tracks.len(), ids.len()), (101, 101));
+            for (n, track) in tracks.iter().enumerate() {
+                assert_eq!(track.id, format!("song{n}"));
+                assert_eq!(ids[n], Some(format!("entry{n}")));
+            }
+        }
+        assert_eq!(item_token(&[more(bundle(json!([votes, {"continuationCommand": {}}])))]), None);
     }
 
     fn release_grid_card(id: &str) -> Value {
