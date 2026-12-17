@@ -296,6 +296,9 @@ pub(super) fn has_words(text: &str, query: &str) -> bool {
 
 /// Every word (folded) is somewhere in the song's title, artists or album, accents aside.
 fn matches(t: &Track, words: &[&str]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
     let title = fold(&t.title);
     let artists: Vec<String> = t.artists.iter().map(|a| fold(&a.name)).collect();
     let album = t.album.as_ref().map(|a| fold(&a.name));
@@ -356,6 +359,26 @@ mod tests {
     fn nothing_typed_leaves_the_list_whole() {
         assert_eq!(find(""), None);
         assert_eq!(find("   "), None);
+    }
+
+    #[test]
+    fn clearing_a_search_keeps_sort_order_and_explicit_filter() {
+        let page = Page::Playlist("a".into());
+        let mut tracks = songs();
+        tracks[2].explicit = true;
+        let mut f = ListFind { page: Some(page.clone()), hide_explicit: true, ..Default::default() };
+        f.set_sort(&page, Sort::Title);
+        for query in ["", "  \t ", "daft", "  ", "angele ete", ""] {
+            f.query = query.into();
+            let expected = match query {
+                "daft" => vec![0],
+                "angele ete" => vec![3],
+                _ => vec![0, 3, 1],
+            };
+            assert_eq!(f.rows(&page, &tracks), Some(expected));
+        }
+        f.hide_explicit = false;
+        assert_eq!(f.rows(&page, &tracks), Some(vec![0, 3, 1, 2]));
     }
 
     #[test]
