@@ -14,7 +14,6 @@ Thanks for helping out! Bug reports, ideas, fixes, features and translations are
 - For anything large (a new feature, a new dependency, a change to how something works), it's worth opening an issue or commenting on the existing one first. That can save you work on something that might not fit.
 - Before you start, check the open pull requests and recent commits on main: someone may already be on it.
 - If you'd like to take an issue, say so on it, so two people don't build the same thing. An issue with someone assigned is taken.
-- **Two open pull requests at a time, at most.** Wait until one is merged or closed before you open another. A third may be closed unreviewed. Maintainers aren't counted.
 
 ## Building and checking
 

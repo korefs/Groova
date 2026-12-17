@@ -271,6 +271,8 @@ struct Member {
     incarnation: String,
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<Value>,
     joined: u32,
     #[serde(default)]
     connection: u32,
@@ -412,6 +414,7 @@ impl DurableObject for Room {
             tick_saved: false,
             id,
             name: clean_name(&param("name").unwrap_or_default()),
+            profile: None,
             joined,
             connection: meta.seq,
             resume_token: if resume { Some(new_token()?) } else { None },
@@ -441,7 +444,7 @@ impl DurableObject for Room {
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
             "party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
-            "resumeToken": me.resume_token, "p2pFirst": true,
+            "resumeToken": me.resume_token, "p2pFirst": true, "profiles": true,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
                 Some(t) => Some(t),
@@ -506,6 +509,18 @@ impl DurableObject for Room {
         }
         match t.as_str() {
             "ping" => send(&ws, &json!({ "t": "pong", "c": m.get("c"), "s": now as u64 })),
+            "profile" => {
+                me.name = clean_name(m.get("name").and_then(Value::as_str).unwrap_or(&me.name));
+                me.profile = Some(clean_profile(&m));
+                ws.serialize_attachment(&me)?;
+                let members = member_list(&self.members(None));
+                self.broadcast(&json!({"t":"members", "host":meta.host, "generation":meta.generation, "edit":meta.edit, "members":members}), None);
+            }
+            "reaction" => {
+                if let Some(mood @ ("love" | "happy" | "wow")) = m.get("mood").and_then(Value::as_str) {
+                    self.broadcast(&json!({"t":"reaction", "from":me.id, "mood":mood}), None);
+                }
+            }
             "state" | "tick" => {
                 let state = t == "state";
                 if state && !valid_state(&mut m) {
@@ -828,6 +843,9 @@ fn member_list(members: &[(WebSocket, Member)]) -> Vec<Value> {
 
 fn public_member(member: &Member) -> Value {
     let mut m = json!({ "id": member.id, "name": member.name });
+    if let Some(profile) = &member.profile {
+        m["profile"] = profile.clone();
+    }
     if member.p2p {
         m["p2p"] = true.into();
         if member.first {
@@ -836,6 +854,14 @@ fn public_member(member: &Member) -> Value {
         m["connection"] = member.connection.into();
     }
     m
+}
+
+/// Only public choices go into the attachment, never arbitrary client fields.
+fn clean_profile(m: &Map<String, Value>) -> Value {
+    let index = |key: &str, count| m.get(key).and_then(Value::as_u64).filter(|n| *n < count).unwrap_or(0);
+    let status: String = m.get("status").and_then(Value::as_str).unwrap_or_default().trim().chars()
+        .filter(|c| !c.is_control()).take(48).collect();
+    json!({"cat":index("cat", 4), "color":index("color", 8), "status":status})
 }
 
 fn new_token() -> Result<String> {
@@ -1309,6 +1335,12 @@ mod tests {
         let mut late = Meta::default();
         late.observe(1, 0.0);
         assert!(late.observe(0, 950_000.0));
+    }
+
+    #[test]
+    fn profile_is_bounded_and_only_contains_public_fields() {
+        let msg = json!({"cat":9, "color":-1, "status":"x\n".repeat(60), "id":"other", "resumeToken":"private"});
+        assert_eq!(clean_profile(msg.as_object().unwrap()), json!({"cat":0, "color":0, "status":"x".repeat(48)}));
     }
 
     #[test]

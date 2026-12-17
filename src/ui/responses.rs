@@ -50,7 +50,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.auto_advance();
                         // The last song ran out: radio's next songs carry on when they come.
                         self.ended = self.queue.at_end() && !self.buffering;
                         if self.ended {
@@ -71,7 +71,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.auto_advance();
                     }
                     self.handoff = false;
                 }
@@ -89,8 +89,13 @@ impl App {
                     super::jam::media_playing(self, matches!(ev, MediaControlEvent::Play));
                 }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
-                MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
-                MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop => {
+                    let on = matches!(ev, MediaControlEvent::Play);
+                    if self.current().is_some() && on != self.playing() {
+                        self.jam.record(if on { crate::jam::ActivityKind::Resume } else { crate::jam::ActivityKind::Pause }, "");
+                    }
+                    self.audio.send(if on { AudioCmd::Resume } else { AudioCmd::Pause });
+                }
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
@@ -646,7 +651,7 @@ impl App {
                 let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {
                     // The track ended while radio was loading: continue now.
-                    self.next();
+                    self.auto_advance();
                 } else if !self.buffering {
                     self.prefetch_next();
                 }
@@ -1294,7 +1299,7 @@ impl App {
                 // Don't stall the queue on one unplayable song.
                 self.skip_streak += 1;
                 self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
-                self.next();
+                self.auto_advance();
             } else {
                 self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.

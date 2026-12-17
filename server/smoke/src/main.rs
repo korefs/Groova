@@ -228,6 +228,20 @@ async fn main() -> R {
         Ok::<_, Box<dyn std::error::Error>>(w["you"].clone())
     }.await);
 
+    if wa["profiles"] == true {
+        step!("only edit your own profile and react as yourself", async {
+            send(&mut b, json!({"t":"profile", "id":a_id, "name":" Guest ", "cat":2, "color":6, "status":"hey"})).await?;
+            for ws in [&mut a, &mut b] {
+                let m = expect(ws, "members").await?;
+                check(m["members"][0]["name"] == "Alice" && m["members"][1]["id"] == b_id, "member identities")?;
+                check(m["members"][1]["profile"] == json!({"cat":2,"color":6,"status":"hey"}), "guest profile")?;
+            }
+            send(&mut b, json!({"t":"reaction", "from":a_id, "mood":"happy"})).await?;
+            let expected = json!({"t":"reaction", "from":b_id, "mood":"happy"});
+            check(expect(&mut a, "reaction").await? == expected && expect(&mut b, "reaction").await? == expected, "reaction attribution")
+        }.await);
+    }
+
     step!("state broadcast to others with ts", async {
         let mut s2 = state.clone();
         s2["index"] = json!(1);

@@ -5,18 +5,23 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
+use egui::{RichText, Sense, Ui, vec2};
 
 use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
 use super::queue::Entry;
-use super::widgets::{icon_at, pill};
+use super::widgets::pill;
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
-use crate::jam::{Cmd, Edit, Event, GuestCap, Jam, Member, QueueEntry, RoomState, Tick};
+use crate::jam::{ActivityKind as Activity, Cmd, Edit, Event, GuestCap, Jam, Member, Mood, Profile, QueueEntry, RoomState, Tick};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
+pub(super) mod mini_jam;
+mod activity;
+mod cat;
 mod collaboration;
+mod identity;
+mod room;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
 /// Guests further than this from the host jump to where the host is.
@@ -92,6 +97,11 @@ pub struct Session {
     /// Songs one guest may have waiting: the host picks it, guests get it with the state.
     guest_waiting: GuestCap,
     members: Vec<Member>,
+    feed: activity::Feed,
+    pub profile: Profile,
+    profiles: bool,
+    draft: Option<(String, Profile)>,
+    moods: std::collections::HashMap<String, (Mood, Instant)>,
     /// Host: how the queue is kept in order.
     pub order: Order,
     /// Host: the latest Play next, which By listener leaves next.
@@ -100,7 +110,10 @@ pub struct Session {
     code_input: String,
     /// The name others see (saved); empty: the account's name.
     pub name: String,
+    /// A nickname edited in the room overrides the saved default until we leave.
+    nickname: Option<String>,
     direct: usize,
+    controls_open: bool,
     error: Option<String>,
 
     // host
@@ -220,7 +233,7 @@ impl Session {
 }
 
 fn my_name(app: &App) -> String {
-    [Some(app.jam.name.clone()), app.account_name.clone()]
+    [Some(app.jam.nickname.as_ref().unwrap_or(&app.jam.name).clone()), app.account_name.clone()]
         .into_iter()
         .flatten()
         .map(|n| n.trim().to_owned())
@@ -232,7 +245,8 @@ fn my_name(app: &App) -> String {
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
-    app.jam = Session { created, code_input, name, queue: true, load_ms: 800, ..Default::default() };
+    let profile = std::mem::take(&mut app.jam.profile);
+    app.jam = Session { created, code_input, name, profile, queue: true, load_ms: 800, ..Default::default() };
 }
 
 pub fn start(app: &mut App) {
@@ -432,7 +446,9 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, restore } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, restore } => {
+            s.profiles = profiles;
+            s.moods.clear();
             s.transfer = transfer;
             s.p2p_first = p2p_first;
             s.party = party;
@@ -445,6 +461,9 @@ fn on_event(app: &mut App, e: Event) {
             s.welcomed = true;
             s.reconnecting = false;
             s.error = None;
+            if !rejoin && let Some(me) = members.iter().find(|m| m.id == s.you) {
+                s.feed.join(me);
+            }
             s.members = members;
             // Send our state straight away when hosting.
             s.sent_sig = 0;
@@ -465,10 +484,15 @@ fn on_event(app: &mut App, e: Event) {
                 }
                 app.toast(crate::tr!("jam-joined"));
             }
+            identity::publish(app);
         }
+        Event::Reaction { from, mood } => s.receive_reaction(from, mood),
         Event::Members { host, members } => {
+            s.moods.retain(|id, _| members.iter().any(|m| &m.id == id));
             let promoted = s.you != s.host && host == s.you;
             let changed = s.host != host;
+            s.feed.members(&s.members, &members, changed.then_some(&host));
+            if changed { s.feed.take_pending(); }
             s.host = host;
             s.members = members;
             if s.waiting_host() {
@@ -511,6 +535,7 @@ fn on_event(app: &mut App, e: Event) {
             if s.is_host() {
                 return;
             }
+            for action in &state.activity { s.feed.receive(&s.members, action); }
             // Kept if we become host, so the room's cap stays as it was.
             s.guest_waiting = state.guest_waiting;
             if s.revision != state.revision {
@@ -528,7 +553,9 @@ fn on_event(app: &mut App, e: Event) {
         }
         Event::Req { from, name, cmd } => {
             log::info!("jam: {name} asks for a playback or queue change");
+            s.feed.requester = Some(from.clone());
             host_request(app, from, name, cmd);
+            app.jam.feed.requester = None;
         }
         Event::Notice(m) => {
             log::info!("jam: {m}");
@@ -543,6 +570,7 @@ fn on_event(app: &mut App, e: Event) {
         Event::Reconnecting => {
             s.direct = 0;
             s.reconnecting = true;
+            s.feed.take_pending();
             app.row_drag = None;
             cancel_list(app);
         }
@@ -611,7 +639,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
         Vec::new()
     };
     let occurrences = rows.iter().map(|e| e.occurrence_id().map(str::to_owned)).collect::<Option<_>>().unwrap_or_default();
-    RoomState { queue, index, by, owner, entries, occurrences, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, revision: None }
+    RoomState { queue, index, by, owner, entries, occurrences, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, revision: None, activity: Vec::new() }
 }
 
 fn host_send(app: &mut App) {
@@ -648,6 +676,7 @@ fn host_send(app: &mut App) {
             state.pos,
             state.playing
         );
+        state.activity = s.feed.take_pending();
         conn.send_state(state);
         s.sent_sig = sig;
         s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
@@ -712,6 +741,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     match cmd {
         Cmd::Add { track } | Cmd::Next { track } if track.id.is_empty() => {}
         Cmd::Add { track } => {
+            app.jam.record(Activity::Add, &track.title);
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
             let Some(i) = app.queue.index else {
@@ -730,6 +760,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             reorder(app);
         }
         Cmd::Next { track } => {
+            app.jam.record(Activity::Next, &track.title);
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             let jam = QueueEntry::new(from, Some(name));
             app.jam.next = Some(jam.id.clone());
@@ -741,6 +772,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             reorder(app);
         }
         Cmd::PlayNow { track } => {
+            app.jam.record(Activity::Pick, &track.title);
             app.toast(crate::tr!("jam-guest-playing", name = name.as_str(), title = track.title.as_str()));
             app.drop_pending_play();
             app.radio_pending = None;
@@ -761,11 +793,13 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 }
             } else if app.buffering && !app.audio.status.started(app.generation) {
                 if !on {
+                    app.jam.record(Activity::Pause, "");
                     app.stop_pending_audio();
                     app.resume_at = Some(Duration::ZERO);
                     app.resume_counts = true;
                 }
             } else {
+                if on != app.playing() { app.jam.record(if on { Activity::Resume } else { Activity::Pause }, ""); }
                 app.audio.send(if on { AudioCmd::Resume } else { AudioCmd::Pause });
             }
         }
@@ -833,6 +867,7 @@ pub fn shuffle_once(app: &mut App) {
     if app.jam.guest() {
         return collaboration::edit(app, Edit::Shuffle);
     }
+    app.jam.record(Activity::Edit, "");
     shuffle_upcoming(&mut app.queue);
     app.jam.order = Order::Added;
     app.jam.next = None;
@@ -1234,15 +1269,15 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
 
 pub fn page(app: &mut App, ui: &mut Ui) {
     let avail = ui.available_width();
-    let w = avail.min(720.0);
+    let w = avail.min(if app.jam.active() { 980.0 } else { 720.0 });
     ui.horizontal(|ui| {
         ui.add_space(((avail - w) / 2.0).max(0.0));
         ui.vertical(|ui| {
             ui.set_width(w);
-            page_title(ui, crate::tr!("nav-listen-together"));
             if app.jam.active() {
-                room(app, ui);
+                room::show(app, ui);
             } else {
+                page_title(ui, crate::tr!("nav-listen-together"));
                 lobby(app, ui);
             }
         });
@@ -1257,22 +1292,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
     dim(ui, crate::tr!("jam-intro"));
     section_label(ui, crate::tr!("jam-start"), None);
     settings_card(ui, |ui| {
-        let hint = app.account_name.clone().unwrap_or_else(|| crate::tr!("jam-guest").to_owned());
-        setting_row(ui, crate::tr!("jam-name"), Some(crate::tr!("jam-name-desc")), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::hover());
-            ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
-            let inner = rect.shrink2(vec2(12.0, 4.0));
-            ui.put(
-                inner,
-                egui::TextEdit::singleline(&mut app.jam.name)
-                    .hint_text(RichText::new(hint).color(theme::text_faint()))
-                    .font(theme::regular(14.0))
-                    .char_limit(32)
-                    .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .desired_width(inner.width()),
-            );
-        });
+        identity::editor(ui, &mut app.jam.name, &mut app.jam.profile, app.account_name.as_deref());
         divider(ui);
         super::pages::jam_server(app, ui);
         divider(ui);
@@ -1322,133 +1342,6 @@ fn lobby(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
         }
         ui.add_space(14.0);
-    });
-}
-
-fn room(app: &mut App, ui: &mut Ui) {
-    let code = app.jam.conn.as_ref().map(|c| c.code.clone()).unwrap_or_default();
-    let host = app.jam.is_host();
-    let status = if !app.jam.welcomed {
-        Some(crate::tr!("jam-connecting"))
-    } else if app.jam.reconnecting || app.jam.waiting_host() {
-        Some(crate::tr!("jam-reconnecting"))
-    } else {
-        None
-    };
-    settings_card(ui, |ui| {
-        ui.add_space(16.0);
-        dim(ui, if host { crate::tr!("jam-share-code") } else { crate::tr!("jam-you-joined") });
-        ui.add_space(6.0);
-        let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
-        ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
-        if let Some(s) = status {
-            ui.horizontal(|ui| {
-                super::widgets::loader(ui);
-                dim(ui, s);
-            });
-        } else if app.jam.members.len() > 1 {
-            if app.jam.direct == 0 {
-                dim(ui, crate::tr!("jam-relay"));
-            } else {
-                dim(ui, &crate::tr!("jam-direct-count", count = app.jam.direct));
-            }
-        }
-        if status.is_none() && host && app.jam.p2p_first && app.jam.members.len() == 1 {
-            dim(ui, crate::tr!("jam-no-guests-expiry"));
-        }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
-                app.share_pending = Some(crate::jam::share_link(app.jam.server.as_deref().unwrap_or_else(|| app.jam_server.effective()), &code));
-                app.toast(crate::tr!("status-link-copied"));
-            }
-            ui.add_space(8.0);
-            if pill(ui, crate::tr!("jam-copy-code"), Some(icon::COPY), false).clicked() {
-                app.share_pending = Some(code.clone());
-                app.toast(crate::tr!("jam-code-copied"));
-            }
-        });
-        ui.add_space(16.0);
-    });
-
-    section_label(ui, crate::tr!("settings-playback"), None);
-    settings_card(ui, |ui| {
-        if host {
-            let (mut queue, mut on) = (app.jam.queue, app.jam.control);
-            setting_row(ui, crate::tr!("jam-allow-add"), Some(crate::tr!("jam-allow-add-desc")), |ui| {
-                if toggle(ui, &mut queue, crate::tr!("jam-allow-add")).changed() {
-                    app.jam.set_control(on, queue);
-                }
-            });
-            divider(ui);
-            if app.jam.queue {
-                guest_waiting_row(app, ui);
-                divider(ui);
-            }
-            let desc = if app.jam.party && queue { crate::tr!("jam-control-party-desc") } else { crate::tr!("jam-allow-control-desc") };
-            setting_row(ui, crate::tr!("jam-allow-control"), Some(desc), |ui| {
-                if toggle(ui, &mut on, crate::tr!("jam-allow-control")).changed() {
-                    app.jam.set_control(on, queue);
-                }
-            });
-            if app.jam.party {
-                divider(ui);
-                let mut edit = app.jam.edit;
-                setting_row(ui, crate::tr!("jam-allow-edit"), Some(crate::tr!("jam-allow-edit-desc")), |ui| {
-                    if toggle(ui, &mut edit, crate::tr!("jam-allow-edit")).changed() {
-                        app.jam.edit = edit;
-                        app.jam.set_control(edit || on, edit || queue);
-                    }
-                });
-            }
-        } else {
-            let desc = match (app.jam.queue, app.jam.control) {
-                _ if app.jam.can_edit() => crate::tr!("jam-guest-edit"),
-                _ if app.jam.can_play_now() => crate::tr!("jam-guest-play-now"),
-                (true, true) => crate::tr!("jam-guest-can-do-both"),
-                (true, false) => crate::tr!("jam-guest-can-add"),
-                (false, true) => crate::tr!("jam-guest-can-control"),
-                (false, false) => crate::tr!("jam-host-controls"),
-            };
-            setting_row(ui, crate::tr!("jam-follow-host"), Some(desc), |_| {});
-        }
-        divider(ui);
-        let (title, desc, label) = if host {
-            (crate::tr!("jam-end"), crate::tr!("jam-end-desc"), crate::tr!("jam-end-button"))
-        } else {
-            (crate::tr!("jam-leave"), crate::tr!("jam-leave-desc"), crate::tr!("jam-leave-button"))
-        };
-        setting_row(ui, title, Some(desc), |ui| {
-            if pill(ui, label, Some(icon::LOG_OUT), false).clicked() {
-                leave(app);
-            }
-        });
-    });
-
-    let n = app.jam.members.len();
-    section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
-    settings_card(ui, |ui| {
-        ui.add_space(6.0);
-        for m in &app.jam.members {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-            let is_host = m.id == app.jam.host;
-            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
-            let name = if m.id == app.jam.you { crate::tr!("jam-yourself", name = m.name.as_str()) } else { m.name.clone() };
-            let mut end = rect.right() - 4.0;
-            if is_host {
-                end = ui.painter().text(pos2(end, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim()).left();
-            } else if host && app.jam.transfer && status.is_none() {
-                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                let button = super::widgets::chip(&mut row, crate::tr!("jam-transfer"), false);
-                end = button.rect.left();
-                if button.clicked() {
-                    app.dialog = Some(super::Dialog::TransferJam(m.clone()));
-                }
-            }
-            let start = pos2(rect.left() + 34.0, rect.center().y - 9.0);
-            super::widgets::text_at(ui, start, &name, theme::semibold(14.5), theme::text(), (end - start.x - 8.0).max(0.0));
-        }
-        ui.add_space(6.0);
     });
 }
 

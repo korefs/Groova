@@ -103,7 +103,10 @@ impl Links {
         self.peers.retain(|id, p| members.iter().any(|m| m.id == *id && m.p2p && m.connection == p.connection));
         let offer = self.you == host;
         for member in members.iter().filter(|m| m.p2p && m.id != self.you && (offer || m.id == host)) {
-            if self.peers.contains_key(&member.id) { continue; }
+            if let Some(peer) = self.peers.get_mut(&member.id) {
+                peer.name.clone_from(&member.name);
+                continue;
+            }
             let (send, messages) = mpsc::channel(16);
             let (description, remote) = mpsc::channel(1);
             let id = member.id.clone();

@@ -11,6 +11,7 @@ use crate::ytm::SongRating;
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
+use crate::jam::ActivityKind;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
 impl App {
@@ -152,6 +153,7 @@ impl App {
                 if self.playing_song().is(&t.id) {
                     return;
                 }
+                self.jam.record(ActivityKind::Pick, &t.title);
                 let entry = super::jam::host_entry(self, t, false);
                 self.queue.play_now(entry);
                 super::jam::reorder(self);
@@ -180,6 +182,7 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
+                self.jam.record(ActivityKind::Next, &t.title);
                 let entry = super::jam::host_entry(self, t, true);
                 let start = self.queue.play_next(entry);
                 super::jam::reorder(self);
@@ -191,6 +194,7 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
+                self.jam.record(ActivityKind::Add, &t.title);
                 let entry = super::jam::host_entry(self, t, false);
                 let start = self.queue.enqueue(entry);
                 super::jam::reorder(self);
@@ -206,6 +210,7 @@ impl App {
                     return;
                 }
                 self.drop_pending_play();
+                self.jam.record(ActivityKind::Pick, &self.queue.entries[i].track.title);
                 self.queue.index = Some(i);
                 self.queue.drop_explicit();
                 self.picked = true;
@@ -213,18 +218,21 @@ impl App {
             }
             Action::QueueRemove(i) => {
                 if let Some(saved) = self.queue.remove(i) {
+                    self.jam.record(ActivityKind::Edit, "");
                     self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
                     self.prefetch_next();
                 }
             }
             Action::QueueRemoveMany(rows) => {
                 if let Some(saved) = self.queue.remove_many(&rows) {
+                    self.jam.record(ActivityKind::Edit, "");
                     self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
                     self.prefetch_next();
                 }
             }
             Action::QueueNext(i) => {
                 if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
+                    self.jam.record(ActivityKind::Edit, "");
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -233,11 +241,13 @@ impl App {
             }
             Action::QueueClear => {
                 if let Some(saved) = self.queue.clear() {
+                    self.jam.record(ActivityKind::Edit, "");
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                self.jam.record(ActivityKind::Add, &track.title);
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
                 let entry = super::jam::host_entry(self, track, false);
@@ -248,6 +258,7 @@ impl App {
             Action::QueueMove { from, gap, id, entry } => {
                 let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.occurrence_id() == entry.as_deref());
                 if same_row && self.queue.move_track(from, gap) {
+                    self.jam.record(ActivityKind::Edit, "");
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -688,6 +699,7 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        self.jam.record(ActivityKind::Edit, "");
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
         let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
         let start = self.queue.add_many(entries, next);

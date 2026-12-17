@@ -36,7 +36,10 @@ for (const [code, text] of Object.entries(languages)) {
     assert.deepEqual(Object.keys(text).sort(), Object.keys(languages.pt).sort());
     const html = render(page, null, code);
     assert.doesNotMatch(html, /{{|undefined/);
-    for (const value of Object.values(text)) assert.ok(html.includes(value), value);
+    assert.match(html, /href="https:\/\/apps\.microsoft\.com\/detail\/9PB4CKN8M5WF"/);
+    assert.ok(html.includes('Microsoft Store'));
+    assert.ok(html.includes('x64 · ZIP'));
+    for (const value of Object.values(text).flat()) assert.ok(html.includes(value), value);
     assert.ok(html.includes(`<html lang="${text.locale}">`));
     assert.equal(html.match(/aria-current="page"/g).length, 1);
     assert.ok(html.includes(`href="/${code}/" hreflang="${text.locale}" lang="${text.locale}" aria-current="page"`));

@@ -202,6 +202,7 @@ pub(super) fn host_edit(app: &mut App, from: String, name: String, revision: Str
     app.smart_seed = None;
     app.jam.order = Order::Added;
     super::forget_queue_actions(app);
+    app.jam.record(super::Activity::Edit, "");
     app.toast(crate::tr!("jam-guest-edited", name = name.as_str()));
     if clear || change == Change::Start {
         // A pending radio for the retained song must not refill a cleared queue.

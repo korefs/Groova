@@ -20,5 +20,5 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before making changes or opening a pull 
 
 - Run `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` before opening a PR. Run the app and report what you tried. A build alone isn't a check.
 - For relay changes, run `cargo test --locked --manifest-path server/Cargo.toml` and the [local smoke test](server/README.md#develop-and-test). For website changes, run `node --test server/landing/*.test.mjs` and check all three languages in a browser.
-- One change per PR. Use Conventional Commits and the [PR template](.github/pull_request_template.md). Keep at most two PRs open per person.
+- One change per PR. Use Conventional Commits and the [PR template](.github/pull_request_template.md).
 - Release Please manages versions, the changelog, and `groova-X.Y.Z` tags. Don't bump versions or create release tags by hand. Keep the [packaging workflow](.github/workflows/party.yml), desktop updater, and website aligned on ZIP names and platforms. Test updates in a disposable copy, never against a personal profile.
