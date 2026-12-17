@@ -199,7 +199,8 @@ fn wrap_rows(text: &str, width: f32, rows: usize, measure: impl Fn(&str) -> f32)
 /// language. (egui's label would lay its words out left to right.)
 pub fn note(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Response {
     if !crate::bidi::has_rtl(text) {
-        return ui.label(egui::RichText::new(text).font(font).color(color));
+        // Wrapped in a horizontal row too, where egui would let it run past the edge.
+        return ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     }
     let w = ui.available_width();
     let g = galley_wrapped_based(ui, text, font, color, w, usize::MAX, ui_base());
@@ -676,7 +677,18 @@ pub fn contrast(bg: Color32) -> Color32 {
     if l > 150.0 { Color32::from_gray(20) } else { Color32::WHITE }
 }
 
-/// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
+pub(super) fn primary_colors(ui: &Ui, h: f32) -> (Color32, Color32) {
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    if crate::preset::active().app.controls.accent_primary {
+        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
+    } else if theme::light() {
+        (theme::lerp_color(theme::text(), Color32::BLACK, h), Color32::WHITE)
+    } else {
+        (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h), Color32::from_gray(12))
+    }
+}
+
+/// Rounded pill button with the theme's primary or secondary colors.
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
     pill_button(ui, label, glyph, primary, true, None).0
 }
@@ -701,11 +713,8 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let (fill, fg) = if primary && c.accent_primary {
-        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
-    } else if primary {
-        if theme::light() { (theme::lerp_color(theme::text(), Color32::BLACK, h), Color32::WHITE) } else { (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h), Color32::from_gray(12)) }
+    let (fill, fg) = if primary {
+        primary_colors(ui, h)
     } else {
         (theme::glass(c.button_fill + c.button_hover * h), theme::text())
     };
@@ -1161,6 +1170,13 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     // Play button rises into the corner on hover; on the playing item it stays up
     // and shows pause.
     let active = active_state(ui, &c.target);
+    // A song's: Alt held over it plays a bit of its hook (hook_preview), bars on its cover.
+    if let Target::Song(t) = &c.target
+        && super::hook_preview::row(ui, t, pointer_on(&resp) && active.is_none())
+    {
+        ui.painter().rect_filled(img, radius, theme::shade(0.45));
+        equalizer(ui, Rect::from_center_size(img.center(), Vec2::splat((img.width() * 0.3).min(56.0))), ui.input(|i| i.time), true, Color32::WHITE);
+    }
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
     if h > 0.01 {
@@ -1227,6 +1243,23 @@ pub fn kept_downloaded(ui: &Ui, target: &Target) -> bool {
 
 /// Room the download mark takes at the start of a line, its gap after included.
 pub const DOWNLOAD_MARK_W: f32 = 18.0;
+
+/// The arrow settles into the tray, then fades before starting again.
+pub fn downloading(ui: &Ui, center: Pos2, color: Color32) {
+    let (dy, alpha) = if theme::anim_off() {
+        (0.0, 1.0)
+    } else {
+        let phase = (ui.input(|i| i.time) / theme::secs(1.2)).fract() as f32;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        let fade = (phase.min(1.0 - phase) / 0.18).clamp(0.0, 1.0);
+        (4.0 * (theme::ease_out(phase / 0.7) - 1.0), fade)
+    };
+    let p = center + vec2(0.0, 2.0 + dy);
+    let ink = egui::Stroke::new(1.5, theme::with_alpha(color, alpha));
+    ui.painter().line_segment([p - vec2(0.0, 6.0), p], ink);
+    ui.painter().line(vec![p + vec2(-3.0, -3.0), p, p + vec2(3.0, -3.0)], ink);
+    ui.painter().line_segment([center + vec2(-5.0, 5.0), center + vec2(5.0, 5.0)], egui::Stroke::new(1.5, color));
+}
 
 /// The mark of a downloaded song or a playlist kept downloaded, at the start of a line
 /// whose middle is `y`: an arrow down in a filled circle, as other music apps show it.
@@ -1728,7 +1761,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
 
 /// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.
 /// Neither, and the menu has no Go to album.
-fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
+pub(super) fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
     t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
 }
 
@@ -1958,6 +1991,11 @@ pub struct RowOpts {
     pub hidden: bool,
 }
 
+/// The plays column's text, cut short before the heart and the length at `text_right`: a
+/// long count ("986 млн прослушиваний") ran under the heart (#1034).
+fn plays_galley(ui: &Ui, plays: &str, px: f32, text_right: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    galley(ui, plays, theme::regular(13.5), color, (text_right - px - 8.0).max(0.0))
+}
 
 /// A song row's height with the space to the next.
 pub fn row_height(ui: &Ui) -> f32 {
@@ -2159,7 +2197,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     }
     // While selecting, the cover only shows the song (clicks pick) and picked rows are tinted.
     let h = if o.selected.is_some() { 0.0 } else { h };
-    let bars = o.current && !(o.replays && h > 0.0);
+    // Alt held over it plays a bit of its hook (hook_preview): its bars show meanwhile.
+    let previewing = super::hook_preview::row(ui, t, hovered && !o.current);
+    let bars = (o.current && !(o.replays && h > 0.0)) || previewing;
+    let bars_on = o.playing || previewing;
     if o.selected == Some(true) {
         ui.painter().rect_filled(rect, rl.radius, theme::with_alpha(o.accent, 0.14));
     }
@@ -2178,7 +2219,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if bars {
-            equalizer(ui, slot.shrink(4.0), o.time, o.playing, theme::with_alpha(o.accent, opacity));
+            equalizer(ui, slot.shrink(4.0), o.time, bars_on, theme::with_alpha(o.accent, opacity));
         } else if h > 0.5 {
             play_triangle(ui, slot.center(), 6.0, theme::text());
         } else {
@@ -2203,7 +2244,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         }
         if bars {
             ui.painter().rect_filled(img, tr, theme::shade(0.45));
-            equalizer(ui, img.shrink(10.0), o.time, o.playing, Color32::WHITE);
+            equalizer(ui, img.shrink(10.0), o.time, bars_on, Color32::WHITE);
         } else if h > 0.0 {
             ui.painter().rect_filled(img, tr, theme::shade(rl.image_dim * h));
             play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));
@@ -2245,11 +2286,18 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     };
     let title_y = if sub.is_some() { cy - 18.0 } else { cy - 9.0 };
     // A downloaded song is marked at the start of its second line (of its only one, with none).
-    let marked = crate::downloads::is_listed(t);
+    let pending = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<(String, String)>>>(egui::Id::unique("song-downloads")))
+        .is_some_and(|songs| songs.iter().any(|(id, _)| id == &t.id));
+    let marked = pending || crate::downloads::is_listed(t);
     let mark_w = if marked { DOWNLOAD_MARK_W } else { 0.0 };
     let (title_x, title_room) = if sub.is_none() { (x + mark_w, title_w - mark_w) } else { (x, title_w) };
     if marked {
-        download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
+        let y = if sub.is_some() { cy + 10.0 } else { cy };
+        if pending {
+            downloading(ui, pos2(x + 6.5, y), title_col);
+        } else {
+            download_mark(ui, x, y, opacity);
+        }
     }
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
@@ -2258,7 +2306,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
-        ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
+        let g = plays_galley(ui, p, px, text_right, dim);
+        let pr = Rect::from_min_size(pos2(px, cy - g.size().y / 2.0), g.size());
+        ui.painter().galley(pr.min, g.clone(), dim);
+        tip_if_elided(ui, pr, &g, p);
     }
     if let (Some(ax), Some(album)) = (album_x, &t.album) {
         let w = plays_x.unwrap_or(text_right) - ax - 10.0;
@@ -3508,6 +3559,39 @@ mod shelf_touch_tests {
         }
         assert_eq!(p.arrows, (false, true));
     }
+
+    #[test]
+    fn vertical_macos_trackpad_scroll_over_a_shelf_leaves_the_shelf_still() {
+        let mut p = Page::new(false);
+        let mut glide = super::super::wheel::Glide::macos();
+        let over = p.on(0, 300.0);
+        p.frame(vec![Event::PointerMoved(over)]);
+        let wheel = |x, y, phase, source| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(x, y),
+            phase,
+            modifiers: Modifiers::NONE,
+            source,
+        };
+        let seq = [
+            wheel(-1.5, -18.0, TouchPhase::Start, egui::MouseWheelSource::Trackpad),
+            wheel(-3.0, -28.0, TouchPhase::Move, egui::MouseWheelSource::Trackpad),
+            wheel(-3.0, -28.0, TouchPhase::Move, egui::MouseWheelSource::Trackpad),
+            wheel(0.0, 0.0, TouchPhase::End, egui::MouseWheelSource::Trackpad),
+            wheel(-6.0, -5.0, TouchPhase::Start, egui::MouseWheelSource::Momentum),
+            wheel(-4.0, -3.0, TouchPhase::Move, egui::MouseWheelSource::Momentum),
+            wheel(0.0, 0.0, TouchPhase::End, egui::MouseWheelSource::Momentum),
+        ];
+        for ev in seq {
+            let mut events = vec![ev];
+            glide.filter(&mut events, p.time, 1.0 / 60.0, 600.0);
+            p.frame(events);
+        }
+        p.idle(2);
+        let seen = p.seen();
+        assert!(seen.page > 40.0, "the page didn't scroll vertically: {seen:?}");
+        assert_eq!(seen.shelf, [0.0, 0.0], "the shelf captured horizontal scroll: {seen:?}");
+    }
 }
 
 #[cfg(test)]
@@ -4134,5 +4218,37 @@ mod double_click_tests {
         q.click(2, RowPick::Toggle);
         q.click(2, RowPick::Toggle);
         assert!(q.rows.is_empty() && q.on);
+    }
+}
+
+#[cfg(test)]
+mod play_count_tests {
+    use super::plays_galley;
+    use egui::RawInput;
+
+    #[test]
+    fn a_long_play_count_stops_before_the_heart() {
+        let ctx = egui::Context::default();
+        // A row's text starts after its cover; the heart's slot starts at `text_right`.
+        let x = 100.0;
+        for plays in ["986M прослушиваний", "986 млн прослушиваний", "7,1 млрд прослушиваний", "986 مليون استماعاً"] {
+            for avail in [530.0, 600.0, 700.0, 900.0] {
+                let text_right = x + avail;
+                let px = x + avail * 0.82;
+                let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                    // Before, the whole count was drawn, past the heart on rows this narrow.
+                    let whole = ui.painter().layout_no_wrap(plays.to_owned(), crate::theme::regular(13.5), egui::Color32::WHITE);
+                    if avail <= 600.0 && plays.starts_with("986 млн") {
+                        assert!(px + whole.size().x > text_right, "{plays:?} at {avail}: the count would have fit anyway");
+                    }
+                    let g = plays_galley(ui, plays, px, text_right, egui::Color32::WHITE);
+                    assert!(px + g.size().x <= text_right - 8.0 + 0.5, "{plays:?} at {avail}: ends at {} past {}", px + g.size().x, text_right - 8.0);
+                    // A short one is shown whole.
+                    let short = plays_galley(ui, "1M", px, text_right, egui::Color32::WHITE);
+                    assert!(!super::is_elided(&short, "1M"));
+                });
+                output.textures_delta.clear();
+            }
+        }
     }
 }

@@ -83,3 +83,5 @@ player-sleep-timer = Timer de sono
 player-sleep-off = Desativado
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Fim da faixa
+player-most-replayed = Trecho mais repetido
+player-most-replayed-at = Trecho mais repetido · { $time }
