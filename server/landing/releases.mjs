@@ -29,6 +29,9 @@ export function render(html, release, language = 'pt', isRoot = false) {
   const base = release && `${repo}/download/${release.tag}`;
   const fields = {
     ...text,
+    languageCode: language,
+    macSteps: text.macSteps.map(step => `<li>${step}</li>`).join(''),
+    windowsSteps: text.windowsSteps.map(step => `<li>${step}</li>`).join(''),
     pagePath: isRoot ? '/' : `/${language}/`,
     languageLinks: Object.entries(languages).map(([code, { locale }]) =>
       `<a href="/${code}/" hreflang="${locale}" lang="${locale}" aria-current="${code === language ? 'page' : 'false'}">${code.toUpperCase()}</a>`
@@ -42,6 +45,7 @@ export function render(html, release, language = 'pt', isRoot = false) {
     const file = release?.files[key];
     fields[key] = file ? `${base}/${file.name}` : repo;
     fields[`${key}-size`] = file ? ` · ${size.format(file.size / 1e6)} MB` : '';
+    fields[`${key}-guide`] = file ? `data-install="${key.startsWith('macos') ? 'mac' : 'windows'}"` : '';
   }
   return html.replace(/{{([\w-]+)}}/g, (_, key) => fields[key]);
 }

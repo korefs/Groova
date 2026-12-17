@@ -103,6 +103,31 @@
     dialog ol{padding-left:22px;color:#d2d2d8;line-height:1.55;margin-bottom:0}
     dialog li{padding-left:5px;margin:12px 0}
     dialog li::marker{font-weight:bold;color:var(--green)}
+    .install-dialog{width:min(800px,96%,max(620px,96vh));max-width:96%;max-height:96dvh;padding:clamp(14px,3vw,24px);overflow:auto}
+    .install-dialog .heading{margin-bottom:3px;flex-wrap:nowrap}
+    .install-dialog small{color:var(--green);font-size:15px;letter-spacing:-.02em;margin-left:6px}
+    .install-dialog .note{color:var(--soft);font-size:13px}
+    .install-dialog a{color:var(--green);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+    .guide-screen{position:relative;margin:16px 0;border-radius:13px;overflow:hidden}
+    .guide-screen video{border-radius:0}
+    #guide-target{position:absolute;min-width:30px;min-height:26px;transform:translate(-50%,-50%);border-radius:5px}
+    #guide-target:is(:hover,:focus-visible),.guide-screen.paused #guide-target{background:#bdff531a;box-shadow:0 0 0 2px var(--green),0 0 0 4px #18261999}
+    .guide-progress{display:flex;gap:6px}
+    .guide-progress button{flex:1;padding:9px 0}
+    .guide-progress button:after{content:'';display:block;height:4px;background:#48484e;border-radius:5px}
+    .guide-progress button:is(:hover,[aria-current=step]):after{background:var(--green)}
+    .guide-controls,.guide-caption,.guide-foot{display:flex;gap:12px;align-items:center}
+    .guide-caption{align-items:baseline;margin:6px 0 12px;min-height:3em;font-weight:540}
+    #guide-count{color:var(--green);font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .guide-controls{gap:8px;flex-wrap:wrap}
+    .guide-controls button{display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid #49494e;font-size:14px;font-weight:600;border-radius:24px;padding:8px 14px}
+    .guide-controls button[hidden]{display:none}
+    .guide-controls button:disabled{opacity:.42;pointer-events:none}
+    #guide-play{background:var(--green);border-color:transparent;color:var(--ink);margin-right:auto}
+    .guide-foot{border-top:1px solid #38383e;padding-top:12px;margin-top:16px;justify-content:space-between;flex-wrap:wrap}
+    .guide-foot p{flex:1 1 270px}
+    .guide-links{display:flex;gap:14px;flex-wrap:wrap}
+    @media(max-width:540px){.guide-controls button{padding:8px 10px;font-size:13px}.guide-controls{gap:5px}.guide-caption{font-size:15px;min-height:4.5em}.guide-screen{margin-bottom:6px}.guide-foot{gap:6px}.install-dialog small{display:block;margin-left:0}}
     @media(max-width:1000px){.wrap{width:91%}.platforms{gap:10px}.download{padding:19px 15px;gap:12px}.arrow{width:34px;height:34px}.download small{font-size:12px}.lead{max-width:95%}.os{width:25px}}
     @media(max-width:800px){.wrap{max-width:560px;width:89%}header{height:74px}.brand{font-size:20px;gap:7px}.brand img{width:30px}nav{gap:16px;font-size:13px}nav a{padding:8px 11px}.hero{grid-template-columns:1fr;padding:40px 0 44px;gap:46px}.art{width:80%;max-width:364px;margin:auto}.lead{max-width:430px;font-size:17px}h1{font-size:clamp(52px,12vw,72px);margin:18px 0}.platforms{grid-template-columns:1fr}.download{padding:16px 21px;gap:18px}.download small{font-size:13px}.os{width:28px}.arrow{width:40px;height:40px}h2{font-size:21px}.heading{margin-bottom:14px}.meta,footer{align-items:flex-start;flex-direction:column;gap:12px}footer{margin-top:30px}.meta{font-size:12px}}
     @media(max-width:450px){nav a span{display:none}nav a{padding:9px}nav a svg{width:18px;height:18px}nav{gap:14px}.brand{font-size:19px}nav button,.heading .link{font-size:12px}.download{padding:15px 16px;gap:12px}.lead{font-size:16px}.heading{flex-wrap:wrap}}
@@ -165,7 +190,7 @@
       <section aria-labelledby="download">
         <div class="heading"><h2 id="download">{{download}}</h2><a class="link" href="https://github.com/korefs/Groova/releases">{{releases}} <svg aria-hidden="true"><use href="#external"/></svg></a></div>
         <div class="platforms">
-          <a class="download" href="{{windows-x64}}">
+          <a class="download" href="{{windows-x64}}" {{windows-x64-guide}}>
             <svg class="os" aria-hidden="true" viewBox="0 0 24 24"><path d="M0 0h11.3v11.3H0zm12.7 0H24v11.3H12.7zM0 12.7h11.3V24H0zm12.7 0H24V24H12.7z"/></svg>
             <div><strong>Windows</strong><small>x64 · ZIP{{windows-x64-size}}</small></div><span class="arrow"><svg aria-hidden="true"><use href="#down"/></svg></span>
           </a>
@@ -173,11 +198,11 @@
             <svg class="os" aria-hidden="true" viewBox="0 0 24 24"><path d="M0 0h11.3v11.3H0zm12.7 0H24v11.3H12.7zM0 12.7h11.3V24H0zm12.7 0H24V24H12.7z"/></svg>
             <div><strong>Microsoft Store</strong><small>Windows · x64</small></div><span class="arrow"><svg aria-hidden="true"><use href="#external"/></svg></span>
           </a>
-          <a class="download" href="{{macos-apple-silicon}}">
+          <a class="download" href="{{macos-apple-silicon}}" {{macos-apple-silicon-guide}}>
             <svg class="os" aria-hidden="true"><use href="#apple"/></svg>
             <div><strong>macOS</strong><small>Apple Silicon · ZIP{{macos-apple-silicon-size}}</small></div><span class="arrow"><svg aria-hidden="true"><use href="#down"/></svg></span>
           </a>
-          <a class="download" href="{{macos-intel}}">
+          <a class="download" href="{{macos-intel}}" {{macos-intel-guide}}>
             <svg class="os" aria-hidden="true"><use href="#apple"/></svg>
             <div><strong>macOS</strong><small>Intel · ZIP{{macos-intel-size}}</small></div><span class="arrow"><svg aria-hidden="true"><use href="#down"/></svg></span>
           </a>
@@ -205,5 +230,30 @@
       <li>{{control}}</li>
     </ol>
   </dialog>
+  <dialog class="install-dialog" id="install-dialog" aria-labelledby="install-title" aria-describedby="install-starting">
+    <div class="heading"><h2 id="install-title">{{installTitle}} <small id="guide-os"></small></h2><button type="button" id="install-close" aria-label="{{close}}"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m5 5 14 14m0-14L5 19"/></svg></button></div>
+    <p class="note" id="install-starting">{{installStarting}}</p>
+    <div class="guide-screen">
+      <video id="install-video" muted playsinline preload="none" data-language="{{languageCode}}" aria-labelledby="install-title" aria-describedby="guide-step"></video>
+      <button id="guide-target" aria-label="{{guideNext}}" aria-describedby="guide-step" hidden></button>
+    </div>
+    <div class="guide-progress"></div>
+    <div class="guide-caption" aria-live="polite" aria-atomic="true"><span id="guide-count"></span><p id="guide-step"></p></div>
+    <div class="guide-controls">
+      <button id="guide-play"><span>▶　{{guidePlay}}</span><span hidden>Ⅱ　{{guidePause}}</span><span hidden>↻　{{guideReplay}}</span></button>
+      <button id="guide-back">{{guideBack}}</button>
+      <button id="guide-next">{{guideNext}}</button>
+    </div>
+    <ol id="mac-steps" hidden>{{macSteps}}</ol>
+    <ol id="windows-steps" hidden>{{windowsSteps}}</ol>
+    <div class="guide-foot note">
+      <p>{{installSafety}}</p>
+      <div class="guide-links">
+        <a href="https://github.com/korefs/Groova" target="_blank" rel="noopener noreferrer">{{installSource}}</a>
+        <a id="download-again" href="#download">{{downloadAgain}}</a>
+      </div>
+    </div>
+  </dialog>
+  <script src="/music/install.js" defer></script>
 </body>
 </html>

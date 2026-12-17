@@ -8,7 +8,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/music/groova.mp4"]
+    "run_worker_first": ["/music/groova.mp4", "/music/install-*"]
   },
   "routes": [
     { "pattern": "groova.cc/*", "zone_name": "groova.cc" }
