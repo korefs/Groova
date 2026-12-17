@@ -111,7 +111,7 @@ fn reactions(ui: &mut Ui, s: &mut Session) {
             }
         }
         ui.add_space(8.0);
-        if widgets::chip(ui, crate::tr!("jam-profile"), s.draft.is_some()).clicked() {
+        if widgets::icon_chip(ui, icon::CIRCLE_USER, crate::tr!("jam-profile"), s.draft.is_some()).clicked() {
             s.draft = if s.draft.is_some() { None } else { Some((s.nickname.as_ref().unwrap_or(&s.name).clone(), s.profile.clone())) };
         }
     });
