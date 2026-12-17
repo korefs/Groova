@@ -1169,6 +1169,7 @@ impl App {
             destination::discover();
             self.speakers_wanted = Some(std::time::Instant::now());
         } else if self.destination.is_remote() {
+            if self.jam.active() { self.hook_preview.cancel_private(); }
             self.destination = Destination::default();
             self.destination_name.clear();
             self.audio.send(crate::audio::AudioCmd::SetDestination(Destination::default()));

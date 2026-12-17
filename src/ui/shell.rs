@@ -1690,6 +1690,9 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     paint_cover(ui, art, &c.thumbs, radius, 1.0);
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
+    if let Target::Song(t) = &c.target {
+        super::hook_preview::row(&resp, t, false);
+    }
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
     widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
@@ -1928,13 +1931,23 @@ const ALT_WAIT: f64 = 0.25;
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
 pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
-    // Alt itself comes as a key too (`AltLeft`), held down: not another one. A key counts
-    // even when it went down and up within one frame (a quick Alt+Left).
-    let not_alt = |k: &egui::Key| !matches!(k, egui::Key::AltLeft | egui::Key::AltRight);
-    let (down, other, now) = ctx.input(|i| {
-        let m = i.modifiers;
-        let key = i.keys_down.iter().any(not_alt) || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if not_alt(key)));
-        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || key, i.time)
+    use egui::{Event, Key, Modifiers};
+    // The modifier flags can recover even when a physical key-up was missed.
+    // Don't let a stale left/right Command, Control or Shift veto future Alt holds.
+    let ordinary = |key: &Key| !matches!(key, Key::AltLeft | Key::AltRight | Key::ControlLeft | Key::ControlRight
+        | Key::SuperLeft | Key::SuperRight | Key::ShiftLeft | Key::ShiftRight);
+    let (down, other, released, now) = ctx.input(|i| {
+        // A release and a fresh press may arrive together. Only shortcuts in
+        // the current hold count, including a quick Alt+Left within one frame.
+        let events = &i.raw.events;
+        let release = events.iter().rposition(|e| matches!(e, Event::ModifiersChanged(m) if !m.alt));
+        let chord = events[release.map_or(0, |n| n + 1)..].iter().any(|e| match e {
+            Event::ModifiersChanged(m) => *m != Modifiers::ALT,
+            Event::Key { key, pressed: true, .. } => ordinary(key),
+            _ => false,
+        });
+        let other = i.modifiers != Modifiers::ALT || i.keys_down.iter().any(ordinary) || chord;
+        (i.focused && i.modifiers.alt, other, release.is_some(), i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.
@@ -1943,6 +1956,7 @@ pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
         *since = match (down, other) {
             (false, _) => None,
             (true, true) => Some(f64::INFINITY),
+            (true, false) if released => Some(now),
             (true, false) => Some(since.unwrap_or(now)),
         };
         *since
@@ -2411,6 +2425,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             ui.painter().circle_filled(dot, 1.6, theme::glass(0.5));
         }
         let ar = ui.interact(art, ui.scope_id().with("np-art"), Sense::click());
+        super::hook_preview::row(&ar, t, false);
         // Like the corner's button: opens now playing, or closes it while it's open.
         let np_open = app.np_open;
         let ar = named(ar, if np_open { crate::tr!("ui-close-now-playing") } else { crate::tr!("ui-open-now-playing") }).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3159,7 +3174,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
-    if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
+    // Leave `shown` untouched during a private preview: follow the latest
+    // song once the gesture ends, without moving the listener's target.
+    if !app.hook_preview.defer_queue_scroll() && ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
         ui.data_mut(|d| d.insert_temp(shown, at));
         area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
     }

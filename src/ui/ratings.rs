@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use egui::{Color32, Context, Id, Key, LayerId, Order, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Color32, Context, Id, Key, PointerButton, Rect, Response, Sense, Ui};
+#[cfg(test)]
+use egui::{pos2, vec2};
 
 use crate::backend::{Backend, Req};
 use crate::model::Track;
@@ -240,20 +242,7 @@ pub(super) fn like_gesture(
 }
 
 pub(super) fn unlike_hint(ui: &Ui, response: &Response) {
-    let ctx = ui.ctx();
-    let layer = LayerId::new(Order::Tooltip, response.id.with("unlike-hint"));
-    let painter = ctx.layer_painter(layer);
-    let anchor = ctx.layer_transform_to_global(response.layer_id).map_or(response.rect, |transform| transform * response.rect);
-    let screen = ctx.content_rect();
-    let text = theme::text();
-    let g = painter.layout_no_wrap(crate::tr!("settings-ratings-hold-to-remove").to_owned(), theme::semibold(12.0), text);
-    let size = g.size() + vec2(16.0, 8.0);
-    let left = (anchor.center().x - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left() + 4.0);
-    let top = (anchor.top() - size.y - 4.0).max(screen.top() + 4.0);
-    let rect = Rect::from_min_size(pos2(left, top), size);
-    painter.rect_filled(rect, theme::corner(7.0), theme::menu_fill_solid());
-    painter.galley(rect.min + vec2(8.0, 4.0), g, text);
-    ctx.move_to_top(layer);
+    widgets::hold_hint(ui.ctx(), response, crate::tr!("settings-ratings-hold-to-remove"));
 }
 
 pub(super) fn unlike_heart(ui: &Ui, center: egui::Pos2, size: f32, fill: f32, outline: Color32, color: Color32, progress: f32) {

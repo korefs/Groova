@@ -120,7 +120,8 @@ fn now_playing(app: &App, ui: &mut Ui) {
     };
     let t = &entry.track;
     let side = (w * 0.23).clamp(92.0, 160.0);
-    let (r, _) = ui.allocate_exact_size(vec2(w, side.max(142.0) + 36.0), Sense::hover());
+    let (r, card) = ui.allocate_exact_size(vec2(w, side.max(142.0) + 36.0), Sense::hover());
+    crate::ui::hook_preview::row(&card, t, false);
     let p = ui.painter();
     p.rect_filled(r, theme::panel_radius(), theme::glass_panel(0.055));
     // Fade the album accent behind the cover, staying inside the rounded rim.
@@ -166,6 +167,7 @@ fn next_songs(app: &mut App, ui: &mut Ui) {
             let sense = if enabled { Sense::click() } else { Sense::hover() };
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), sense);
             let t = &entry.track;
+            let previewing = crate::ui::hook_preview::row(&resp, t, false);
             if enabled {
                 let label = crate::tr!("player-play-item", title = t.title.as_str());
                 let resp = widgets::named(resp, &label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -175,8 +177,24 @@ fn next_songs(app: &mut App, ui: &mut Ui) {
             }
             let art = Rect::from_center_size(r.left_center() + vec2(20.0, 0.0), Vec2::splat(40.0));
             widgets::paint_cover(ui, art, &t.thumbs, 6.0, 1.0);
+            if previewing {
+                ui.painter().rect_filled(art, 6.0, theme::shade(0.45));
+                widgets::equalizer(ui, art.shrink(10.0), ui.input(|i| i.time), true, Color32::WHITE);
+            }
             let x = art.right() + 12.0;
-            let width = (r.right() - x).max(0.0);
+            let mut end = r.right();
+            if crate::ui::hook_preview::available(ui, t) {
+                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                let label = crate::tr!("jam-preview");
+                let button = if r.width() > widgets::pill_width(&row, label, Some(icon::HEADPHONES)) + 230.0 {
+                    pill(&mut row, label, Some(icon::HEADPHONES), false)
+                } else {
+                    widgets::icon_button(&mut row, icon::HEADPHONES, 18.0, label, previewing)
+                };
+                end = button.rect.left() - 8.0;
+                crate::ui::hook_preview::button(button, t);
+            }
+            let width = (end - x).max(0.0);
             let subtitle = added_by(&app.jam, entry).map_or_else(|| t.artist_line(), |name| crate::tr!("player-added-by", name = name));
             text_at(ui, pos2(x, r.center().y - 19.0), &t.title, theme::semibold(14.5), theme::text(), width);
             text_at(ui, pos2(x, r.center().y + 2.0), &subtitle, theme::regular(13.0), theme::text_dim(), width);
