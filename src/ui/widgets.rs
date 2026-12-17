@@ -1274,6 +1274,48 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     }
 }
 
+/// A short Home shortcut. The cover plays, the title opens the item as on a full card.
+pub fn dial_tile(ui: &mut Ui, c: &Card, width: f32, liked: bool, acts: &mut Vec<Action>) {
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("hover"), pointer_on(&resp), 0.16);
+    let cover = Rect::from_min_size(r.min, Vec2::splat(r.height()));
+    let radius = theme::thumb_radius();
+    ui.painter().rect_filled(r, radius, theme::glass(0.105 + 0.12 * h));
+    focus_ring(ui, &resp, r, radius);
+    paint_cover(ui, cover, &c.thumbs, radius, 1.0);
+    let active = active_state(ui, &c.target);
+    let playing = active == Some(true);
+    let label = if playing { tr!("player-pause-item", title = c.title.as_str()) } else { tr!("player-play-item", title = c.title.as_str()) };
+    let play = named(ui.interact(cover, resp.id.with("play"), Sense::click()), &label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if h > 0.0 || active.is_some() || play.has_focus() {
+        let alpha = if active.is_some() || play.has_focus() { 1.0 } else { h };
+        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+        ui.painter().circle_filled(cover.center(), 16.0, theme::with_alpha(accent, alpha));
+        play_pause_glyph(ui, cover.center(), 7.0, theme::with_alpha(theme::on_fill(accent), alpha), playing);
+    }
+    let x = cover.right() + 10.0;
+    let title = galley_wrapped(ui, &c.title, theme::bold(14.0), theme::text(), (r.right() - x - 34.0).max(1.0), 2);
+    galley_tipped(ui, pos2(x, r.center().y - title.size().y / 2.0), title, theme::text(), &c.title);
+    let menu = Rect::from_center_size(r.right_center() - vec2(17.0, 0.0), Vec2::splat(28.0));
+    let more = more_button(ui, menu, resp.id.with("more"), tr!("ui-options"));
+    let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, None, acts));
+    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, None, acts));
+    if play.clicked() {
+        match &c.target {
+            _ if active.is_some() => acts.push(Action::TogglePlay),
+            Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
+            t => acts.push(Action::PlayCollection(t.clone(), false)),
+        }
+    } else if resp.clicked() && !more.clicked() {
+        acts.push(Action::Open(c.target.clone()));
+    }
+}
+
 /// Whether the playlist `target` is kept downloaded (its menu's Keep downloaded).
 pub fn kept_downloaded(ui: &Ui, target: &Target) -> bool {
     let Target::Playlist(id) = target else { return false };

@@ -917,7 +917,7 @@ pub struct App {
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
     /// Center the search box in the top bar when there is room.
-    centered_search_bar: bool,
+    centered_search_bar: Option<bool>,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1622,7 +1622,7 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
-            centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
+            centered_search_bar: get("centered_search_bar").map(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -2919,6 +2919,19 @@ impl eframe::App for App {
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
+            // A single row above the panes leaves the library and queue aligned.
+            let pane = crate::preset::hex(&app_style.pane_color).map(|c| {
+                shell::flat_bar_color(self).unwrap_or(if light { Color32::WHITE } else { c })
+            });
+            let header = pane.map(|_| {
+                let left = if cfg!(target_os = "macos") { 120 } else { 16 };
+                egui::Panel::top("browse-header").resizable(false)
+                    .exact_size(app_style.search_look.height.max(42.0) + 16.0)
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left, right: 0, top: 8, bottom: 8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| shell::top_bar(self, ui)).inner
+            });
+            let pane_frame = |color| egui::Frame::new().fill(color).corner_radius(theme::panel_radius());
             // The logo's row is 32 points tall.
             // On macOS the window controls and sidebar toggle occupy the row above it.
             let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
@@ -2935,6 +2948,9 @@ impl eframe::App for App {
                     .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
+            let side_frame = pane.map_or(side_frame, |color| pane_frame(color)
+                .outer_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 })
+                .inner_margin(egui::Margin::symmetric(10, 14)));
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
@@ -2980,9 +2996,12 @@ impl eframe::App for App {
                 // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
                 let w = shell::queue_w(self, room);
+                let frame = pane.map_or_else(|| egui::Frame::new().fill(theme::panel(0.42)), |color| {
+                    pane_frame(color).outer_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 0 })
+                });
                 let panel = egui::Panel::right("queue").resizable(false)
                     .exact_size(w * q)
-                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
+                    .frame(frame.inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
                 // Once it's all the way out: the left edge drags.
@@ -2991,9 +3010,24 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            let frame = if let Some(color) = pane {
+                pane_frame(color).outer_margin(egui::Margin::symmetric(8, 0))
+                    .inner_margin(egui::Margin { left: 22, right: 0, top: 12, bottom: 0 })
+            } else {
+                egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 })
+            };
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(frame)
                 .show(ui, |ui| {
+                    if let Some(back) = header {
+                        self.page_insets = [0.0, 0.0];
+                        if !light && shell::flat_bar_color(self).is_none() {
+                            let r = ui.max_rect() + frame.inner_margin;
+                            shell::pane_wash(ui, r, self.accent);
+                        }
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
+                        return back;
+                    }
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
                     let under_bar = glass && app_style.glass.bar.is_some() && floating_slot.is_some();
@@ -3358,7 +3392,9 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
-        storage.set_string("centered_search_bar", b(self.centered_search_bar));
+        if let Some(centered) = self.centered_search_bar {
+            storage.set_string("centered_search_bar", b(centered));
+        }
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
