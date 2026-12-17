@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::audio::AudioCmd;
 use crate::backend::{self, Req};
 use crate::link::Link;
+use crate::jam::ActivityKind;
 use crate::lyrics::Lyrics;
 use crate::model::Track;
 
@@ -407,6 +408,7 @@ impl App {
         if !played {
             return;
         }
+        if let Some(t) = self.queue.current() { self.jam.record(ActivityKind::Pick, &t.title); }
         super::jam::queue_replaced(self);
         self.drop_pending_play();
         self.picked = true;
@@ -1064,7 +1066,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.auto_advance();
                     }
                 }
                 if self.generation == before {
@@ -1291,7 +1293,7 @@ impl App {
                 if self.repeats_one() {
                     self.play_current();
                 } else {
-                    self.next();
+                    self.auto_advance();
                 }
             }
             _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
@@ -1316,9 +1318,20 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
+        let skipped = self.jam.is_host().then(|| self.current().map(|t| t.title.clone())).flatten();
+        self.advance_song(skipped);
+    }
+
+    /// Song endings, errors and automatic queue fills are not listener skips.
+    pub(super) fn auto_advance(&mut self) {
+        if !self.jam.guest() { self.advance_song(None); }
+    }
+
+    fn advance_song(&mut self, skipped: Option<String>) {
         if !self.advance_skipping_hidden() {
             return;
         }
+        if let Some(title) = skipped { self.jam.record(ActivityKind::Skip, &title); }
         let ending = self.handoff;
         self.handoff = ending || self.crossfade_skips;
         self.play_current();
@@ -1332,7 +1345,7 @@ impl App {
         let generation = self.generation;
         // With just this track in the queue, Repeat all would play it again.
         if self.queue.repeat != Repeat::All || self.queue.entries.len() > 1 || self.queue.fill.is_some() {
-            self.next();
+            self.auto_advance();
         }
         if self.generation == generation {
             // Nothing to advance to yet. Cancel a buffered play too, and carry on
@@ -1356,6 +1369,7 @@ impl App {
             return;
         }
         if self.queue.back_past(&self.hidden_tracks) {
+            if let Some(t) = self.queue.current() { self.jam.record(ActivityKind::Back, &t.title); }
             self.play_current();
         }
     }
@@ -1379,6 +1393,7 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Toggle);
         }
+        self.jam.record(if self.resume_at.is_some() || !self.playing() { ActivityKind::Resume } else { ActivityKind::Pause }, "");
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -1406,7 +1421,7 @@ impl App {
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
         if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
-            return self.next();
+            return self.auto_advance();
         }
         // Off can leave the song playing last, so autoplay's songs are wanted now.
         self.top_up();

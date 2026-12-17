@@ -1258,7 +1258,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let available = ui.available_width() - reserve;
+        let jam_width = super::jam::mini_jam::width(app, available - 150.0);
+        let narrowest = if jam_width > 0.0 || super::titlebar::custom() { 120.0 } else { 240.0 };
+        let reserve = if jam_width > 0.0 { reserve + jam_width + 12.0 } else { reserve };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
             ui.max_rect().x_range(),
@@ -1434,7 +1437,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
             }
-            if app.loading {
+            super::jam::mini_jam::show(app, ui, jam_width);
+            if app.loading && (jam_width == 0.0 || ui.available_width() >= 40.0) {
                 ui.add_space(10.0);
                 widgets::loader(ui);
             }
@@ -2055,15 +2059,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             vgradient(&p, Rect::from_min_max(pos2(full.left(), full.top() - px), pos2(full.right(), full.top())), Color32::TRANSPARENT, theme::shade(a));
         }
     }
-    let status = app.audio.status.clone();
     let track = app.current().cloned();
     let playing = app.playing();
-    let total = status
-        .duration()
-        .map(|d| d.as_secs_f32())
-        .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
-        .unwrap_or(0.0);
-    let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let total = app.seek_length();
+    let pos = app.seek_position(total);
 
     // The cover showing through the bar while now playing is closed, under the progress line.
     // Its blurred colours: the picture itself, stretched across a thin bar, is an unreadable crop.

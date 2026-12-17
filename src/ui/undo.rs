@@ -619,7 +619,7 @@ impl App {
                 super::jam::queue_came_back(self);
                 self.toast = None;
                 if go_on {
-                    self.next();
+                    self.auto_advance();
                 } else {
                     self.prefetch_next();
                 }

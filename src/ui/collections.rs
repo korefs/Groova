@@ -570,7 +570,7 @@ impl App {
         };
         let Some(filled) = self.queue.fill_saved(saved, id, load, tracks, more, playing_it) else { return };
         if filled.ran_out {
-            self.next();
+            self.auto_advance();
         } else if filled.was_at_end && !self.buffering {
             self.prefetch_next();
         }
