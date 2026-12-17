@@ -351,6 +351,9 @@ impl App {
                 // shows where it now belongs, and one unpinned that isn't played anymore goes.
                 if self.page == Page::Home && !self.home_mood {
                     self.request_home(None);
+                } else {
+                    // Picked up by the next visit to Home.
+                    self.home_stale = true;
                 }
             }
             Resp::Suggest { query, round, terms, mut hits } => {
@@ -563,6 +566,9 @@ impl App {
             Resp::Related { generation, epoch, shelves } => {
                 self.related.on_page(generation, epoch, self.backend.api().epoch(), shelves);
             }
+            Resp::Suggestions { id, generation, epoch, batch } => {
+                self.suggested.on_resp(&id, generation, epoch, self.backend.api().epoch(), batch, now);
+            }
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }
@@ -570,6 +576,22 @@ impl App {
                 if self.playing_id() == Some(video_id.as_str()) {
                     log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
                     self.segments = Some((video_id, segments));
+                }
+            }
+            Resp::Heatmap { video_id, heatmap } => {
+                match heatmap {
+                    Ok(heatmap) => {
+                        match &heatmap {
+                            Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
+                            None => log::info!("most replayed {video_id}: none"),
+                        }
+                        self.heatmaps.insert(video_id, heatmap);
+                    }
+                    // Asked again the next time it plays.
+                    Err(e) => {
+                        log::warn!("most replayed {video_id}: {e}");
+                        self.heatmaps.remove(&video_id);
+                    }
                 }
             }
             Resp::LyricsExtras { video_id, source, target, extras, generation } => {
@@ -920,6 +942,8 @@ impl App {
                     && self.current_id() == Some(listed.as_str())
                     && let Some(track) = self.current().cloned()
                 {
+                    // What plays is known now: SponsorBlock may be asked about it.
+                    self.song_lookup = None;
                     let shown = match song {
                         // The song keeps the listed track's album and art when it has none.
                         Some(song) => {
@@ -1052,6 +1076,7 @@ impl App {
             picks_expanded: false,
         });
         self.home_loading = false;
+        self.home_stale = false;
         if self.page == Page::Home {
             self.loading = false;
         }
@@ -1289,6 +1314,7 @@ impl App {
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
+        self.suggested.sync_account(self.backend.api().epoch());
         self.logged_in = v;
         super::saved::reset(v);
         self.library_removals = Default::default();

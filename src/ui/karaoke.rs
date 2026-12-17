@@ -516,7 +516,7 @@ impl Cfg {
         }
     }
     // Each takes the text it sets, so a line in a script the font lacks is all Inter.
-    // A romanization sung in a line's place (the pill's) keeps the app font, as Settings
+    // A romanization sung in a line's place keeps the app font, as Settings
     // says romanizations do.
     fn main_font(&self, text: &str, romanized: bool) -> FontId {
         self.line_font(self.weight, self.size, text, romanized)
@@ -859,9 +859,59 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
 }
 
 /// Romanization for a line: timed (from the lyrics) or plain text.
+#[derive(Clone, Copy)]
 pub enum Roman<'a> {
     Timed(&'a [Part], &'a str),
     Text(&'a str),
+}
+
+impl<'a> Roman<'a> {
+    pub(super) fn text(self) -> &'a str {
+        match self {
+            Self::Timed(_, text) | Self::Text(text) => text,
+        }
+    }
+}
+
+/// A replacement for layout only. Seeking, copying and saved lyrics keep the source.
+fn main_line(line: &Line, roman: Option<Roman<'_>>, only: bool) -> Option<Line> {
+    if !only || line.instrumental {
+        return None;
+    }
+    let (text, parts) = match roman? {
+        Roman::Timed(parts, text) => (text, parts.to_vec()),
+        Roman::Text(text) => {
+            // Keep a line sweep for line-synced sources. For word sync, share the
+            // original line's duration across the new words.
+            let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+            (text, parts)
+        }
+    };
+    Some(Line { start: line.start, dur: line.dur, text: text.to_owned(), parts, ..Default::default() })
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
+        })
+        .collect()
 }
 
 fn hash<T: std::hash::Hash>(v: T) -> u64 {
@@ -1273,9 +1323,8 @@ pub struct Frame<'a> {
     pub key: u64,
     pub roman: Vec<Option<Roman<'a>>>,
     pub trans: Vec<Option<&'a str>>,
-    /// Lines whose text is their romanization, sung in their place (the pill's): set in
-    /// the app font, not the lyrics font. Empty: none.
-    pub romanized: &'a [bool],
+    /// Sing the romanization as the main line when available.
+    pub roman_only: bool,
     /// Audible song position (s), already corrected for output latency and the
     /// listener's offsets.
     pub t: f64,
@@ -1505,6 +1554,9 @@ impl View {
 
         // ---- scrolling
         let view_h = rect.height();
+        // The pill shows a line whole when it fits with the margin its clip band keeps
+        // (`pill_lyrics`) clear of the edge fade; a taller one pages through it row by row.
+        let fits = |h: f32| f.own.follow && h + 12.0 <= view_h;
         if f.soft {
             // The line being sung stays at the centre of the view: a height change moves
             // that centre by half of it, so the scroll moves by the same half.
@@ -1567,11 +1619,12 @@ impl View {
             let b = &layout.blocks[i];
             if b.height <= view_h { None } else { row_y(i, scroll_time) }
         };
-        // The pill's one-row window moves on to a row once it is lit, not ahead of the
-        // highlight, so the row still being sung isn't scrolled out of it.
-        let follow_y = |i: usize| row_y(i, t).unwrap_or(0.0);
+        // The pill's window moves on to a row once it is lit, not ahead of the highlight,
+        // so the row still being sung isn't scrolled out of it. A line that fits the
+        // pill whole (two rows, say) stays whole instead, with no row half cut off.
+        let follow_y = |i: usize| if fits(layout.blocks[i].height) { 0.0 } else { row_y(i, t).unwrap_or(0.0) };
         // The pill follows the sung row so the active part stays in the middle of its
-        // one-line window; the bigger views keep the whole line centred.
+        // window; the bigger views keep the whole line centred.
         let follow_line = if f.own.follow { active.iter().copied().rev().find(|&i| layout.blocks[i].start <= scroll_time) } else { None };
         let page = if let Some(i) = follow_line {
             Some((i, (follow_y(i) / line_h) as i32))
@@ -1629,8 +1682,9 @@ impl View {
                 top = (pos(c) + h(c) / 2.0 - offset).min(pos(ls));
             }
             let top = if let Some(i) = follow_line {
-                // The pill: keep the row being sung in the middle as the line rolls on.
-                pos(i) + follow_y(i) + line_h * 0.5 - offset
+                // The pill: keep a line that fits in the middle whole, and a taller one's
+                // row being sung in the middle as the line rolls on.
+                if fits(h(i)) { pos(i) + h(i) / 2.0 - offset } else { pos(i) + follow_y(i) + line_h * 0.5 - offset }
             } else if f.soft && credits_focused && let Some(c) = credits {
                 // The mini card opens its band to the credits once the song is sung: centre them.
                 pos(c) + h(c) / 2.0 - offset
@@ -1803,9 +1857,9 @@ impl View {
             // Whole-line opacity and blur by state, as the themes' `.blyrics--active` rules.
             let on = sung_now;
             if on {
-                // The pill's one-line window shows the row being sung, not the whole
-                // block: a line that wraps scrolls through it row by row.
-                active_h = if f.own.follow { b.height.min(line_h) } else { b.height };
+                // The pill shows a line that fits it whole; a taller one scrolls through
+                // its window row by row, showing the row being sung.
+                active_h = if f.own.follow && !fits(b.height) { b.height.min(line_h) } else { b.height };
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {
@@ -2087,6 +2141,8 @@ impl View {
                 if sharp > 0.0 {
                     let opacity = opacity * sharp;
                     let mut lit = LitState::new(&cfg, st, t, f.now, sung_now || st.selected, b.start);
+                    // A line the pill shows whole keeps its sung rows lit, as any other view does.
+                    lit.rows &= !fits(b.height);
                     if let Some(c) = f.lyrics.lines[li].agent.as_deref().and_then(|a| a.strip_prefix('v')?.parse::<usize>().ok()).and_then(|n| cfg.agent_glow.get(n.checked_sub(1)?)) {
                         lit.glow = *c;
                     }
@@ -2171,12 +2227,13 @@ impl View {
                 .enumerate()
                 .map(|(i, l)| {
                     let agent = if l.instrumental { nearest_agent(lyrics, i) } else { l.agent.clone() };
-                    let roman = f.roman.get(i).and_then(|r| r.as_ref()).map(|r| match r {
-                        Roman::Timed(p, t) => Roman::Timed(p, t),
-                        Roman::Text(t) => Roman::Text(t),
-                    });
+                    let roman = f.roman.get(i).copied().flatten();
                     let trans = f.trans.get(i).copied().flatten();
-                    build_block(fonts, cfg, l, i, width, roman, trans, agent.as_deref(), f.romanized.get(i).copied().unwrap_or(false))
+                    if let Some(main) = main_line(l, roman, f.roman_only) {
+                        build_block(fonts, cfg, &main, i, width, None, trans, agent.as_deref(), true)
+                    } else {
+                        build_block(fonts, cfg, l, i, width, roman, trans, agent.as_deref(), false)
+                    }
                 })
                 .collect()
         });
@@ -2456,11 +2513,13 @@ struct LitState {
     fill: Fill,
     /// This line's glow colour.
     glow: Color32,
+    /// Only the row being sung lights: the pill, paging through a line taller than it.
+    rows: bool,
 }
 
 impl LitState {
     fn new(cfg: &Cfg, st: LineState, t: f64, now: f64, live: bool, line_start: f64) -> Self {
-        Self { live: live && st.exit.is_none(), exit: st.exit.map(|e| ((now - e) as f32, st.exit_t)), t, line_start, fill: cfg.fill, glow: cfg.glow }
+        Self { live: live && st.exit.is_none(), exit: st.exit.map(|e| ((now - e) as f32, st.exit_t)), t, line_start, fill: cfg.fill, glow: cfg.glow, rows: cfg.active_row }
     }
 
     fn animating(&self, b: &Block, t: f64) -> bool {
@@ -2895,10 +2954,11 @@ fn paint_words(
     // The dim run, then the highlight run over it (`.blyrics-highlight-run`, z-index 1):
     // each word's drop-shadow, then its lit text.
     painter.add(Shape::mesh(base));
-    // In the compact pill only the row being sung may light. Its words still fill in
-    // turn through the normal sweep; the row it leaves fades out instead of cutting.
+    // In the compact pill, paging through a line taller than it, only the row being sung
+    // may light. Its words still fill in turn through the normal sweep; the row it leaves
+    // fades out instead of cutting.
     const ROW_FADE: f64 = 0.3;
-    let active_row = if cfg.active_row && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep {
+    let active_row = if lit.rows && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep {
         words
             .iter()
             .filter(|w| !w.line_synced && !w.bg && w.start <= lit.t)
@@ -2920,7 +2980,7 @@ fn paint_words(
         // showed up as a flash as the row scrolled up.
         let look = if cfg.active_row && w.bg {
             WordLook { opacity: 0.0, ..look }
-        } else if cfg.active_row && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep && !w.line_synced {
+        } else if lit.rows && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep && !w.line_synced {
             match active_row {
                 Some(row) if (w.pos.y - row).abs() <= 0.5 => look,
                 Some(row) if w.pos.y < row => {
@@ -4006,7 +4066,63 @@ pub fn dev_off(what: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The pill sings a romanization in a line's place: that line keeps the app font, as
+    #[test]
+    fn romanized_lines_keep_timing_and_fall_back_to_the_original() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let lines = vec![
+            // Shipped with its own timing.
+            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
+            // Only the translation service's, untimed.
+            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
+            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![], lines_hash: 0 };
+        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
+        let displayed = |i: usize, only| main_line(&lyrics.lines[i], roman[i], only);
+        assert!(displayed(0, false).is_none());
+        let timed = displayed(0, true).unwrap();
+        assert_eq!(timed.text, "kimi ni");
+        assert_eq!(timed.parts, lyrics.lines[0].timed_roman);
+        let untimed = displayed(1, true).unwrap();
+        assert_eq!(untimed.text, "ai tai");
+        let word = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(untimed.parts, vec![word(1000, 320, "ai "), word(1320, 480, "tai")]);
+        assert!(displayed(2, true).is_none());
+        let (off, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
+        assert!(main_line(&lyrics.lines[0], off[0], true).is_none());
+        assert_eq!(lyrics.lines[0].text, "君に");
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    }
+
+    #[test]
+    fn romanized_only_keeps_missing_blank_and_instrumental_lines() {
+        let mut lyrics = Lyrics {
+            lines: vec![
+                Line { text: "朝".into(), romanization: Some("asa".into()), start: 500, dur: 700, ..Default::default() },
+                Line { text: "夜".into(), romanization: Some("  ".into()), ..Default::default() },
+                Line { instrumental: true, romanization: Some("music".into()), ..Default::default() },
+            ],
+            sync: Sync::Line, provider: crate::lyrics::Provider::BLyricsSynced, language: None, songwriters: vec![], unison: None,
+        };
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", None, "v", &lyrics);
+        let line = main_line(&lyrics.lines[0], roman[0], true).unwrap();
+        assert_eq!((line.text.as_str(), line.start, line.dur), ("asa", 500, 700));
+        assert!(line.parts.is_empty());
+        assert!(roman[1].is_none() && roman[2].is_none());
+        lyrics.lines[0].romanization = None;
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", None, "v", &lyrics);
+        assert!(main_line(&lyrics.lines[0], roman[0], true).is_none());
+    }
+
+    /// When a romanization replaces a line it keeps the app font, as
     /// Settings promises for romanizations, while lyric lines take the lyrics font.
     #[test]
     fn a_romanization_sung_in_place_keeps_the_app_font() {
@@ -4169,7 +4285,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -4195,6 +4311,63 @@ mod tests {
         }
     }
 
+    /// The pill shows a line that wraps onto two rows whole, centred, for as long as it is
+    /// sung; a line too tall to sit clear of its edges still rolls through it a row at a time.
+    #[test]
+    fn the_pill_shows_a_two_row_line_whole() {
+        let ctx = shot_ctx();
+        let words = |at: i32, n: i32| (0..n).map(|k| Part { start: at + k * 300, dur: 280, text: format!("word{k} "), bg: false }).collect::<Vec<_>>();
+        let line = |at: i32, n: i32| {
+            let parts = words(at, n);
+            Line { start: at, dur: n * 300, text: parts.iter().map(|p| p.text.as_str()).collect::<String>().trim_end().into(), parts, ..Default::default() }
+        };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let own = Own { size: Some(13.0), anchor: Some(0.5), padding: Some(0.0), follow: true, active_row: true, ..Own::default() };
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(245.0, 54.0));
+        let line_h = 13.0 * style.line_height;
+        // Frames at song times `ts`: the sung line's height and the scroll at each.
+        let run = |lyrics: &Lyrics, ts: &[f64]| {
+            let mut view = View::default();
+            let mut now = 100.0;
+            ts.iter()
+                .map(|&t| {
+                    let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+                    now += 1.0 / 60.0;
+                    let mut active_h = 0.0;
+                    let mut out = ctx.run_ui(input, |ui| {
+                        let n = lyrics.lines.len();
+                        let f = Frame { lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: true, t, playing: true, now, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                        active_h = view.show(ui, f).active_h;
+                    });
+                    out.textures_delta.clear();
+                    (active_h, view.scroll_top)
+                })
+                .collect::<Vec<_>>()
+        };
+        let lyr = |n: i32| Lyrics { lines: vec![line(1000, n)], sync: Sync::Word, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        // The fewest words that wrap onto a second row with the fonts loaded: how many fit a
+        // row depends on them, so it's found rather than assumed.
+        let two_n = (2..40).find(|&n| run(&lyr(n), &[1.05])[0].0 > line_h * 1.5).expect("the pill never showed a two-row line whole");
+        // Sung from its first word to its last, it shows whole and doesn't move.
+        let end = 1.0 + two_n as f64 * 0.3;
+        let seen = run(&lyr(two_n), &[1.05, (1.0 + end) / 2.0, end - 0.1]);
+        let (h, top) = seen[0];
+        assert!(h + 12.0 <= rect.height(), "a two-row line too tall for the pill: {h} (row {line_h})");
+        for &(h2, top2) in &seen[1..] {
+            assert_eq!(h2, h, "the whole line stopped showing");
+            assert!((top2 - top).abs() < 0.5, "the two-row line scrolled: {top} → {top2}");
+        }
+        // Twice as many words make three rows or more, reaching the pill's faded edges: they
+        // still page, a row at a time.
+        let seen = run(&lyr(two_n * 2), &[1.05]);
+        assert!((seen[0].0 - line_h).abs() < 0.5, "a three-row line should show a row at a time: {}", seen[0].0);
+        // Too tall for the pill: the window shows one row and moves down with the singing.
+        let long = lyr(40);
+        let seen = run(&long, &[1.05, 12.5]);
+        assert!((seen[0].0 - line_h).abs() < 0.5, "a tall line should show a row at a time: {}", seen[0].0);
+        assert!(seen[1].1 > seen[0].1 + line_h, "a tall line didn't roll on: {} → {}", seen[0].1, seen[1].1);
+    }
+
     /// A finger on a touch screen scrolls the lyrics and a flick coasts on, while a tap on
     /// a line still jumps to it.
     #[test]
@@ -4215,7 +4388,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();
@@ -4270,7 +4443,7 @@ mod tests {
             let (mut seek, mut copied) = (None, None);
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
                 let out = view.show(ui, f);
                 (seek, copied) = (out.seek, out.copied);
             });
