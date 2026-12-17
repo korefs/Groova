@@ -676,7 +676,18 @@ pub fn contrast(bg: Color32) -> Color32 {
     if l > 150.0 { Color32::from_gray(20) } else { Color32::WHITE }
 }
 
-/// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
+pub(super) fn primary_colors(ui: &Ui, h: f32) -> (Color32, Color32) {
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    if crate::preset::active().app.controls.accent_primary {
+        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
+    } else if theme::light() {
+        (theme::lerp_color(theme::text(), Color32::BLACK, h), Color32::WHITE)
+    } else {
+        (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h), Color32::from_gray(12))
+    }
+}
+
+/// Rounded pill button with the theme's primary or secondary colors.
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
     pill_button(ui, label, glyph, primary, true, None).0
 }
@@ -701,11 +712,8 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let (fill, fg) = if primary && c.accent_primary {
-        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
-    } else if primary {
-        if theme::light() { (theme::lerp_color(theme::text(), Color32::BLACK, h), Color32::WHITE) } else { (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h), Color32::from_gray(12)) }
+    let (fill, fg) = if primary {
+        primary_colors(ui, h)
     } else {
         (theme::glass(c.button_fill + c.button_hover * h), theme::text())
     };
@@ -1227,6 +1235,23 @@ pub fn kept_downloaded(ui: &Ui, target: &Target) -> bool {
 
 /// Room the download mark takes at the start of a line, its gap after included.
 pub const DOWNLOAD_MARK_W: f32 = 18.0;
+
+/// The arrow settles into the tray, then fades before starting again.
+pub fn downloading(ui: &Ui, center: Pos2, color: Color32) {
+    let (dy, alpha) = if theme::anim_off() {
+        (0.0, 1.0)
+    } else {
+        let phase = (ui.input(|i| i.time) / theme::secs(1.2)).fract() as f32;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        let fade = (phase.min(1.0 - phase) / 0.18).clamp(0.0, 1.0);
+        (4.0 * (theme::ease_out(phase / 0.7) - 1.0), fade)
+    };
+    let p = center + vec2(0.0, 2.0 + dy);
+    let ink = egui::Stroke::new(1.5, theme::with_alpha(color, alpha));
+    ui.painter().line_segment([p - vec2(0.0, 6.0), p], ink);
+    ui.painter().line(vec![p + vec2(-3.0, -3.0), p, p + vec2(3.0, -3.0)], ink);
+    ui.painter().line_segment([center + vec2(-5.0, 5.0), center + vec2(5.0, 5.0)], egui::Stroke::new(1.5, color));
+}
 
 /// The mark of a downloaded song or a playlist kept downloaded, at the start of a line
 /// whose middle is `y`: an arrow down in a filled circle, as other music apps show it.
@@ -2245,11 +2270,18 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     };
     let title_y = if sub.is_some() { cy - 18.0 } else { cy - 9.0 };
     // A downloaded song is marked at the start of its second line (of its only one, with none).
-    let marked = crate::downloads::is_listed(t);
+    let pending = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<(String, String)>>>(egui::Id::unique("song-downloads")))
+        .is_some_and(|songs| songs.iter().any(|(id, _)| id == &t.id));
+    let marked = pending || crate::downloads::is_listed(t);
     let mark_w = if marked { DOWNLOAD_MARK_W } else { 0.0 };
     let (title_x, title_room) = if sub.is_none() { (x + mark_w, title_w - mark_w) } else { (x, title_w) };
     if marked {
-        download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
+        let y = if sub.is_some() { cy + 10.0 } else { cy };
+        if pending {
+            downloading(ui, pos2(x + 6.5, y), title_col);
+        } else {
+            download_mark(ui, x, y, opacity);
+        }
     }
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {

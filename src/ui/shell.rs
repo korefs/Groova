@@ -661,7 +661,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         // open all the way.
         let x0 = rect.left();
         let room = rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide);
-        let font = if selected { theme::semibold(15.0) } else { theme::regular(15.0) };
+        let sign_in = glyph == icon::CIRCLE_USER && t < 0.5;
+        let font = if selected || sign_in { theme::semibold(15.0) } else { theme::regular(15.0) };
         // Cut at its logical end in a right-to-left language too.
         let text = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, room, widgets::ui_base());
         // On the rail with labels: a small one-line label under the icon, ending in "…"
@@ -679,22 +680,41 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         if let Some(tip) = tip {
             resp = if collapsed { widgets::side_tip(resp, &tip) } else { resp.on_hover_text(tip) };
         }
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+        // The solid sign-in fill needs a gentler fade than the translucent navigation highlights.
+        let h = if sign_in {
+            theme::anim_bool_linear(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.32)
+        } else {
+            theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15)
+        };
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
         // The icon and label go by the row, not by its highlight, which a theme's
         // `side_margin` insets: so the icons line up with the menu button and the covers
         // (on the rail too, centred in their highlight there) (#440).
         let rect = rect.shrink2(vec2(item.side_margin, 0.0));
         let fill_rect = if item.hover_zoom != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (item.hover_zoom - 1.0) * h)) } else { rect };
-        let icon_fg = nav_bg(ui, look, fill_rect, h, s);
+        let icon_fg = if sign_in {
+            let (fill, fg) = widgets::primary_colors(ui, h);
+            ui.painter().rect_filled(fill_rect, look.radius, theme::with_alpha(fill, h));
+            theme::lerp_color(theme::text_dim(), fg, h)
+        } else {
+            nav_bg(ui, look, fill_rect, h, s)
+        };
         if item.press > 0.0 && resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, look.radius, theme::glass(item.press));
         }
         widgets::focus_ring(ui, &resp, rect, look.radius);
-        let icon_fg = theme::with_alpha(icon_fg, lerp(idle..=1.0, (h + s).min(1.0)));
+        let opacity = lerp(idle..=1.0, (h + s).min(1.0));
+        let icon_fg = theme::with_alpha(icon_fg, opacity);
         let slid = item.slide * h;
+        // Center the sign-in icon and label as one group, including on hover.
+        let (glyph_x, label_x) = if sign_in {
+            let left = rect.center().x - (19.0 + 8.0 + text.size().x) / 2.0;
+            (left + 9.5, left + 27.0)
+        } else {
+            (x0 + icon_x + slid, x0 + 48.0 + slid)
+        };
         let icon_y = if under.is_some() { rect.center().y - 9.0 } else { rect.center().y };
-        icon_at(ui, pos2(if under.is_some() { rect.center().x } else { x0 + icon_x + slid }, icon_y), glyph, 19.0, icon_fg);
+        icon_at(ui, pos2(if under.is_some() { rect.center().x } else { glyph_x }, icon_y), glyph, 19.0, icon_fg);
         if let Some(g) = under {
             ui.painter().galley(pos2(rect.center().x, rect.center().y + 14.0) - g.size() / 2.0, g, icon_fg);
         }
@@ -705,8 +725,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 crate::preset::NavStyle::Inverse => theme::lerp_color(fg, theme::on_text(), s),
                 _ => fg,
             };
-            let at = pos2(x0 + 48.0 + slid, rect.center().y - text.size().y / 2.0);
-            ui.painter().galley(at, text, theme::with_alpha(fg, a * lerp(idle..=1.0, (h + s).min(1.0))));
+            let at = pos2(label_x, rect.center().y - text.size().y / 2.0);
+            let color = if sign_in { icon_fg } else { theme::with_alpha(fg, opacity) };
+            ui.painter().galley(at, text, theme::with_alpha(color, a));
         }
         if resp.clicked() {
             *go_to = Some(page);
@@ -746,11 +767,6 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
-            // The Library page asks itself (all but Downloads, which needs no account): two
-            // prompts side by side would be one too many.
-            if matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads) {
-                return;
-            }
             // In a low window it scrolls, as the playlists do, rather than run under Settings: no
             // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
             // The note and the rail's icon scroll apart: the note's offset would clip the icon.
@@ -760,7 +776,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.multiply_opacity(1.0 - 2.0 * t);
                     widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
                     ui.add_space(8.0);
-                    if widgets::pill(ui, crate::tr!("nav-sign-in"), Some(icon::CIRCLE_USER), false).clicked() {
+                    let mut sign_in = None;
+                    nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut sign_in);
+                    if sign_in.is_some() {
                         app.start_sign_in(ui.ctx());
                     }
                 } else {
@@ -3226,6 +3244,10 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                     ui.set_max_width(520.0);
                     let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
+                        if app.song_downloads.iter().any(|(_, text)| text == &msg) {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                            widgets::downloading(ui, r.center(), color);
+                        }
                         ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
                         // A link-like button after the message: Undo, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {

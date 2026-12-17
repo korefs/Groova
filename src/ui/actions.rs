@@ -370,7 +370,9 @@ impl App {
                 }
             }
             Action::Download(track) => {
-                self.toast(crate::tr!("status-downloading", title = track.title.as_str()));
+                let msg = super::without_urls(crate::tr!("status-downloading", title = track.title.as_str()));
+                std::sync::Arc::make_mut(&mut self.song_downloads).push((track.id.clone(), msg.clone()));
+                self.toast(msg);
                 // The song version playing for a music video: that video plays the file too.
                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { self.current_id().map(str::to_owned) } else { None };
                 self.backend.request(Req::Download { track, for_video });

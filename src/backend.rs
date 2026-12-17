@@ -621,6 +621,8 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
+    /// Clear the song's activity indicator even on failure or cancellation.
+    SongDownloadEnded(String),
     /// A playlist saved to a file (`Req::ExportPlaylist`), at `path`.
     PlaylistExported { title: String, path: PathBuf },
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
@@ -1524,6 +1526,10 @@ impl Backend {
 
     fn send(&self, req: Req, load: Option<u64>) {
         let (what, quiet) = (req.name(), req.quiet());
+        let song_download = match &req {
+            Req::Download { track, .. } => Some(track.id.clone()),
+            _ => None,
+        };
         let play_gen = match &req {
             Req::Play { generation, .. } => Some(*generation),
             _ => None,
@@ -1612,7 +1618,10 @@ impl Backend {
                 this.wake();
             }
             let radio_failed = radio_ask.filter(|_| !matches!(resp, Some(Resp::Radio { .. })));
-            if resp.is_some() || kept.is_some() || radio_failed.is_some() {
+            if resp.is_some() || kept.is_some() || radio_failed.is_some() || song_download.is_some() {
+                if let Some(id) = song_download {
+                    let _ = this.tx.send(Resp::SongDownloadEnded(id));
+                }
                 if let Some(resp) = resp {
                     let _ = this.tx.send(resp);
                 }

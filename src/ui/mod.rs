@@ -676,6 +676,8 @@ pub struct App {
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
+    /// One (song id, toast) per single-song request, including repeated clicks.
+    song_downloads: Arc<Vec<(String, String)>>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -1402,6 +1404,7 @@ impl App {
             offline_playlist_scope,
             offline_playlist: None,
             offline_play_pending: None,
+            song_downloads: Arc::default(),
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -2764,6 +2767,7 @@ impl eframe::App for App {
         } else {
             shell::background(self, ui, screen, now);
         }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("song-downloads"), Arc::clone(&self.song_downloads)));
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
         // The snapshots are consumed by page widgets. Keep their allocations while the

@@ -455,6 +455,14 @@ impl App {
                     None => self.toast(msg),
                 }
             }
+            Resp::SongDownloadEnded(id) => {
+                if let Some(i) = self.song_downloads.iter().position(|(song, _)| song == &id) {
+                    let (_, msg) = std::sync::Arc::make_mut(&mut self.song_downloads).swap_remove(i);
+                    if self.toast_after_unlike.as_ref() == Some(&msg) {
+                        self.toast_after_unlike = None;
+                    }
+                }
+            }
             Resp::Downloaded { title, path } => {
                 log::info!("downloaded to {}", path.display());
                 self.toast(crate::tr!("status-downloaded", title = title.as_str()));
