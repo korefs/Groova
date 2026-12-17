@@ -3311,10 +3311,10 @@ impl Backend {
             return Ok(Found::Saved(shared));
         }
         if self.audio_cache.load(Ordering::Relaxed) > 0 {
-            // High quality with Premium plays Premium's stream: a standard copy isn't it.
-            let want_premium = self.hq.load(Ordering::Relaxed) && !self.known_not_premium() && matches!(self.api.account(), Some(session) if self.is_premium(&session).await);
-            let (dir, id) = (self.data_dir.clone(), video_id.to_owned());
-            if let Some(shared) = tokio::task::spawn_blocking(move || crate::audio_cache::open(&dir, &id, want_premium)).await? {
+            let want_premium = async {
+                self.hq.load(Ordering::Relaxed) && !self.known_not_premium() && matches!(self.api.account(), Some(session) if self.is_premium(&session).await)
+            };
+            if let Some(shared) = crate::audio_cache::open(&self.data_dir, video_id, want_premium).await? {
                 return Ok(Found::Saved(shared));
             }
         }

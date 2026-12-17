@@ -109,10 +109,7 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
     audio_magic(&data[start..]).then_some((header, start))
 }
 
-/// `video_id`'s audio, as a complete stream buffer, if it's kept. `want_premium`: the
-/// Premium stream is what playing it would get now, so a copy of the other one isn't
-/// taken (it stays, should Premium go).
-pub fn open(data_dir: &Path, video_id: &str, want_premium: bool) -> Option<Arc<Shared>> {
+fn read(data_dir: &Path, video_id: &str) -> Option<(PathBuf, Header, Vec<u8>)> {
     let path = path(data_dir, video_id)?;
     let mut data = std::fs::read(&path).ok()?;
     let Some((h, start)) = decode(&data) else {
@@ -123,13 +120,23 @@ pub fn open(data_dir: &Path, video_id: &str, want_premium: bool) -> Option<Arc<S
     if h.video_id != video_id {
         return None;
     }
-    if want_premium && !h.premium {
-        log::info!("{video_id}: kept copy is the standard stream, and Premium's is due; not using it");
-        return None;
-    }
-    crate::cache::touch(&path);
-    log::info!("{video_id}: playing the copy kept on disk");
     data.drain(..start);
+    Some((path, h, data))
+}
+
+/// Only a standard copy can require a network check. A miss goes straight to stream
+/// resolution, and a Premium copy is always playable, even offline.
+pub async fn open(data_dir: &Path, video_id: &str, want_premium: impl Future<Output = bool>) -> anyhow::Result<Option<Arc<Shared>>> {
+    let (dir, id) = (data_dir.to_owned(), video_id.to_owned());
+    let Some((path, h, data)) = tokio::task::spawn_blocking(move || read(&dir, &id)).await? else {
+        return Ok(None);
+    };
+    if !h.premium && want_premium.await {
+        log::info!("{video_id}: kept copy is the standard stream, and Premium's is due; not using it");
+        return Ok(None);
+    }
+    tokio::task::spawn_blocking(move || crate::cache::touch(&path)).await?;
+    log::info!("{video_id}: playing the copy kept on disk");
     let info = StreamInfo {
         codec: Codec::from_ext(&h.codec),
         itag: h.itag,
@@ -139,7 +146,7 @@ pub fn open(data_dir: &Path, video_id: &str, want_premium: bool) -> Option<Arc<S
     };
     let shared = Shared::from_bytes(data, h.duration_ms, h.loudness_db);
     shared.set_info(info);
-    Some(shared)
+    Ok(Some(shared))
 }
 
 /// Why a finished stream isn't kept, for the log and tests.
@@ -365,12 +372,12 @@ mod tests {
         assert_eq!(check(1000, &mp4(1000)), Ok(()));
     }
 
-    #[test]
-    fn kept_and_played_back_with_what_it_is() {
+    #[tokio::test]
+    async fn kept_and_played_back_with_what_it_is() {
         let d = data_dir("roundtrip");
         let s = finished(mp4(5000), Origin::Stream);
         assert_eq!(store(&d, "song1", &s, epoch(&d), || false), Ok(()));
-        let back = open(&d, "song1", false).unwrap();
+        let back = open(&d, "song1", async { false }).await.unwrap().unwrap();
         assert_eq!(back.bytes().unwrap(), mp4(5000));
         assert_eq!(back.duration_ms, 180_000);
         assert_eq!(back.loudness_db, Some(-3.5));
@@ -378,36 +385,48 @@ mod tests {
         assert_eq!((info.codec, info.itag, info.kbps), (Codec::Aac, Some(140), Some(128)));
         // Never shown as a download.
         assert_eq!(info.origin, Origin::Cached { premium: false });
-        assert!(open(&d, "other", false).is_none());
+        assert!(open(&d, "other", async { false }).await.unwrap().is_none());
         // No name that reaches out of the folder.
         assert_eq!(store(&d, "../escape", &s, epoch(&d), || false), Err(Skip::NotAudio));
-        assert!(open(&d, "../song1", false).is_none());
+        assert!(open(&d, "../song1", async { false }).await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[test]
-    fn premium_skips_a_standard_copy() {
+    #[tokio::test]
+    async fn misses_and_premium_copies_skip_the_account_check() {
+        let d = data_dir("skip-check");
+        let check = || async { panic!("unexpected Premium check") };
+        assert!(open(&d, "missing", check()).await.unwrap().is_none());
+        store(&d, "cached-hq", &finished(mp4(1000), Origin::Premium), epoch(&d), || false).unwrap();
+        let prem = open(&d, "cached-hq", check()).await.unwrap().unwrap();
+        assert_eq!(prem.info().unwrap().origin, Origin::Cached { premium: true });
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn premium_skips_a_standard_copy() {
         let d = data_dir("premium");
         store(&d, "std", &finished(mp4(1000), Origin::Stream), epoch(&d), || false).unwrap();
-        store(&d, "prem", &finished(mp4(1000), Origin::Premium), epoch(&d), || false).unwrap();
-        assert!(open(&d, "std", true).is_none(), "Premium's stream is due: the 128k copy isn't taken");
-        assert!(dir(&d).join("std.cache").exists(), "but it stays, should Premium go");
-        assert!(open(&d, "std", false).is_some());
-        let prem = open(&d, "prem", true).unwrap();
-        assert_eq!(prem.info().unwrap().origin, Origin::Cached { premium: true });
-        assert!(open(&d, "prem", false).is_some());
+        let path = dir(&d).join("std.cache");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let modified = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let before = modified();
+        assert!(open(&d, "std", async { true }).await.unwrap().is_none(), "Premium's stream is due: the 128k copy isn't taken");
+        assert_eq!(modified(), before, "a rejected copy stays on disk but was not played");
+        assert!(open(&d, "std", async { false }).await.unwrap().is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[test]
-    fn a_downloaded_song_isnt_kept_and_its_copy_goes() {
+    #[tokio::test]
+    async fn a_downloaded_song_isnt_kept_and_its_copy_goes() {
         let d = data_dir("downloads");
         let s = finished(mp4(1000), Origin::Stream);
         assert_eq!(store(&d, "dl", &s, epoch(&d), || true), Err(Skip::Downloaded));
         assert!(!dir(&d).join("dl.cache").exists());
         store(&d, "dl", &s, epoch(&d), || false).unwrap();
         remove(&d, "dl");
-        assert!(open(&d, "dl", false).is_none());
+        assert!(open(&d, "dl", async { false }).await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -440,8 +459,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[test]
-    fn a_clear_cache_isnt_undone_by_a_write_under_way() {
+    #[tokio::test]
+    async fn a_clear_cache_isnt_undone_by_a_write_under_way() {
         let d = data_dir("clear");
         let s = finished(mp4(1000), Origin::Stream);
         // The stream began, then the cache was cleared.
@@ -455,7 +474,7 @@ mod tests {
         // And Clear cache takes it, counted in the cache's size.
         assert!(crate::cache::size(&d) > 1000);
         assert!(crate::cache::clear(&d, false) > 1000);
-        assert!(open(&d, "late", false).is_none());
+        assert!(open(&d, "late", async { false }).await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -469,8 +488,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[test]
-    fn trimmed_least_recently_played_first() {
+    #[tokio::test]
+    async fn trimmed_least_recently_played_first() {
         let d = data_dir("trim");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
@@ -479,7 +498,7 @@ mod tests {
             f.set_modified(old + std::time::Duration::from_secs(i as u64 * 60)).unwrap();
         }
         // "a" is played again: it's the newest now.
-        assert!(open(&d, "a", false).is_some());
+        assert!(open(&d, "a", async { false }).await.unwrap().is_some());
         // A write cut short long ago leaves its spare behind.
         let spare = dir(&d).join("x.1.2.tmp");
         std::fs::write(&spare, b"half").unwrap();
