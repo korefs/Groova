@@ -1,5 +1,5 @@
 {
-  "name": "groova-jam-landing",
+  "name": "ytm-rs-jam-landing",
   "main": "worker.mjs",
   "compatibility_date": "2026-09-01",
   "workers_dev": false,
