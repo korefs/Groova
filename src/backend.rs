@@ -2589,6 +2589,65 @@ impl Backend {
         Ok(())
     }
 
+    /// A room audition never enters the playback, history or prefetch paths. Use
+    /// an existing hook if known, otherwise the time-based guess: no extra lyrics
+    /// or replay-graph requests just for hovering in a room.
+    pub fn private_preview(&self, track: Track) -> crate::audio::PrivatePreview {
+        use crate::audio::{Clip, PrivatePreview};
+        use std::time::Duration;
+
+        let (guard, ticket) = PrivatePreview::new(&self.audio.status);
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let moot = || !ticket.current();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+            let cancelled = async {
+                while !moot() && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::pin!(cancelled);
+            let found = tokio::select! {
+                result = this.find_stream(&track.id, &moot) => result,
+                _ = &mut cancelled => return ticket.fail(),
+            };
+            if moot() { return; }
+            let shared = match found {
+                Ok(Found::Saved(s)) => s,
+                Ok(Found::Url(_, s)) => {
+                    // A separate buffer, neither saved to disk nor registered as a play.
+                    let shared = s.buffer(false);
+                    let current = this.current.clone();
+                    let ahead: stream::Ahead = Arc::new(move || current.lock().unwrap().as_ref().map(|(_, s)| s.clone()));
+                    this.rt.spawn(stream::download_behind(this.http(), s.media, s.user_agent, shared.clone(), None, Some(ahead)));
+                    shared
+                }
+                _ => return ticket.fail(),
+            };
+            let secs = track.duration.filter(|&s| s > 0).unwrap_or((shared.duration_ms / 1000) as u32).min(500_000);
+            let at = HOOKS.lock().unwrap().get(&track.id).copied().unwrap_or_else(|| crate::hook::start(None, None, &track.title, secs).0);
+            let decoding = tokio::task::spawn_blocking({
+                let (ticket, status, shared) = (ticket.clone(), this.audio.status.clone(), shared.clone());
+                move || Clip::decode(ticket, &status, shared, Duration::from_millis(at.into()))
+            });
+            // Cancel wakes a decoder blocked on a network read. A late clip still
+            // has to pass the device and callback's ticket checks.
+            let result = tokio::select! {
+                decoded = decoding => decoded,
+                _ = &mut cancelled => {
+                    shared.cancel();
+                    return ticket.fail();
+                }
+            };
+            shared.cancel();
+            match result {
+                Ok(Ok(clip)) if ticket.current() => this.audio.send(AudioCmd::Private(clip)),
+                _ => ticket.fail(),
+            }
+        });
+        guard
+    }
+
     /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
     /// Its lyrics and replay graph are waited for only so long: the preview should start
     /// about when the stream can, and they're for next time (kept) when they're late.
