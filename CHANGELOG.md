@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/korefs/Groova/compare/groova-0.6.0...groova-0.7.0) (2026-12-17)
+
+
+### Features
+
+* **desktop:** add song previews, offline caching and MP3 downloads ([f853b41](https://github.com/korefs/Groova/commit/f853b4181635f80b111b1dbaf31bd1ab2907fc1d))
+* **desktop:** add song previews, offline caching and MP3 downloads ([ef33329](https://github.com/korefs/Groova/commit/ef33329d49c460b611493b31667299d378976b7f))
+* **jam:** enable guest controls and unlimited songs in new rooms ([a44081e](https://github.com/korefs/Groova/commit/a44081e52d1a5b9cec8c91324ce9480a272b4fdc))
+* **ui:** show per-song download progress and highlight sidebar sign-in ([3b849c4](https://github.com/korefs/Groova/commit/3b849c4b101ef55e177c2306f2aad0a45ad06c95))
+
+
+### Bug Fixes
+
+* **jam:** preserve the host and join order across relay restarts ([7fd29fd](https://github.com/korefs/Groova/commit/7fd29fdbcc73cdf3d14908c0174c6e8974ca4e20))
+* **jam:** preserve the host on reconnect and enable guest controls in new rooms ([ffdea0b](https://github.com/korefs/Groova/commit/ffdea0b9e0866d952b7350209ee7d79c15324dfa))
+
 ## [0.6.0](https://github.com/korefs/Groova/compare/groova-0.5.0...groova-0.6.0) (2026-12-16)
 
 
