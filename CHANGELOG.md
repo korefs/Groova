@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.8.0](https://github.com/korefs/Groova/compare/groova-0.7.1...groova-0.8.0) (2026-12-17)
+
+
+### Features
+
+* **jam:** keep a dismissible room shortcut in the top bar ([c288199](https://github.com/korefs/Groova/commit/c2881997d1f6d575f2c8c32b485d201e3a236f86))
+* **jam:** personalize listeners with headphone cats, nicknames and reactions ([4ec161c](https://github.com/korefs/Groova/commit/4ec161c8640b63e9b7371bd50ba6bd48a66f8ef2))
+* **jam:** put the shared song, listeners and upcoming queue first ([050361b](https://github.com/korefs/Groova/commit/050361bab296ee934f42d75828d6a8d8a0ea995b))
+* **jam:** randomize the initial cat, color and status for new listeners ([aa2b1a4](https://github.com/korefs/Groova/commit/aa2b1a4b93391768c7863c860189b327755674b1))
+* **jam:** retain the latest 30 room interactions ([39ba367](https://github.com/korefs/Groova/commit/39ba367579f4ed6a1f8c803a793cdb75f7150164))
+* **jam:** show live room activity and credit playback and queue actions ([74cd9ef](https://github.com/korefs/Groova/commit/74cd9ef2b54e3eafef253fef0a2cc21ee801bb74))
+* **jam:** show who changed playback, personalize listeners and add a mini jam ([71cc06c](https://github.com/korefs/Groova/commit/71cc06cbc9764fb7834bae45a427436ea515cc89))
+* **jam:** toggle the mini jam beside room settings ([c87ee8a](https://github.com/korefs/Groova/commit/c87ee8a8c5ef570dce140b1cc803dfcc6f5d6291))
+* **landing:** add Microsoft Store download link ([1c6d863](https://github.com/korefs/Groova/commit/1c6d863d5a5cc40782bc9d5d470b1d166baac6d2))
+* **landing:** add Microsoft Store download link ([27a12a0](https://github.com/korefs/Groova/commit/27a12a0a31562da55f8c9ff782760b758d8c3c3d))
+* **landing:** show interactive installation guides for macOS and Windows ZIPs ([74b6118](https://github.com/korefs/Groova/commit/74b6118848a9a0741f70073945168e8a42ceaa89))
+* **landing:** show interactive installation guides for macOS and Windows ZIPs ([84930e7](https://github.com/korefs/Groova/commit/84930e7ed2a4d3db19a384adc16ae67c74f22e84))
+* **release:** package Store MSIX with builds ([ff140fe](https://github.com/korefs/Groova/commit/ff140fe16f2593edf7dd5b54c331ea63f290a646))
+* **release:** package Store MSIX with builds ([15f15d9](https://github.com/korefs/Groova/commit/15f15d9a7e2981885b2c9e3d44b2637e2b688507))
+
+
+### Bug Fixes
+
+* **jam:** keep only the latest twenty room interactions ([2f1f7f0](https://github.com/korefs/Groova/commit/2f1f7f0f741b3b86afb9811834108f6de0f972fd))
+* **jam:** keep the gear highlighted while room settings are open ([e4cf1b8](https://github.com/korefs/Groova/commit/e4cf1b8ea8ad9a4a351f88e242c2fcf5800bde60))
+
 ## [0.7.1](https://github.com/korefs/Groova/compare/groova-0.7.0...groova-0.7.1) (2026-12-17)
 
 
