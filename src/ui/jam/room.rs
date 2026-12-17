@@ -29,6 +29,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if widgets::icon_button(&mut buttons, icon::SETTINGS, 18.0, crate::tr!("jam-room-controls"), app.jam.controls_open).clicked() {
         app.jam.controls_open = !app.jam.controls_open;
     }
+    let mini_hint = if app.jam_hidden { crate::tr!("jam-mini-show") } else { crate::tr!("jam-mini-hide") };
+    if widgets::icon_button(&mut buttons, icon::PICTURE_IN_PICTURE, 18.0, mini_hint, !app.jam_hidden).clicked() {
+        app.jam_hidden = !app.jam_hidden;
+    }
     text_at(ui, header.left_top() + vec2(0.0, 3.0), &title(&app.jam), theme::bold(30.0), theme::text(), (buttons.cursor().right() - header.left() - 10.0).max(0.0));
     if app.jam.controls_open {
         settings_card(ui, |ui| permissions(app, ui));

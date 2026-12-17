@@ -90,15 +90,6 @@ fn details(app: &App, ui: &mut Ui, name: &str) {
     }
 }
 
-pub(in crate::ui) fn restore(app: &mut App, ui: &mut Ui) {
-    if app.jam_hidden && app.jam.active() {
-        ui.add_space(8.0);
-        if widgets::chip(ui, crate::tr!("jam-mini-show"), false).clicked() {
-            app.jam_hidden = false;
-        }
-    }
-}
-
 #[test]
 fn narrow_windows_keep_both_buttons_without_squeezing_the_label() {
     assert_eq!(chip_width(75.0), COMPACT);
