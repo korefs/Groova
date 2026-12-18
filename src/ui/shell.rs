@@ -1278,7 +1278,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             reserve,
             (narrowest, sl.max_px),
             tb.capsule_px,
-            app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty()),
+            *app.centered_search.for_theme(app.look()),
         );
         if lead > 0.0 {
             ui.add_space(lead);
