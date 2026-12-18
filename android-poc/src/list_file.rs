@@ -62,7 +62,12 @@ fn parse(bytes: &[u8], name: &str) -> Option<Section> {
 }
 
 pub fn untitled(track: &Item) -> bool {
-    track.title == track.id && valid_video_id(&track.id)
+    track.kind == crate::Kind::Song && track.title == track.id && valid_video_id(&track.id)
+}
+
+pub fn replacement<'a>(track: &Item, titles: &'a [Item]) -> Option<&'a Item> {
+    if !untitled(track) { return None; }
+    titles.iter().find(|t| t.kind == track.kind && t.id == track.id && !t.title.is_empty() && t.title != t.id)
 }
 
 // Move past unavailable items too, so one bad batch cannot block the rest.

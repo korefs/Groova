@@ -64,6 +64,7 @@ enum Command {
     Previous(Start),
     Toggle,
     PreferYouTube(bool),
+    Titles(Vec<Item>),
     Pause,
     Resume,
     Seek(u32),
@@ -170,6 +171,7 @@ impl Player {
     pub fn previous(&self) { let _ = self.tx.send(Command::Previous(Start::Tap)); }
     pub fn next(&self) { let _ = self.tx.send(Command::Next(Start::Tap)); }
     pub fn prefer_youtube(&self, prefer: bool) { let _ = self.tx.send(Command::PreferYouTube(prefer)); }
+    pub fn update_titles(&self, titles: Vec<Item>) { let _ = self.tx.send(Command::Titles(titles)); }
     pub fn toggle(&self) { let _ = self.tx.send(Command::Toggle); }
     pub fn seek(&self, ms: u32) { let _ = self.tx.send(Command::Seek(ms)); }
     pub fn youtube(&self, id: &str) { let _ = self.tx.send(Command::YouTube(id.to_owned())); }
@@ -323,6 +325,23 @@ impl Engine {
         self.view.duration = fields.next().and_then(|s| s.parse().ok()).unwrap_or_default();
     }
 
+    fn update_titles(&mut self, titles: &[Item]) {
+        // A lookup can finish after a skip, an edit, or an entire queue change.
+        // Match only ID placeholders. Never restart playback or change positions.
+        let updates: Vec<_> = self.view.tracks.iter().enumerate().filter_map(|(i, song)| {
+            crate::list_file::replacement(song, titles).map(|found| (i, found))
+        }).collect();
+        if updates.is_empty() { return; }
+        let tracks = Arc::make_mut(&mut self.view.tracks);
+        for (i, found) in updates {
+            tracks[i].clone_from(found);
+            if i == self.view.index && !self.resolving && !self.waiting
+                && matches!(self.view.state, State::Loading | State::Playing | State::Paused) {
+                let _ = (self.platform)("metadata", &found.title, &found.subtitle);
+            }
+        }
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
             Command::Replace(mut items, start, more) => {
@@ -359,6 +378,7 @@ impl Engine {
                 let _ = (self.platform)("youtube", &id, "");
             }
             Command::PreferYouTube(prefer) => self.prefer_youtube = prefer,
+            Command::Titles(titles) => self.update_titles(&titles),
             // Ignore late system events after the native session was released.
             Command::Next(Start::Automatic) | Command::Previous(Start::Automatic)
                 if matches!(self.view.state, State::Idle | State::Failed(_)) => (),
@@ -503,6 +523,34 @@ mod tests {
         engine.handle(Command::PreferYouTube(false));
         engine.handle(Command::Jump(0));
         assert!(engine.resolving);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn late_titles_follow_placeholders_without_restarting_or_replacing_tracks() {
+        let mut engine = engine();
+        let (tx, rx) = mpsc::channel();
+        engine.platform = Arc::new(move |action, value, extra| {
+            tx.send((action.to_owned(), value.to_owned(), extra.to_owned())).unwrap();
+            Ok(None)
+        });
+        let id = "mZdfvOuRvFc";
+        let unknown = Item { title: id.into(), ..song(id) };
+        let named = Item { title: "My title".into(), ..song(id) };
+        let found = Item { title: "Superheroes".into(), subtitle: "Daft Punk".into(), ..song(id) };
+        engine.view.tracks = Arc::new(vec![unknown.clone(), named.clone(), unknown, song("other")]);
+        engine.view.index = 2;
+        engine.view.state = State::Playing;
+        engine.view.position = 7890;
+        let snapshot = engine.view.clone();
+        engine.handle(Command::Titles(vec![found.clone()]));
+        assert_eq!(snapshot.current().unwrap().title, id);
+        assert_eq!(&*engine.view.tracks, &[found.clone(), named, found.clone(), song("other")]);
+        assert_eq!(engine.view.index, 2);
+        assert_eq!(engine.view.state, State::Playing);
+        assert_eq!(engine.view.position, 7890);
+        assert_eq!(rx.try_recv().unwrap(), ("metadata".into(), "Superheroes".into(), "Daft Punk".into()));
+        engine.handle(Command::Titles(vec![found]));
         assert!(rx.try_recv().is_err());
     }
 

@@ -84,6 +84,8 @@ final class AudioDecoder {
 
     private boolean current(MediaPlayer mp) { return mp == player && track == selected; }
 
+    void refreshMetadata() { handler.post(() -> publish(true)); }
+
     void toggle() {
         handler.post(() -> { if (prepared && track == selected) setPlaying(!playing); });
     }

@@ -128,6 +128,10 @@ final class Playback {
         switch action {
         case "metadata":
             metadata = [MPMediaItemPropertyTitle: value, MPMediaItemPropertyArtist: extra]
+            if let playing = publishedPlaying {
+                publishedPlaying = nil
+                publish(playing)
+            }
         case "play":
             stop()
             guard value.hasPrefix("https://") || value.hasPrefix("groova-local:"),

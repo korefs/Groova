@@ -289,6 +289,7 @@ impl App {
             Action::More => {
                 let catalog = if let Some(collection) = &mut self.collection { &mut collection.catalog }
                     else if self.tab == Tab::Search { &mut self.results } else { &mut self.home };
+                if catalog.error.is_some() { self.covers.retry_failed(); }
                 catalog.fetch(&self.api, ctx);
             }
         }

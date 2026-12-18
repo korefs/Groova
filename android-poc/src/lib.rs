@@ -103,10 +103,11 @@ impl Catalog {
         }
     }
 
-    fn poll(&mut self) {
-        let Some(rx) = &self.pending else { return };
+    // Return true only on the frame that installs a successful page.
+    fn poll(&mut self) -> bool {
+        let Some(rx) = &self.pending else { return false };
         match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(_) => self.error = Some(Error::Network),
             Ok(Err(error)) => self.error = Some(error),
             Ok(Ok(page)) => {
@@ -124,9 +125,12 @@ impl Catalog {
                     }
                 }
                 self.refresh_find();
+                self.pending = None;
+                return true;
             }
         }
         self.pending = None;
+        false
     }
 }
 
@@ -421,8 +425,19 @@ impl App {
         };
         c.titles = None;
         if titles.is_empty() { self.notify(tr!("mobile-list-missing", self)); }
-        else if self.library.update_titles(index, &titles).is_err() { self.notify(tr!("mobile-save-failed", self)); }
-        else { c.refresh_personal(&self.library); }
+        else { self.apply_titles(Some(index), titles); }
+    }
+
+    fn apply_titles(&mut self, playlist: Option<usize>, titles: Vec<Item>) {
+        if let Some((song, _)) = &mut self.song_menu && let Some(found) = list_file::replacement(song, &titles) {
+            song.clone_from(found);
+        }
+        if self.library.update_titles(playlist, &titles).is_err() {
+            self.notify(tr!("mobile-save-failed", self));
+        } else if playlist.is_some() && let Some(c) = &mut self.collection {
+            c.refresh_personal(&self.library);
+        }
+        self.player.update_titles(titles);
     }
 
     fn poll_import(&mut self) {
@@ -454,7 +469,7 @@ impl App {
     fn poll(&mut self, ctx: &egui::Context) {
         if self.home.request.is_none() { self.home = Catalog::start(Request::Home, &self.api, ctx); }
         self.home.poll();
-        self.results.poll();
+        let new_results = self.results.poll();
         if let Some(c) = &mut self.collection {
             c.catalog.poll();
             if let Some(title) = c.catalog.title.take() { c.item.title = title; }
@@ -466,6 +481,10 @@ impl App {
         }
         while let Ok(song) = self.player.started.try_recv() {
             if self.library.remember(song).is_err() { self.notify(tr!("mobile-save-failed", self)); }
+        }
+        if new_results && matches!(self.results.request, Some(Request::Song(_)))
+            && let Some(section) = self.results.sections.first() {
+            self.apply_titles(None, section.items.clone());
         }
         self.poll_import();
         self.poll_document(ctx);

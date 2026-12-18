@@ -216,16 +216,29 @@ impl Library {
         self.save().inspect_err(|_| self.data.playlists[index].items.insert(position, song))
     }
 
-    pub fn update_titles(&mut self, index: usize, titles: &[Item]) -> io::Result<()> {
-        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
-        let mut previous = Vec::new();
-        for (i, song) in list.items.iter_mut().enumerate() {
-            if crate::list_file::untitled(song) && let Some(found) = titles.iter().find(|t| t.id == song.id) {
-                previous.push((i, std::mem::replace(song, found.clone())));
-            }
+    // A public link can be saved or played while its title is still loading.
+    // Only an explicit lookup inside a playlist may change that playlist.
+    pub fn update_titles(&mut self, index: Option<usize>, titles: &[Item]) -> io::Result<()> {
+        fn fill(items: &mut [Item], titles: &[Item]) -> Vec<(usize, Item)> {
+            items.iter_mut().enumerate().filter_map(|(i, song)| {
+                let found = crate::list_file::replacement(song, titles)?;
+                Some((i, std::mem::replace(song, found.clone())))
+            }).collect()
         }
+        let mut list = Vec::new();
+        if let Some(i) = index {
+            let playlist = self.data.playlists.get_mut(i).ok_or(io::ErrorKind::NotFound)?;
+            list = fill(&mut playlist.items, titles);
+        }
+        let saved = fill(&mut self.data.saved, titles);
+        let history = fill(&mut self.data.history, titles);
+        if list.is_empty() && saved.is_empty() && history.is_empty() { return Ok(()); }
         self.save().inspect_err(|_| {
-            for (i, song) in previous { self.data.playlists[index].items[i] = song; }
+            if let Some(i) = index {
+                for (j, song) in list { self.data.playlists[i].items[j] = song; }
+            }
+            for (i, song) in saved { self.data.saved[i] = song; }
+            for (i, song) in history { self.data.history[i] = song; }
         })
     }
 
@@ -606,9 +619,34 @@ mod tests {
         let original = Item { title: "My title".into(), ..unknown.clone() };
         let found = Item { title: "Resolved".into(), ..unknown.clone() };
         library.save_queue("Mix", &[unknown.clone(), original.clone(), unknown]).unwrap();
-        library.update_titles(0, std::slice::from_ref(&found)).unwrap();
+        library.update_titles(Some(0), std::slice::from_ref(&found)).unwrap();
         let library = Library::open(Some(dir.clone()));
         assert_eq!(library.playlists()[0].items, [found.clone(), original, found]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn link_titles_fill_bookmarks_and_history_but_do_not_edit_playlists() {
+        let dir = std::env::temp_dir().join(format!("groova-linked-titles-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let id = "mZdfvOuRvFc";
+        let unknown = Item { id: id.into(), title: id.into(), ..Default::default() };
+        let song = Item { title: "Superheroes".into(), subtitle: "Daft Punk".into(), ..unknown.clone() };
+        let titles = std::slice::from_ref(&song);
+        library.toggle(unknown.clone()).unwrap();
+        library.remember(unknown.clone()).unwrap();
+        library.save_queue("Mix", std::slice::from_ref(&unknown)).unwrap();
+        library.file = None;
+        assert!(library.update_titles(Some(0), titles).is_err());
+        assert_eq!(library.data.saved[0], unknown);
+        assert_eq!(library.history()[0], unknown);
+        assert_eq!(library.playlists()[0].items[0], unknown);
+        let mut library = Library::open(Some(dir.clone()));
+        library.update_titles(None, titles).unwrap();
+        let library = Library::open(Some(dir.clone()));
+        assert_eq!(library.data.saved[0], song);
+        assert_eq!(library.history()[0], song);
+        assert_eq!(library.playlists()[0].items[0], unknown);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

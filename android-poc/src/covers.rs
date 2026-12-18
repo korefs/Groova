@@ -10,6 +10,9 @@ pub struct Covers {
 }
 
 impl Covers {
+    // Don't keep an offline failure after the user retries a catalog request.
+    pub fn retry_failed(&mut self) { self.textures.retain(|(_, image)| image.is_some()); }
+
     pub fn get(&mut self, ctx: &egui::Context, http: &Client, url: &str) -> Option<egui::TextureId> {
         if let Some(index) = self.textures.iter().position(|(key, _)| key == url) {
             let entry = self.textures.remove(index)?;
@@ -40,6 +43,14 @@ impl Covers {
             false
         });
     }
+}
+
+#[test]
+fn retry_forgets_failed_cover_lookups() {
+    let mut covers = Covers::default();
+    covers.textures.push_back(("offline".into(), None));
+    covers.retry_failed();
+    assert!(covers.textures.is_empty());
 }
 
 fn download(http: &Client, url: &str) -> Option<ColorImage> {

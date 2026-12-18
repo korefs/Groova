@@ -71,6 +71,10 @@ public final class PlaybackService extends Service {
         show(song, PlaybackState.STATE_BUFFERING, 0, 0);
     }
 
+    void refreshMetadata(Track song) {
+        if (ready() && song == selected) decoder.refreshMetadata();
+    }
+
     void toggle() { decoder.toggle(); }
     void seek(long ms) { decoder.seek(ms); }
 

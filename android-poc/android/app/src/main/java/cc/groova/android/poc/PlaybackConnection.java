@@ -21,7 +21,7 @@ final class PlaybackConnection implements ServiceConnection {
     private String title = "", subtitle = "";
 
     static final class Track {
-        final String title, subtitle;
+        String title, subtitle; // Only the main thread updates or displays these after construction.
         final GroovaSource source;
         volatile String state = "loading";
 
@@ -56,6 +56,12 @@ final class PlaybackConnection implements ServiceConnection {
             case "metadata":
                 title = value;
                 subtitle = extra;
+                Track updated = current;
+                if (updated != null) main.post(() -> {
+                    updated.title = value;
+                    updated.subtitle = extra;
+                    if (service != null) service.refreshMetadata(updated);
+                });
                 break;
             case "play":
                 Track song = new Track(title, subtitle, value, Long.parseLong(extra));
