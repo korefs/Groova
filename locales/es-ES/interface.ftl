@@ -3,6 +3,7 @@
 ui-try-again = Reintentar
 ui-new-playlist = Nueva lista
 ui-play = Reproducir
+ui-play-all = Reproducir todo
 ui-pause = Pausar
 ui-previous = Anterior
 ui-next = Siguiente

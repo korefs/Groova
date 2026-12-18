@@ -1,0 +1,93 @@
+name: Groova Mobile iOS
+
+on:
+  pull_request:
+    paths:
+      - 'android-poc/**'
+      - 'src/phone_link.rs'
+      - 'assets/fonts/**'
+      - 'locales/**'
+      - '.github/workflows/ios-mobile.yml'
+      - '.github/scripts/check-ios-home.swift'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android-poc/ios
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim, aarch64-apple-ios
+      - name: Generate the Xcode project
+        id: project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build for Apple Silicon simulator
+        run: |
+          xcodebuild -project Groova.xcodeproj -scheme Groova -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Groova.app Groova-simulator.zip
+      - name: Launch Groova on an iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/Groova.app
+          export SIMCTL_CHILD_RUST_BACKTRACE=1
+          pid=$(xcrun simctl launch --stderr="$PWD/launch.log" "$device" cc.groova.mobile | awk '{print $NF}')
+          sleep 12
+          xcrun simctl io "$device" screenshot home.png
+          if ! kill -0 "$pid" || ! grep -q 'Groova: first UI frame ready' launch.log; then
+            tail -100 launch.log || true
+            xcrun simctl spawn "$device" log show --last 2m --style compact \
+              --predicate 'process == "Groova" OR (process == "SpringBoard" AND eventMessage CONTAINS "cc.groova.mobile")' | tail -60
+            exit 1
+          fi
+      - name: Check that the header and bottom navigation are visible
+        run: swift ../../.github/scripts/check-ios-home.swift home.png
+      - name: Test tab navigation and native keyboard
+        id: navigation
+        run: |
+          xcodebuild -project Groova.xcodeproj -scheme Groova -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
+            -parallel-testing-enabled NO -resultBundlePath build/Navigation.xcresult -quiet test
+      - name: Export UI test screenshots
+        if: ${{ !cancelled() && steps.navigation.outcome != 'skipped' }}
+        run: |
+          xcrun xcresulttool export attachments --path build/Navigation.xcresult --output-path build/screens
+      - name: Check that the taps opened Library and Queue
+        run: |
+          for title in Library Queue; do
+            image=$(jq -er --arg title "$title" 'first(.[].attachments[] | select((.suggestedHumanReadableName // "") | startswith($title)) | .exportedFileName)' build/screens/manifest.json)
+            swift ../../.github/scripts/check-ios-home.swift "build/screens/$image" "$title"
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: groova-ios-simulator-arm64
+          path: |
+            android-poc/ios/Groova-simulator.zip
+            android-poc/ios/home.png
+            android-poc/ios/launch.log
+            android-poc/ios/build/screens/
+          retention-days: 7
+      - name: Check device linking without signing
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        run: |
+          xcodebuild -project Groova.xcodeproj -scheme Groova -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO -quiet build

@@ -87,6 +87,8 @@ native-tls = "0.2"
 num-bigint = "0.4.8"
 hkdf = "0.12.4"
 chacha20poly1305 = "0.10.1"
+# One-time pairing with the user's phone for a local playlist export.
+spake2 = "0.4.0"
 getrandom = "0.3.4"
 # AirPlay 2's requests and answers are binary plists (airplay/ap2.rs).
 plist = "1.10.4"

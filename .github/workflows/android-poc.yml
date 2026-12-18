@@ -1,0 +1,61 @@
+name: Groova Mobile Android APK
+
+on:
+  pull_request:
+    paths:
+      - 'android-poc/**'
+      - 'src/phone_link.rs'
+      - 'assets/fonts/**'
+      - 'locales/**'
+      - '.github/workflows/android-poc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-poc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android SDK and NDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;29.0.14206865'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build native library
+        working-directory: android-poc
+        env:
+          # Keep the APK debuggable without packaging Rust debug info for every dependency.
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          cargo install --locked cargo-ndk --version 3.5.4
+          cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --locked
+      - name: Build debug APK
+        working-directory: android-poc/android
+        run: gradle assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: groova-android-poc-arm64
+          path: android-poc/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -399,6 +399,7 @@ impl App {
                     self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
                 }
             }
+            Action::SendToPhone { id, name, tracks } => self.phone = Some(super::phone::Transfer::new(self, id, name, tracks)),
             Action::ExportPlaylist { id, title, format } => self.backend.request(Req::ExportPlaylist { id, title, format }),
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
             Action::CancelDownload(key) => {

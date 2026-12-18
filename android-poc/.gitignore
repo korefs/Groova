@@ -1,0 +1,11 @@
+/target/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties
+/ios/*.xcodeproj/
+/ios/build/
+/ios/Groova-simulator.zip
+/ios/home.png
+/ios/launch.log

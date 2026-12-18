@@ -44,6 +44,8 @@
 
 "area: library":
   - changed-files:
+      - any-glob-to-any-file: [src/phone_link.rs, src/ui/phone.rs]
+  - changed-files:
       - any-glob-to-any-file:
           - "src/{audio_cache,cache,downloads,mp3,playlist_export}.rs"
           - src/transfer/**

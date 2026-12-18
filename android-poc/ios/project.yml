@@ -1,0 +1,73 @@
+name: Groova
+options:
+  deploymentTarget:
+    iOS: '16.0'
+targets:
+  Groova:
+    type: application
+    platform: iOS
+    sources:
+      - main.swift
+      - Pairing.swift
+      - Playback.swift
+      - YouTubePlayer.swift
+      - Groova.h
+      - Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.groova.mobile
+        INFOPLIST_FILE: Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Groova.h
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1,2'
+        SUPPORTS_MACCATALYST: NO
+        ARCHS: arm64
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        LIBRARY_SEARCH_PATHS: '$(inherited) "$(BUILT_PRODUCTS_DIR)"'
+        OTHER_LDFLAGS: '$(inherited) -lgroova_android_poc -liconv'
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreFoundation.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreMedia.framework
+      - sdk: Foundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: WebKit.framework
+    preBuildScripts:
+      - name: Build Groova Mobile
+        script: /bin/sh "$SRCROOT/build-rust.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(BUILT_PRODUCTS_DIR)/libgroova_android_poc.a
+  GroovaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - NavigationTests.swift
+    dependencies:
+      - target: Groova
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.groova.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Groova
+        SWIFT_VERSION: '5.0'
+        ARCHS: arm64
+schemes:
+  Groova:
+    build:
+      targets:
+        Groova: all
+        GroovaUITests: testing
+    run:
+      config: Debug
+    test:
+      targets:
+        - GroovaUITests

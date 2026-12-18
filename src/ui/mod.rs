@@ -33,6 +33,7 @@ mod pace;
 mod pages;
 mod palette;
 mod playback;
+mod phone;
 mod pointer_hide;
 mod queue;
 mod ratings;
@@ -325,6 +326,7 @@ pub enum Action {
     /// Download an album or playlist (fetched whole when the songs are `None`), or a
     /// selection (no target), by its name.
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
+    SendToPhone { id: String, name: String, tracks: Vec<Track> },
     /// Save a playlist's songs to a file, picked in the Save dialog first.
     ExportPlaylist { id: String, title: String, format: crate::playlist_export::Format },
     /// Take a song's file out of the downloads folder.
@@ -527,6 +529,8 @@ pub struct App {
     artist_pics: HashMap<String, Option<crate::discord::Badge>>,
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
+    phone: Option<phone::Transfer>,
+    paired_phone: Option<phone::Paired>,
     remote_enabled: bool,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
@@ -1389,6 +1393,7 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let mut app = Self {
+            paired_phone: phone::Paired::load(backend.data_dir()),
             backend,
             audio,
             ch,
@@ -1400,6 +1405,7 @@ impl App {
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
+            phone: None,
             remote_enabled,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
@@ -3157,6 +3163,7 @@ impl eframe::App for App {
         self.close_choice_dialog(&ctx);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
+        phone::dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
