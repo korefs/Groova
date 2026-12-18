@@ -64,6 +64,7 @@ struct Catalog {
     request: Option<Request>,
     title: Option<String>,
     sections: Vec<Section>,
+    related: Vec<Section>,
     next: Option<String>,
     pending: Option<Receiver<Result<Page, Error>>>,
     error: Option<Error>,
@@ -99,6 +100,7 @@ impl Catalog {
             Ok(Ok(page)) => {
                 if page.title.is_some() { self.title = page.title; }
                 self.next = page.next;
+                self.related.extend(page.related);
                 for section in page.sections {
                     if section.title.is_empty() && let Some(last) = self.sections.last_mut().filter(|s| s.title.is_empty()) {
                         last.items.extend(section.items);
@@ -135,6 +137,16 @@ impl Collection {
             self.catalog.refresh_find();
         }
     }
+
+    // Don't silently copy just one page or the filtered subset of a collection.
+    fn copy_source(&self) -> Option<&[Item]> {
+        let catalog = &self.catalog;
+        if self.personal.is_some() || !matches!(self.item.kind, Kind::Playlist | Kind::Album)
+            || catalog.pending.is_some() || catalog.error.is_some() || catalog.next.is_some() || catalog.find.is_some() { return None; }
+        let [section] = catalog.sections.as_slice() else { return None };
+        if section.items.is_empty() || section.items.len() > 20_000 { return None; }
+        Some(&section.items)
+    }
 }
 
 #[test]
@@ -166,12 +178,32 @@ fn find_tracks_new_pages_and_the_original_occurrence_after_an_edit() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn editable_copies_require_a_complete_unfiltered_collection() {
+    let mut list = Collection::default();
+    list.item.kind = Kind::Album;
+    list.catalog.request = Some(Request::Collection(Kind::Album, "album".into()));
+    assert!(list.copy_source().is_none());
+    let song = Item { id: "mZdfvOuRvFc".into(), title: "Superheroes".into(), ..Default::default() };
+    list.catalog.sections.push(Section { title: String::new(), items: vec![song.clone(), song] });
+    list.catalog.next = Some("next".into());
+    assert!(list.copy_source().is_none());
+    list.catalog.next = None;
+    list.set_find("super");
+    assert!(list.copy_source().is_none());
+    list.set_find("");
+    assert_eq!(list.copy_source().unwrap().len(), 2);
+    list.personal = Some(0);
+    assert!(list.copy_source().is_none());
+}
+
 enum Edit {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     Search,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     Find(String),
     Name(Arc<Vec<Item>>),
+    Rename(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -289,7 +321,7 @@ impl App {
     }
 
     fn open(&mut self, item: Item, ctx: &egui::Context) {
-        let catalog = Catalog::start(Request::Collection(item.id.clone()), &self.api, ctx);
+        let catalog = Catalog::start(Request::Collection(item.kind, item.id.clone()), &self.api, ctx);
         self.collection = Some(Collection { item, catalog, ..Default::default() });
     }
 
@@ -408,9 +440,17 @@ impl App {
                     Edit::Find(id) => {
                         if let Some(c) = &mut self.collection && c.item.id == id { c.set_find(&query); }
                     }
+                    Edit::Rename(index) => {
+                        if let Some(c) = &mut self.collection && c.personal == Some(index) {
+                            if self.library.rename_playlist(index, &query).is_ok() {
+                                c.item.title.clone_from(&self.library.playlists()[index].title);
+                                self.notify(tr!("status-playlist-updated", self));
+                            } else { self.notify(tr!("mobile-save-failed", self)); }
+                        }
+                    }
                     Edit::Name(tracks) => {
                         if self.library.save_queue(&query, &tracks).is_ok() {
-                            if self.collection.as_ref().is_some_and(|c| c.personal.is_some()) {
+                            if self.collection.is_some() {
                                 self.navigate(Tab::Library);
                                 self.open_list(List::Personal(0));
                             }

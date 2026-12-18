@@ -164,9 +164,28 @@ impl Library {
         song.kind == Kind::Song && (valid_video_id(&song.id) || self.data.offline.iter().any(|file| file.id == song.id))
     }
 
+    fn playlist_title(input: &str) -> io::Result<String> {
+        let title: String = input.trim().chars().filter(|c| !c.is_control()).take(120).collect();
+        if title.trim().is_empty() { return Err(io::ErrorKind::InvalidInput.into()); }
+        Ok(title)
+    }
+
+    pub fn rename_playlist(&mut self, index: usize, title: &str) -> io::Result<()> {
+        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
+        let old = std::mem::replace(&mut list.title, Self::playlist_title(title)?);
+        self.save().inspect_err(|_| self.data.playlists[index].title = old)
+    }
+
+    pub fn move_song(&mut self, index: usize, from: usize, to: usize) -> io::Result<()> {
+        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
+        if from.max(to) >= list.items.len() || from.abs_diff(to) != 1 { return Err(io::ErrorKind::InvalidInput.into()); }
+        list.items.swap(from, to);
+        self.save().inspect_err(|_| self.data.playlists[index].items.swap(from, to))
+    }
+
     pub fn save_queue(&mut self, title: &str, items: &[Item]) -> io::Result<()> {
-        let title: String = title.trim().chars().filter(|c| !c.is_control()).take(120).collect();
-        if title.is_empty() || items.is_empty() || items.len() > 20000 || !items.iter().all(|i| self.valid_song(i)) {
+        let title = Self::playlist_title(title)?;
+        if items.is_empty() || items.len() > 20000 || !items.iter().all(|i| self.valid_song(i)) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         self.data.playlists.insert(0, Section { title, items: items.to_vec() });
@@ -489,6 +508,9 @@ mod tests {
         assert!(platform("pairing", "get", "").unwrap().is_none());
         assert!(!unwritable.paired() && unwritable.lists().is_empty());
         assert_eq!(library.import(pair(), &platform).unwrap(), 0);
+        let copy = songs(library.lists()[0].list());
+        library.save_queue(&copy.title, &copy.items).unwrap();
+        library.rename_playlist(0, "Personal mix").unwrap();
         let json = std::fs::read_to_string(dir.join("library.json")).unwrap();
         assert!(!json.contains(&STANDARD.encode(key.0)));
         let mut library = Library::open(Some(dir.clone()));
@@ -503,6 +525,8 @@ mod tests {
         assert_eq!(library.lists().len(), 2);
         assert_eq!(library.lists()[0].list(), &list);
         assert_eq!(library.lists()[1].list(), &changed);
+        assert_eq!(library.playlists()[0].title, "Personal mix");
+        assert_eq!(library.playlists()[0].items, copy.items);
         assert!(!library.lists()[0].linked() && library.lists()[1].linked());
         library.forget(&platform).unwrap();
         assert!(platform("pairing", "get", "").unwrap().is_none());
@@ -536,6 +560,32 @@ mod tests {
         assert!(library.remove_song(0, 0).is_err());
         library.remove_playlist(0).unwrap();
         assert!(Library::open(Some(dir.clone())).playlists().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn playlist_edits_preserve_duplicates_and_roll_back_on_write_failure() {
+        let dir = std::env::temp_dir().join(format!("groova-reorder-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let a = Item { id: "mZdfvOuRvFc".into(), ..Default::default() };
+        let b = Item { id: "_l3v7ZyJZUI".into(), ..Default::default() };
+        let tracks = [a.clone(), b.clone(), a.clone()];
+        library.save_queue("Original", &tracks).unwrap();
+        assert!(library.rename_playlist(0, " \0 ").is_err());
+        assert!(library.rename_playlist(1, "Invalid").is_err());
+        assert!(library.move_song(0, 0, 2).is_err());
+        assert!(library.move_song(0, 2, 3).is_err());
+        library.rename_playlist(0, "  Novo\n mix  ").unwrap();
+        library.move_song(0, 2, 1).unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        assert_eq!(library.playlists()[0].title, "Novo mix");
+        assert_eq!(library.playlists()[0].items, [a.clone(), a, b]);
+        library.move_song(0, 1, 2).unwrap();
+        library.file = None;
+        assert!(library.move_song(0, 1, 0).is_err());
+        assert!(library.rename_playlist(0, "Lost edit").is_err());
+        assert_eq!(library.playlists()[0].title, "Novo mix");
+        assert_eq!(library.playlists()[0].items, tracks);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

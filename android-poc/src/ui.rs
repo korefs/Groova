@@ -131,6 +131,7 @@ enum Action {
     Save(Item),
     Enqueue(Item),
     FindTitles,
+    EditPlaylist,
     SongMenu(Item, Option<usize>),
     More,
 }
@@ -270,6 +271,14 @@ impl App {
                 self.song_menu = Some((song, position));
                 self.remove = None;
                 self.delete_audio = None;
+            }
+            Action::EditPlaylist => {
+                let Some(c) = &self.collection else { return };
+                let edit = if let Some(index) = c.personal { Edit::Rename(index) }
+                    else if let Some(tracks) = c.copy_source() { Edit::Name(Arc::new(tracks.to_vec())) }
+                    else { return };
+                let title = c.item.title.clone();
+                self.name_playlist(ctx, &title, edit);
             }
             Action::FindTitles => {
                 if let Some(c) = &mut self.collection && let Some(section) = c.catalog.sections.first() {
@@ -421,7 +430,7 @@ impl App {
         let mut action = None;
         if let Some(collection) = &self.collection {
             let item = &collection.item;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if catalog.find.is_none() && let Some(section) = catalog.sections.first() && let Some(start) = section.items.iter().position(|i| i.kind == Kind::Song)
                     && pill(ui, tr!("ui-play-all", self), true) {
                     action = Some(Action::Play(section.items.clone(), start, catalog.request.clone().zip(catalog.next.clone())));
@@ -429,6 +438,10 @@ impl App {
                 if catalog.request.is_some() && !catalog.sections.is_empty() && icon(ui, HEART, if self.library.saved(item) { accent(ui) } else { DIM }) {
                     action = Some(Action::Save(item.clone()));
                 }
+                let edit_label = if catalog.find.is_none() && collection.personal.is_some() {
+                    Some(tr!("mobile-rename", self))
+                } else { collection.copy_source().map(|_| tr!("mobile-copy-list", self)) };
+                if let Some(label) = edit_label && pill(ui, label, false) { action = Some(Action::EditPlaylist); }
             });
             if collection.titles.is_some() { ui.spinner(); }
             else if collection.personal.is_some() && catalog.sections[0].items.iter().any(list_file::untitled) {
@@ -447,6 +460,12 @@ impl App {
             if pill(ui, tr!("mobile-more", self), false) { action = Some(Action::More); }
         } else if (catalog.sections.is_empty() && catalog.request.is_some()) || catalog.find.as_ref().is_some_and(|f| f.found == 0) {
             ui.label(tr!("nav-no-results", self));
+        }
+        if catalog.find.is_none() {
+            for (index, section) in catalog.related.iter().enumerate() {
+                if !section.title.is_empty() { heading(ui, &section.title); }
+                action = rows.shelf(ui, &section.items, index).or(action);
+            }
         }
         action
     }
@@ -673,14 +692,14 @@ impl App {
         });
     }
 
-    fn name_playlist(&mut self, ui: &Ui, tracks: Arc<Vec<Item>>) {
+    fn name_playlist(&mut self, ctx: &egui::Context, initial: &str, edit: Edit) {
         if self.editing.is_some() { return; }
-        if tracks.len() > 20000 { self.notify(tr!("mobile-queue-limit", self)); return; }
+        if let Edit::Name(tracks) = &edit && tracks.len() > 20_000 { self.notify(tr!("mobile-queue-limit", self)); return; }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let _ = (self.platform)("labels", &tr!("settings-save", self), &tr!("ui-cancel", self));
-        if (self.platform)("name", "", &tr!("dialog-playlist-name", self)).is_ok() {
-            self.editing = Some(Edit::Name(tracks));
-            ui.ctx().request_repaint();
+        if (self.platform)("name", initial, &tr!("dialog-playlist-name", self)).is_ok() {
+            self.editing = Some(edit);
+            ctx.request_repaint();
         } else { self.notify(tr!("mobile-save-failed", self)); }
     }
 
@@ -697,18 +716,32 @@ impl App {
             self.notify(tr!("mobile-queued", self));
             return;
         }
-        if let (Some(index), Some(i)) = (current, position) && self.library.playlists()[index].items.len() > 1
-            && pill(ui, tr!("ui-remove-playlist", self), false) {
-            if self.library.remove_song(index, i).is_ok() {
-                if let Some(c) = &mut self.collection { c.refresh_personal(&self.library); }
+        if let (Some(index), Some(i)) = (current, position) && self.library.playlists()[index].items.len() > 1 {
+            let mut change = None;
+            // Hidden rows make "up" and "down" ambiguous. Removal still uses
+            // the original position, even when several songs have the same ID.
+            if self.collection.as_ref().is_some_and(|c| c.catalog.find.is_none()) {
+                ui.horizontal_wrapped(|ui| {
+                    if i > 0 && pill(ui, tr!("mobile-move-up", self), false) {
+                        change = Some(self.library.move_song(index, i, i - 1));
+                    }
+                    if i + 1 < self.library.playlists()[index].items.len() && pill(ui, tr!("mobile-move-down", self), false) {
+                        change = Some(self.library.move_song(index, i, i + 1));
+                    }
+                });
             }
-            else { self.notify(tr!("mobile-save-failed", self)); }
-            self.song_menu = None;
-            return;
+            if pill(ui, tr!("ui-remove-playlist", self), false) { change = Some(self.library.remove_song(index, i)); }
+            if let Some(result) = change {
+                if result.is_ok() {
+                    if let Some(c) = &mut self.collection { c.refresh_personal(&self.library); }
+                } else { self.notify(tr!("mobile-save-failed", self)); }
+                self.song_menu = None;
+                return;
+            }
         }
         heading(ui, &tr!("ui-add-playlist", self));
         if pill(ui, tr!("ui-new-playlist", self), true) {
-            self.name_playlist(ui, Arc::new(vec![song]));
+            self.name_playlist(ui.ctx(), "", Edit::Name(Arc::new(vec![song])));
             self.song_menu = None;
             return;
         }
@@ -735,7 +768,7 @@ impl App {
                 self.show_lyrics = !self.show_lyrics;
                 self.lyrics.focused = None;
             }
-            if pill(ui, tr!("mobile-save-queue", self), false) { self.name_playlist(ui, self.player.tracks.clone()); }
+            if pill(ui, tr!("mobile-save-queue", self), false) { self.name_playlist(ui.ctx(), "", Edit::Name(self.player.tracks.clone())); }
             if pill(ui, tr!("ui-clear-queue", self), false) { self.player.clear(); self.show_lyrics = false; }
         });
         if self.show_lyrics { self.lyrics(ui); return None; }

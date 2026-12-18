@@ -72,6 +72,7 @@ impl Matches {
 pub struct Page {
     pub title: Option<String>,
     pub sections: Vec<Section>,
+    pub related: Vec<Section>,
     pub next: Option<String>,
 }
 
@@ -80,7 +81,7 @@ pub enum Request {
     Home,
     Song(String),
     Search(String, Kind),
-    Collection(String),
+    Collection(Kind, String),
 }
 
 pub fn load(api: &Visitor, request: &Request, next: Option<&str>) -> Result<Page, Error> {
@@ -93,17 +94,18 @@ pub fn load(api: &Visitor, request: &Request, next: Option<&str>) -> Result<Page
             return Ok(page);
         }
         Request::Search(query, kind) if !query.trim().is_empty() => ("search", json!({"query":query.trim(), "params":kind.filter()})),
-        Request::Collection(id) => ("browse", json!({"browseId":id})),
+        Request::Collection(_, id) => ("browse", json!({"browseId":id})),
         _ => return Err(Error::Invalid),
     };
     if let Some(token) = next { body = json!({"continuation":token}); }
     let response = api.call(endpoint, body)?;
-    let mut page = parse(&response)?;
-    if matches!(request, Request::Collection(_)) && next.is_none() {
+    let track_list = matches!(request, Request::Collection(Kind::Album | Kind::Playlist, _));
+    let mut page = parse(&response, track_list)?;
+    if let Request::Collection(kind, _) = request && next.is_none() {
         let header = &response["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0]["musicResponsiveHeaderRenderer"];
         let title = text(&header["title"]);
         if !title.is_empty() { page.title = Some(title); }
-        if matches!(request, Request::Collection(id) if id.starts_with("MPRE")) {
+        if *kind == Kind::Album {
             page.fill_album(header);
         }
     }
@@ -216,14 +218,24 @@ impl Page {
         }
     }
 
-    fn shelf(&mut self, shelf: &Value, carousel: bool) {
-        let title = if carousel { text(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]) } else { String::new() };
-        if let Some(rows) = shelf["contents"].as_array() { self.rows(title, rows); }
-        if !carousel && self.next.is_none() { self.next = continuation(shelf); }
+    fn shelf(&mut self, shelf: &Value) {
+        if let Some(rows) = shelf["contents"].as_array() { self.rows(String::new(), rows); }
+        if self.next.is_none() { self.next = continuation(shelf); }
+    }
+
+    fn carousel(&mut self, shelf: &Value, track_list: bool) {
+        // Recommendations can include songs and their own continuation tokens.
+        // Neither belongs to the album/playlist, even for an untitled carousel.
+        let Some(rows) = shelf["contents"].as_array() else { return };
+        let title = text(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
+        let items: Vec<_> = rows.iter().filter_map(item).collect();
+        if items.is_empty() { return; }
+        let target = if track_list { &mut self.related } else { &mut self.sections };
+        target.push(Section { title, items });
     }
 }
 
-fn parse(value: &Value) -> Result<Page, Error> {
+fn parse(value: &Value, track_list: bool) -> Result<Page, Error> {
     let mut page = Page::default();
     if let Some(rows) = value.pointer("/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems").and_then(Value::as_array) {
         page.rows(String::new(), rows);
@@ -232,7 +244,7 @@ fn parse(value: &Value) -> Result<Page, Error> {
     let more = &value["continuationContents"];
     for key in ["musicPlaylistShelfContinuation", "musicShelfContinuation"] {
         if let Some(shelf) = more.get(key) {
-            page.shelf(shelf, false);
+            page.shelf(shelf);
             return Ok(page);
         }
     }
@@ -242,10 +254,11 @@ fn parse(value: &Value) -> Result<Page, Error> {
         &value["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"],
         &more["sectionListContinuation"],
     ].into_iter().find(|s| s["contents"].is_array()).ok_or(Error::Invalid)?;
-    page.next = continuation(sections);
+    if !track_list { page.next = continuation(sections); }
     for section in sections["contents"].as_array().unwrap() {
-        for key in ["musicCarouselShelfRenderer", "musicShelfRenderer", "musicPlaylistShelfRenderer"] {
-            if let Some(shelf) = section.get(key) { page.shelf(shelf, key == "musicCarouselShelfRenderer"); }
+        if let Some(shelf) = section.get("musicCarouselShelfRenderer") { page.carousel(shelf, track_list); }
+        for key in ["musicShelfRenderer", "musicPlaylistShelfRenderer"] {
+            if let Some(shelf) = section.get(key) { page.shelf(shelf); }
         }
     }
     Ok(page)
@@ -282,7 +295,7 @@ mod tests {
         for value in [json!({"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":rows}}]}}}}}),
             json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":rows}}]}),
             json!({"continuationContents":{"musicShelfContinuation":{"contents":rows}}})] {
-            let page = parse(&value).unwrap();
+            let page = parse(&value, true).unwrap();
             assert_eq!(page.sections[0].items.len(), 1);
             let song = &page.sections[0].items[0];
             assert_eq!(song.subtitle, "Emily & Sandy");
@@ -298,6 +311,25 @@ mod tests {
             translated["musicResponsiveListItemRenderer"]["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]["text"] = json!(format!("{label} • "));
             assert_eq!(item(&translated).unwrap().subtitle, "Emily & Sandy");
         }
+    }
+
+    #[test]
+    fn album_recommendations_have_their_own_rows_and_never_advance_the_list() {
+        let token = |name| json!({"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":name}}}});
+        let data = json!({"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{
+            "contents":[
+                {"musicCarouselShelfRenderer":{"contents":[row(), token("recommendations")]}},
+                {"musicShelfRenderer":{"contents":[row(), row(), token("tracks")]}}
+            ], "continuations":[{"nextContinuationData":{"continuation":"sections"}}]
+        }}}}});
+        let mut page = parse(&data, true).unwrap();
+        page.fill_album(&json!({"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"album art"}]}}}}));
+        assert_eq!(page.sections.len(), 1);
+        assert_eq!(page.sections[0].items.len(), 2);
+        assert_eq!(page.sections[0].items[0].cover.as_deref(), Some("album art"));
+        assert_eq!(page.related[0].items.len(), 1);
+        assert!(page.related[0].items[0].cover.is_none());
+        assert_eq!(page.next.as_deref(), Some("tracks"));
     }
 
     #[test]
@@ -318,7 +350,7 @@ mod tests {
         let card = |id| json!({"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Hits"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":id}}}});
         let data = json!({"continuationContents":{"sectionListContinuation":{"contents":[{"musicCarouselShelfRenderer":{
             "contents":[card("VLplaylist"),card("MPREalbum"),card("UCartist")],"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Featured"}]}}}}}],"continuations":[{"nextContinuationData":{"continuation":"next"}}]}}});
-        let page = parse(&data).unwrap();
+        let page = parse(&data, false).unwrap();
         assert_eq!(page.sections[0].title, "Featured");
         let rows = &page.sections[0].items;
         assert_eq!(rows.len(), 3);
@@ -344,7 +376,7 @@ mod tests {
             "https://music.youtube.com.evil.com/watch?v=mZdfvOuRvFc", "https://youtu.be/invalid", "https://youtube.com/browse/MPREabc/x"] {
             assert!(public_link(link).is_none());
         }
-        assert!(parse(&json!({"error":{}})).is_err());
+        assert!(parse(&json!({"error":{}}), false).is_err());
     }
 
     #[test]
@@ -369,7 +401,10 @@ mod tests {
                 assert!(!more.sections.is_empty());
             }
             if kind != Kind::Song {
-                let page = load(&api, &Request::Collection(first.id.clone()), None).expect("collection");
+                let page = load(&api, &Request::Collection(kind, first.id.clone()), None).expect("collection");
+                if kind != Kind::Artist {
+                    assert!(page.sections.iter().flat_map(|s| &s.items).all(|i| i.kind == Kind::Song));
+                }
                 assert!(page.sections.iter().flat_map(|s| &s.items).any(|i| i.kind == Kind::Song));
             } else {
                 let stream = crate::resolve::resolve_audio(&api, &first.id).expect("resolve");
