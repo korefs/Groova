@@ -13,6 +13,8 @@ private final class Host: NSObject, UIDocumentPickerDelegate {
     private var query: String?
     private var searchLabel = ""
     private var cancelLabel = ""
+    private var closeLabel = ""
+    private var retryLabel = ""
 
     override init() {
         super.init()
@@ -130,6 +132,16 @@ private final class Host: NSObject, UIDocumentPickerDelegate {
             guard UIApplication.shared.applicationState != .background else { background(); return nil }
             service = NetService(domain: "local.", type: "_groova-link._tcp.", name: "Groova", port: port)
             service?.publish()
+        case "youtubeLabels":
+            closeLabel = value
+            retryLabel = extra
+        case "youtube":
+            guard UIApplication.shared.applicationState == .active,
+                  let root = window?.rootViewController, root.presentedViewController == nil,
+                  let player = YouTubePlayer(videoID: value, closeLabel: closeLabel, retryLabel: retryLabel) else { return nil }
+            let controller = UINavigationController(rootViewController: player)
+            controller.modalPresentationStyle = .fullScreen
+            root.present(controller, animated: false)
         case "open":
             if value.range(of: "^[a-zA-Z0-9_-]{11}$", options: .regularExpression) != nil,
                let url = URL(string: "https://music.youtube.com/watch?v=" + value) {

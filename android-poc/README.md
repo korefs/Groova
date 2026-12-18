@@ -4,7 +4,7 @@ Groova Mobile is experimental. Android and iOS share a Rust app, catalog, playba
 
 ## Listen and save
 
-- Browse **Home** or use **Search** for songs, artists, albums, and playlists. Paste a public YouTube or YouTube Music link into Search to find a song or open a playlist, album, or artist. Only the ID is looked up, not the full URL. A song link doesn't start playback until you tap the result. Tap a heart to save an item in **Library**.
+- Browse **Home** or use **Search** for songs, artists, albums, and playlists. Paste a public YouTube or YouTube Music link into Search to find a song or open a playlist, album, or artist. Only the ID is looked up, not the full URL. A song link doesn't start playback until you tap the result. If the title lookup fails, you can still open the player using the video ID. Tap a heart to save an item in **Library**.
 - Use **Find in this list** inside an album or playlist to narrow the loaded rows by title and artist. Matching ignores case and accents and stays on the device. Recommendations and other versions are separate from the track list, so they don't appear in matches or editable copies. Tap × to clear the filter. Playing a match starts at that occurrence in the original list, including repeats.
 - Tap a song to play it and queue the rest of the list. Use the list-plus button to append a song instead. Tap the player or **Queue** to see the list. Seek, pause, skip, or let the next song start automatically. Use × to remove a track, cycle through repeat modes, or shuffle the upcoming songs without interrupting the current song. Playback runs independently of the visible screen.
 - **Queue → Save queue** makes a named playlist of the songs currently loaded, in order, including repeats. Find it under **Library → My playlists**. It doesn't change your online account. Hold a song in a list to play it next, create a playlist, or add it to an existing one. Hold a track in a personal playlist to remove that occurrence. To remove the last track, delete the playlist from Library. Removing a playlist doesn't delete any files.
@@ -38,7 +38,11 @@ Some playlist CSVs contain only IDs. Tap **Find song titles** to send up to 50 d
 
 ## Guest access
 
-Browsing and streaming use a temporary `visitorData` session. A song appearing in Search doesn't guarantee that the service will play it for a guest. If the service asks for verification or sign-in, **Open in YouTube Music** opens the official site or app; signing in there doesn't sign Groova in. There is no account login, cloud sync, or ad player. Streaming requires internet access and an available direct AAC stream.
+Browsing and native streaming use a temporary `visitorData` session. **Groova** is the default player and requires an available direct AAC stream for online songs. A search result doesn't guarantee guest playback. If a song fails or requires verification, choose **YouTube player** to try it inside Groova, or **Open in YouTube Music** for the official site or app. Both actions are also available by holding an online song.
+
+**Home → Settings → Playback → YouTube player** opens the official embedded player directly when you tap an online song. Tap Play in the player. YouTube controls playback, ads and availability. Some songs may still require sign-in or disallow embedding. Closing the player or leaving Groova stops the video. Your queue stays available, but Groova doesn't control the web player, advance it, or add its plays to local history. Local M4A files still use the native player. Switch back to **Groova** to use background playback and automatic advance for online songs.
+
+If the player page can’t load, reconnect and tap the retry message. The embedded player receives the video ID and app identifier, not the native stream URL or the desktop session. Groova doesn't read WebView cookies or sign you in. There's no Google account login or cloud sync.
 
 ## Install and test
 

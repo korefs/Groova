@@ -10,6 +10,7 @@ targets:
       - main.swift
       - Pairing.swift
       - Playback.swift
+      - YouTubePlayer.swift
       - Groova.h
       - Assets.xcassets
     settings:
@@ -38,6 +39,7 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: UIKit.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: WebKit.framework
     preBuildScripts:
       - name: Build Groova Mobile
         script: /bin/sh "$SRCROOT/build-rust.sh"

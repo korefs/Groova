@@ -313,6 +313,20 @@ impl App {
         }
     }
 
+    fn song_links(&self, ui: &mut Ui, id: &str) {
+        // A failed song already has both actions in the persistent controls.
+        if matches!(self.player.state, State::Failed(_)) && self.player.current().is_some_and(|t| t.id == id) { return; }
+        self.youtube_actions(ui, id);
+    }
+
+    fn youtube_actions(&self, ui: &mut Ui, id: &str) {
+        if !crate::resolve::valid_video_id(id) { return; }
+        ui.horizontal_wrapped(|ui| {
+            if pill(ui, tr!("mobile-youtube", self), true) { self.player.youtube(id); }
+            if ui.link(tr!("mobile-open", self)).clicked() { let _ = (self.platform)("open", id, ""); }
+        });
+    }
+
     fn controls(&mut self, ui: &mut Ui) {
         let Some(track) = self.player.current().cloned() else { return };
         ui.horizontal(|ui| {
@@ -336,9 +350,7 @@ impl App {
                 _ => tr!("mobile-audio-failed", self),
             };
             ui.label(msg);
-            if crate::resolve::valid_video_id(&track.id) && ui.link(tr!("mobile-open", self)).clicked() {
-                let _ = (self.platform)("open", &track.id, "");
-            }
+            self.youtube_actions(ui, &track.id);
         } else if self.player.state == State::Loading {
             ui.horizontal(|ui| { ui.spinner(); ui.label(tr!("ui-loading", self)); });
         } else if self.player.duration > 0 {
@@ -431,9 +443,9 @@ impl App {
         if let Some(collection) = &self.collection {
             let item = &collection.item;
             ui.horizontal_wrapped(|ui| {
-                if catalog.find.is_none() && let Some(section) = catalog.sections.first() && let Some(start) = section.items.iter().position(|i| i.kind == Kind::Song)
-                    && pill(ui, tr!("ui-play-all", self), true) {
-                    action = Some(Action::Play(section.items.clone(), start, catalog.request.clone().zip(catalog.next.clone())));
+                if catalog.find.is_none() && let Some(section) = catalog.sections.first() && let Some(start) = section.items.iter().position(|i| i.kind == Kind::Song) {
+                    let play = if self.library.prefer_youtube() { tr!("ui-play", self) } else { tr!("ui-play-all", self) };
+                    if pill(ui, play, true) { action = Some(Action::Play(section.items.clone(), start, catalog.request.clone().zip(catalog.next.clone()))); }
                 }
                 if catalog.request.is_some() && !catalog.sections.is_empty() && icon(ui, HEART, if self.library.saved(item) { accent(ui) } else { DIM }) {
                     action = Some(Action::Save(item.clone()));
@@ -451,6 +463,15 @@ impl App {
         }
         let mut rows = Rows { api: &self.api, covers: &mut self.covers, library: &self.library, current: self.player.current().map(|t| t.id.as_str()) };
         action = rows.catalog(ui, catalog).or(action);
+        if let Some(Request::Song(id)) = &catalog.request {
+            self.song_links(ui, id);
+            if catalog.pending.is_some() { ui.spinner(); }
+            else if catalog.error.is_some() {
+                ui.label(RichText::new(tr!("mobile-song-unavailable", self)).color(DIM));
+                if pill(ui, tr!("ui-try-again", self), false) { action = Some(Action::More); }
+            }
+            return action;
+        }
         if catalog.pending.is_some() {
             ui.horizontal(|ui| { ui.spinner(); ui.label(tr!("ui-loading", self)); });
         } else if let Some(error) = catalog.error {
@@ -641,6 +662,18 @@ impl App {
                 if pill(ui, name.to_owned(), selected) && !selected { self.change_language(id, ui.ctx()); }
             }
         });
+        heading(ui, &tr!("settings-playback", self));
+        ui.horizontal_wrapped(|ui| {
+            for (youtube, label) in [(false, "Groova".to_owned()), (true, tr!("mobile-youtube", self))] {
+                let selected = self.library.prefer_youtube() == youtube;
+                if pill(ui, label, selected) && !selected {
+                    if self.library.set_prefer_youtube(youtube).is_ok() {
+                        self.player.prefer_youtube(youtube);
+                    } else { self.notify(tr!("mobile-save-failed", self)); }
+                }
+            }
+        });
+        ui.label(RichText::new(tr!("mobile-player-help", self)).color(DIM));
         heading(ui, &tr!("nav-history", self));
         self.history_controls(ui);
         if self.library.paired() {
@@ -739,6 +772,7 @@ impl App {
                 return;
             }
         }
+        self.song_links(ui, &song.id);
         heading(ui, &tr!("ui-add-playlist", self));
         if pill(ui, tr!("ui-new-playlist", self), true) {
             self.name_playlist(ui.ctx(), "", Edit::Name(Arc::new(vec![song])));

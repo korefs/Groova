@@ -89,9 +89,9 @@ pub fn load(api: &Visitor, request: &Request, next: Option<&str>) -> Result<Page
         Request::Home => ("browse", json!({"browseId":"FEmusic_home"})),
         Request::Song(id) if valid_video_id(id) => {
             let items = crate::list_file::lookup(api, std::slice::from_ref(id))?;
-            let mut page = Page::default();
-            if !items.is_empty() { page.sections.push(Section { title: String::new(), items }); }
-            return Ok(page);
+            let song = items.into_iter().next().ok_or(Error::Invalid)?;
+            let section = Section { title: String::new(), items: vec![song] };
+            return Ok(Page { sections: vec![section], ..Default::default() });
         }
         Request::Search(query, kind) if !query.trim().is_empty() => ("search", json!({"query":query.trim(), "params":kind.filter()})),
         Request::Collection(_, id) => ("browse", json!({"browseId":id})),

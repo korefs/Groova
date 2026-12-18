@@ -73,8 +73,20 @@ struct Catalog {
 
 impl Catalog {
     fn start(request: Request, api: &Visitor, ctx: &egui::Context) -> Self {
-        let mut catalog = Self { request: Some(request), ..Default::default() };
+        let mut catalog = Self::for_request(request);
         catalog.fetch(api, ctx);
+        catalog
+    }
+
+    fn for_request(request: Request) -> Self {
+        let mut catalog = Self::default();
+        // A public song link already identifies the track. The user can open
+        // the official player even if guest metadata is slow or unavailable.
+        if let Request::Song(id) = &request && resolve::valid_video_id(id) {
+            let song = Item { id: id.clone(), title: id.clone(), ..Default::default() };
+            catalog.sections.push(Section { title: String::new(), items: vec![song] });
+        }
+        catalog.request = Some(request);
         catalog
     }
 
@@ -98,6 +110,9 @@ impl Catalog {
             Err(_) => self.error = Some(Error::Network),
             Ok(Err(error)) => self.error = Some(error),
             Ok(Ok(page)) => {
+                if matches!(self.request, Some(Request::Song(_))) && !page.sections.is_empty() {
+                    self.sections.clear(); // Replace the public ID placeholder instead of queueing it twice.
+                }
                 if page.title.is_some() { self.title = page.title; }
                 self.next = page.next;
                 self.related.extend(page.related);
@@ -147,6 +162,29 @@ impl Collection {
         if section.items.is_empty() || section.items.len() > 20_000 { return None; }
         Some(&section.items)
     }
+}
+
+#[test]
+fn linked_song_is_available_before_metadata_and_is_never_duplicated() {
+    let id = "mZdfvOuRvFc";
+    let mut catalog = Catalog::for_request(Request::Song(id.into()));
+    let mut deliver = |reply| {
+        let (tx, rx) = mpsc::channel();
+        catalog.pending = Some(rx);
+        assert!(tx.send(reply).is_ok());
+        catalog.poll();
+        assert_eq!(catalog.sections.len(), 1);
+        assert_eq!(catalog.sections[0].items.len(), 1);
+        let track = &catalog.sections[0].items[0];
+        assert_eq!(track.id, id);
+        track.title.clone()
+    };
+    assert_eq!(deliver(Err(Error::Network)), id);
+    assert_eq!(deliver(Ok(Page::default())), id);
+    let track = Item { id: id.into(), title: "Superheroes".into(), ..Default::default() };
+    let page = Page { sections: vec![Section { title: String::new(), items: vec![track] }], ..Default::default() };
+    assert_eq!(deliver(Ok(page)), "Superheroes");
+    assert!(Catalog::for_request(Request::Song("groova-local:private".into())).sections.is_empty());
 }
 
 #[test]
@@ -252,13 +290,20 @@ impl App {
         api.language = messages.catalog;
         let ctx = ctx.clone();
         let player = Player::new(api.clone(), platform.clone(), move || ctx.request_repaint());
-        Self {
+        let app = Self {
             messages, platform, api, covers: Default::default(), library,
             lyrics: Default::default(), show_lyrics: false, settings: false,
             player, tab: Tab::Home, home: Default::default(), query: String::new(), kind: Kind::Song,
             editing: None, picking: None, reading: None, delete_audio: None, results: Default::default(), collection: None,
             import: None, notice: None, remove: None, song_menu: None,
-        }
+        };
+        app.player_labels();
+        if app.library.prefer_youtube() { app.player.prefer_youtube(true); }
+        app
+    }
+
+    fn player_labels(&self) {
+        let _ = (self.platform)("youtubeLabels", &tr!("ui-close", self), &tr!("mobile-youtube-retry", self));
     }
 
     fn change_language(&mut self, preference: Option<&str>, ctx: &egui::Context) {
@@ -267,6 +312,7 @@ impl App {
             return;
         }
         self.messages = Messages::load(preference, &*self.platform);
+        self.player_labels();
         if self.api.language != self.messages.catalog {
             // Discard pending pages and continuation tokens in the old language.
             // Leave the playback worker and its active queue alone.

@@ -25,6 +25,9 @@ public final class GroovaActivity extends NativeActivity {
     private volatile String safeArea;
     private NsdManager.RegistrationListener registration;
     private boolean visible;
+    private YouTubePlayer youtube;
+    private String closeLabel;
+    private String retryLabel;
     private String submitLabel;
     private String cancelLabel;
 
@@ -59,6 +62,23 @@ public final class GroovaActivity extends NativeActivity {
             case "stop": case "metadata": case "play": case "state":
             case "toggle": case "seek": case "finish":
                 return playback.command(action, value, extra);
+            case "youtubeLabels": runOnUiThread(() -> {
+                closeLabel = value;
+                retryLabel = extra;
+            }); break;
+            case "youtube": runOnUiThread(() -> {
+                if (!visible || isFinishing() || isDestroyed() || youtube != null || !value.matches("[a-zA-Z0-9_-]{11}")) return;
+                try {
+                    YouTubePlayer player = new YouTubePlayer(this, value, closeLabel, retryLabel);
+                    player.setOnDismissListener(dialog -> youtube = null);
+                    youtube = player;
+                    player.show();
+                } catch (RuntimeException unavailable) {
+                    // A device may have no working system WebView provider.
+                    youtube = null;
+                    command("open", value, "");
+                }
+            }); break;
             case "open": runOnUiThread(() -> {
                 if (!value.matches("[a-zA-Z0-9_-]{11}")) return;
                 try {
@@ -150,6 +170,7 @@ public final class GroovaActivity extends NativeActivity {
 
     @Override protected void onStop() {
         visible = false;
+        if (youtube != null) youtube.dismiss();
         cancelImport();
         advertise("");
         super.onStop();

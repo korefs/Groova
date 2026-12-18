@@ -4,7 +4,7 @@ The Gradle project packages the shared Groova Mobile Rust library with `GroovaAc
 
 ## Background playback
 
-When you choose a track, Groova starts a private `mediaPlayback` foreground service before Rust resolves the stream. Home and screen lock leave the queue running. The media notification, lock screen, and headset buttons send commands back to the Rust queue worker through `GroovaActivity.control`. Disconnecting headphones or losing audio focus pauses playback. Removing the task, destroying the activity, canceling playback, a playback error, or reaching the end of the queue releases the session. Groova doesn't restore playback after process death.
+When you choose a track for native playback, Groova starts a private `mediaPlayback` foreground service before Rust resolves the stream. Home and screen lock leave the queue running. The media notification, lock screen, and headset buttons send commands back to the Rust queue worker through `GroovaActivity.control`. Disconnecting headphones or losing audio focus pauses playback. Removing the task, destroying the activity, canceling playback, a playback error, or reaching the end of the queue releases the session. Groova doesn't restore playback after process death.
 
 The local binding passes the decoder a `GroovaSource`, never a URL in an intent. It reads one 256 KiB block at a time and prefetches the next block. Signed URLs don't reach the system HTTP player, notification, or media session. Only track metadata and playback state are shown to the system.
 
@@ -33,9 +33,11 @@ cargo clippy --locked --manifest-path android-poc/Cargo.toml --all-targets -- -D
 cargo test --locked --manifest-path android-poc/Cargo.toml public_catalog_and_audio -- --ignored --nocapture
 ```
 
-The last test uses the live service and reads ranges at both ends of a track. It does **not** exercise Android decoding. To check timed lyrics as well, run both live tests with `cargo test --locked --manifest-path android-poc/Cargo.toml -- --ignored`. Guest verification, network restrictions or catalog changes can prevent a live test from passing.
+The last test uses the live service and checks consecutive audio blocks, a middle seek, and the final bytes of a track. It does **not** exercise Android decoding. To check timed lyrics as well, run both live tests with `cargo test --locked --manifest-path android-poc/Cargo.toml -- --ignored`. Guest verification, network restrictions or catalog changes can prevent a live test from passing.
 
 On a disposable ARM64 device or emulator, install the APK, search using the keyboard, open an artist, playlist and album, and check Back. Try an M4A you own, longer than 1 MiB. Append a second song, save the queue, seek, and leave the app with Home. Check that the notification controls work, the next song starts with the screen off, and clearing the queue releases the media session. Check audio focus and headphone unplugging on a real device. Restart and check the saved playlist, favorites, history and theme. Remove the M4A copy and verify the original remains. Do not share logs containing signed media URLs or pairing codes.
+
+Hold an online song and open **YouTube player**. Verify that native playback and the foreground service stop, the video starts only on a tap, and Back, Close and Home stop it without losing the queue. Select **YouTube player** in Settings, restart, and try an online song and a local file. Only the online one should open the embed. With networking disabled, open the player from a public link, reconnect and tap the retry message. Check **Open in YouTube Music** on a song that doesn't allow embedding.
 
 ## Local transfers
 

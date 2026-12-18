@@ -52,6 +52,8 @@ struct Data {
     theme: usize,
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    prefer_youtube: bool,
 }
 
 pub struct Library {
@@ -122,6 +124,13 @@ impl Library {
     pub fn history(&self) -> &[Item] { &self.data.history }
     pub fn private(&self) -> bool { self.data.private }
     pub fn theme(&self) -> usize { self.data.theme }
+
+    pub fn prefer_youtube(&self) -> bool { self.data.prefer_youtube }
+
+    pub fn set_prefer_youtube(&mut self, prefer: bool) -> io::Result<()> {
+        let old = std::mem::replace(&mut self.data.prefer_youtube, prefer);
+        self.save().inspect_err(|_| self.data.prefer_youtube = old)
+    }
 
     pub fn language(&self) -> Option<&str> { self.data.language.as_deref() }
 
@@ -613,12 +622,15 @@ mod tests {
         for id in ["a", "b", "a"] { library.remember(song(id)).unwrap(); }
         assert_eq!(library.theme(), 0);
         assert_eq!(library.language(), None);
+        assert!(!library.prefer_youtube());
+        library.set_prefer_youtube(true).unwrap();
         library.set_language(Some("pt-BR")).unwrap();
         library.set_theme(2).unwrap();
         library.toggle_private().unwrap();
         let mut library = Library::open(Some(dir.clone()));
         assert_eq!(library.theme(), 2);
         assert_eq!(library.language(), Some("pt-BR"));
+        assert!(library.prefer_youtube());
         assert!(library.private());
         library.remember(song("c")).unwrap();
         assert_eq!(library.history(), &[song("a"), song("b")]);
@@ -637,5 +649,7 @@ mod tests {
         assert!(library.lists().is_empty());
         assert!(library.toggle(Item::default()).is_err());
         assert!(!library.saved(&Item::default()));
+        assert!(library.set_prefer_youtube(true).is_err());
+        assert!(!library.prefer_youtube());
     }
 }

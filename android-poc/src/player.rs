@@ -46,6 +46,12 @@ impl Snapshot {
 }
 
 type Continuation = (Request, String);
+
+// Only a tap in the foreground may open a web player. Remote commands,
+// automatic advance and late pagination must never present one.
+#[derive(Clone, Copy)]
+enum Start { Tap, Automatic }
+
 enum Command {
     Replace(Vec<Item>, usize, Option<Continuation>),
     Append(Item),
@@ -54,12 +60,14 @@ enum Command {
     Remove(usize),
     ShuffleUpcoming,
     CycleRepeat,
-    Next,
-    Previous,
+    Next(Start),
+    Previous(Start),
     Toggle,
+    PreferYouTube(bool),
     Pause,
     Resume,
     Seek(u32),
+    YouTube(String),
     #[cfg(any(target_os = "android", target_os = "ios", test))]
     Stop,
     Clear,
@@ -76,8 +84,8 @@ static NATIVE: Mutex<Weak<Sender<Command>>> = Mutex::new(Weak::new());
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 fn remote(action: &str, value: i64) -> Option<Command> {
     Some(match action {
-        "next" => Command::Next,
-        "previous" => Command::Previous,
+        "next" => Command::Next(Start::Automatic),
+        "previous" => Command::Previous(Start::Automatic),
         "pause" => Command::Pause,
         "resume" => Command::Resume,
         "stop" => Command::Stop,
@@ -159,10 +167,12 @@ impl Player {
     pub fn remove(&self, index: usize) { let _ = self.tx.send(Command::Remove(index)); }
     pub fn shuffle_upcoming(&self) { let _ = self.tx.send(Command::ShuffleUpcoming); }
     pub fn cycle_repeat(&self) { let _ = self.tx.send(Command::CycleRepeat); }
-    pub fn previous(&self) { let _ = self.tx.send(Command::Previous); }
-    pub fn next(&self) { let _ = self.tx.send(Command::Next); }
+    pub fn previous(&self) { let _ = self.tx.send(Command::Previous(Start::Tap)); }
+    pub fn next(&self) { let _ = self.tx.send(Command::Next(Start::Tap)); }
+    pub fn prefer_youtube(&self, prefer: bool) { let _ = self.tx.send(Command::PreferYouTube(prefer)); }
     pub fn toggle(&self) { let _ = self.tx.send(Command::Toggle); }
     pub fn seek(&self, ms: u32) { let _ = self.tx.send(Command::Seek(ms)); }
+    pub fn youtube(&self, id: &str) { let _ = self.tx.send(Command::YouTube(id.to_owned())); }
     pub fn clear(&self) { let _ = self.tx.send(Command::Clear); }
 }
 
@@ -190,13 +200,14 @@ struct Engine {
     waiting: bool,
     reported: bool,
     continuation: Option<Continuation>,
+    prefer_youtube: bool,
 }
 
 impl Engine {
     fn new(api: Visitor, platform: Arc<Platform>, tx: Weak<Sender<Command>>) -> Self {
         Self {
             api, platform, tx, view: Snapshot::default(), track: 0, queue: 0,
-            resolving: false, extending: false, waiting: false, reported: false, continuation: None,
+            resolving: false, extending: false, waiting: false, reported: false, continuation: None, prefer_youtube: false,
         }
     }
 
@@ -220,11 +231,17 @@ impl Engine {
         let _ = (self.platform)(if state == State::Loading { "stop" } else { "finish" }, "", "");
     }
 
-    fn play(&mut self, index: usize) {
+    fn play(&mut self, index: usize, start: Start) {
         let Some(song) = self.view.tracks.get(index) else { return };
         let id = song.id.clone();
-        self.reset(State::Loading);
         self.view.index = index;
+        if self.prefer_youtube && resolve::valid_video_id(&id) {
+            self.reset(State::Idle);
+            if matches!(start, Start::Tap) { let _ = (self.platform)("youtube", &id, ""); }
+            self.extend();
+            return;
+        }
+        self.reset(State::Loading);
         self.resolving = true;
         let (api, track, tx) = (self.api.clone(), self.track, self.tx.clone());
         if tx.strong_count() != 0 {
@@ -249,15 +266,15 @@ impl Engine {
         }
     }
 
-    fn next(&mut self) {
+    fn next(&mut self, start: Start) {
         if self.view.index + 1 < self.view.tracks.len() {
-            self.play(self.view.index + 1);
+            self.play(self.view.index + 1, start);
         } else if self.continuation.is_some() {
             self.reset(State::Loading);
             self.waiting = true;
             self.extend();
         } else if self.view.repeat == Repeat::All && !self.view.tracks.is_empty() {
-            self.play(0);
+            self.play(0, start);
         } else {
             self.reset(State::Idle);
         }
@@ -272,7 +289,7 @@ impl Engine {
         } else if index == self.view.index {
             let play_next = index < self.view.tracks.len() && matches!(self.view.state, State::Playing | State::Loading);
             self.view.index = index.min(self.view.tracks.len() - 1);
-            if play_next { return self.play(index); }
+            if play_next { return self.play(index, Start::Automatic); }
             self.reset(State::Idle);
         }
         self.extend();
@@ -295,8 +312,8 @@ impl Engine {
         let status = (self.platform)("state", "", "").ok().flatten().unwrap_or_default();
         let mut fields = status.split(':');
         self.view.state = match fields.next() {
-            Some("ended") if self.view.repeat == Repeat::One => return self.play(self.view.index),
-            Some("ended") => return self.next(),
+            Some("ended") if self.view.repeat == Repeat::One => return self.play(self.view.index, Start::Automatic),
+            Some("ended") => return self.next(Start::Automatic),
             Some("loading") => return,
             Some("playing") => State::Playing,
             Some("paused") => State::Paused,
@@ -317,15 +334,15 @@ impl Engine {
                 self.continuation = more;
                 self.view.more = self.continuation.is_some();
                 self.view.tracks = Arc::new(items);
-                self.play(index);
+                self.play(index, Start::Tap);
             }
             Command::Append(item) => Arc::make_mut(&mut self.view.tracks).push(item),
             Command::PlayNext(item) => {
                 let index = (self.view.index + 1).min(self.view.tracks.len());
                 Arc::make_mut(&mut self.view.tracks).insert(index, item);
-                if index == 0 || self.waiting { self.play(index); }
+                if index == 0 || self.waiting { self.play(index, Start::Tap); }
             }
-            Command::Jump(index) => self.play(index),
+            Command::Jump(index) => self.play(index, Start::Tap),
             Command::Remove(index) => self.remove(index),
             Command::ShuffleUpcoming => self.shuffle_upcoming(),
             Command::CycleRepeat => self.view.repeat = match self.view.repeat {
@@ -333,8 +350,20 @@ impl Engine {
                 Repeat::All => Repeat::One,
                 Repeat::One => Repeat::Off,
             },
-            Command::Next if self.view.can_advance() => self.next(),
-            Command::Previous => self.play(self.view.index.saturating_sub(1)),
+            Command::YouTube(id) if resolve::valid_video_id(&id) => {
+                // Release the native player and invalidate late resolver results before
+                // presenting the independent, foreground-only player. Keep the queue.
+                if matches!(self.view.state, State::Loading | State::Playing | State::Paused) {
+                    self.reset(State::Idle);
+                }
+                let _ = (self.platform)("youtube", &id, "");
+            }
+            Command::PreferYouTube(prefer) => self.prefer_youtube = prefer,
+            // Ignore late system events after the native session was released.
+            Command::Next(Start::Automatic) | Command::Previous(Start::Automatic)
+                if matches!(self.view.state, State::Idle | State::Failed(_)) => (),
+            Command::Next(start) if self.view.can_advance() => self.next(start),
+            Command::Previous(start) => self.play(self.view.index.saturating_sub(1), start),
             Command::Clear => {
                 self.reset(State::Idle);
                 self.queue += 1;
@@ -346,7 +375,8 @@ impl Engine {
             Command::Stop => self.reset(State::Idle),
             Command::Toggle => match self.view.state {
                 State::Playing | State::Loading => self.handle(Command::Pause),
-                _ => self.handle(Command::Resume),
+                State::Paused => self.handle(Command::Resume),
+                State::Idle | State::Failed(_) => self.play(self.view.index, Start::Tap),
             },
             Command::Pause | Command::Resume => match (command, self.view.state) {
                 (Command::Pause, State::Playing) | (Command::Resume, State::Paused) => {
@@ -357,7 +387,8 @@ impl Engine {
                     }
                 }
                 (Command::Pause, State::Loading) => self.reset(State::Idle),
-                (Command::Resume, State::Idle | State::Failed(_)) => self.play(self.view.index),
+                // A stale headset event after releasing the session must not
+                // restart the decoder behind an embedded player.
                 _ => (),
             },
             Command::Seek(ms) if matches!(self.view.state, State::Playing | State::Paused) => {
@@ -384,7 +415,7 @@ impl Engine {
                     }
                 }
                 self.view.more = self.continuation.is_some();
-                if self.waiting { self.next(); }
+                if self.waiting { self.next(Start::Automatic); }
             }
             _ => (),
         }
@@ -411,7 +442,7 @@ mod tests {
         assert_eq!(engine.view.current(), Some(&song("a")));
         assert!(!engine.view.can_advance());
         let old = engine.track;
-        engine.handle(Command::Previous);
+        engine.handle(Command::Previous(Start::Tap));
         engine.handle(Command::Resolved(old, Err(ResolveError::Guest)));
         assert_eq!(engine.view.state, State::Loading);
         let track = engine.track;
@@ -419,6 +450,60 @@ mod tests {
         engine.handle(Command::Resolved(track, Err(ResolveError::Login)));
         assert_eq!(engine.view.state, State::Idle);
         assert_eq!(engine.timeout(), None);
+    }
+
+    #[test]
+    fn youtube_only_receives_video_ids_and_never_races_the_native_decoder() {
+        let mut engine = engine();
+        let (tx, rx) = mpsc::channel();
+        engine.platform = Arc::new(move |action, value, extra| {
+            tx.send((action.to_owned(), value.to_owned(), extra.to_owned())).unwrap();
+            Ok(None)
+        });
+        let open = |id: &str| Command::YouTube(id.into());
+        engine.handle(Command::Replace(vec![song("a"), song("b")], 1, None));
+        let track = engine.track;
+        for id in ["groova-local:private", "https://example.com", "mZdfvOuRvFc?autoplay=1"] { engine.handle(open(id)); }
+        assert_eq!(engine.view.state, State::Loading);
+        engine.handle(open("mZdfvOuRvFc"));
+        engine.handle(Command::Resolved(track, Ok(resolve::Stream { url: "signed".into(), length: 10 })));
+        for action in ["resume", "previous", "next"] { engine.handle(remote(action, 0).unwrap()); }
+        assert_eq!(engine.view.state, State::Idle);
+        assert_eq!(engine.view.current(), Some(&song("b")));
+        assert_eq!(engine.view.tracks.len(), 2);
+        let calls: Vec<_> = rx.try_iter().collect();
+        assert_eq!(calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["stop", "finish", "youtube"]);
+        assert_eq!(calls[2], ("youtube".into(), "mZdfvOuRvFc".into(), String::new()));
+    }
+
+    #[test]
+    fn preferred_embed_requires_a_tap_and_never_takes_over_local_files() {
+        let mut engine = engine();
+        let (tx, rx) = mpsc::channel();
+        engine.platform = Arc::new(move |action, value, _| {
+            if action == "youtube" { tx.send(value.to_owned()).unwrap(); }
+            Ok((action == "state").then(|| "ended".to_owned()))
+        });
+        let id = "mZdfvOuRvFc";
+        let local = "groova-local:21092bdf84ef4cf8827484ebe5ed3feb";
+        engine.handle(Command::PreferYouTube(true));
+        engine.handle(Command::Replace(vec![song(id), song(local), song(id)], 0, None));
+        assert_eq!(rx.try_recv().unwrap(), id);
+        assert_eq!(engine.view.state, State::Idle);
+        assert!(!engine.resolving);
+        engine.handle(Command::Next(Start::Tap));
+        assert!(engine.resolving);
+        engine.handle(Command::Resolved(engine.track, Ok(resolve::Stream { url: local.into(), length: 10 })));
+        engine.status(); // Reaching an online track in the background selects it but doesn't present video.
+        assert_eq!(engine.view.index, 2);
+        assert_eq!(engine.view.state, State::Idle);
+        assert!(rx.try_recv().is_err());
+        engine.handle(Command::Toggle);
+        assert_eq!(rx.try_recv().unwrap(), id);
+        engine.handle(Command::PreferYouTube(false));
+        engine.handle(Command::Jump(0));
+        assert!(engine.resolving);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -456,7 +541,7 @@ mod tests {
         engine.handle(Command::PlayNext(song("c")));
         assert_eq!(engine.track, track);
         assert_eq!(&*engine.view.tracks, &[song("a"), song("c"), song("b")]);
-        engine.handle(Command::Next);
+        engine.handle(Command::Next(Start::Tap));
         assert_eq!(engine.view.current(), Some(&song("c")));
     }
 
@@ -493,7 +578,7 @@ mod tests {
         engine.handle(Command::CycleRepeat);
         engine.status();
         assert_eq!(engine.view.index, 0);
-        engine.handle(Command::Next);
+        engine.handle(Command::Next(Start::Tap));
         assert_eq!(engine.view.index, 1);
         engine.handle(Command::CycleRepeat);
         engine.status();
@@ -510,7 +595,7 @@ mod tests {
         engine.handle(replace());
         engine.handle(Command::Extended(old, page()));
         assert_eq!(engine.view.tracks.len(), 1);
-        engine.handle(Command::Next);
+        engine.handle(Command::Next(Start::Tap));
         assert!(engine.waiting);
         engine.handle(Command::Extended(engine.queue, page()));
         assert_eq!(engine.view.current(), Some(&song("b")));
