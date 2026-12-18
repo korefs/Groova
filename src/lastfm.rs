@@ -230,7 +230,7 @@ fn lastfm_title(title: &str) -> &str {
 fn romaji_word(word: &str) -> bool {
     if matches!(word, "feat" | "ft" | "featuring" | "with" | "prod" | "live"
         | "demo" | "solo" | "piano" | "karaoke" | "mono" | "anime" | "radio" | "video" | "take"
-        | "duo" | "remake" | "bonus" | "remix" | "cover" | "version") {
+        | "duo" | "remake" | "bonus" | "remix" | "cover" | "version" | "reissue" | "side" | "tape" | "sides" | "reissued") {
         return false;
     }
     let mut onset = String::new();
@@ -502,6 +502,15 @@ mod tests {
         assert_eq!(fields[2].1, "45");
         assert_eq!(fields[6], ("track[1]".into(), "夜 (Live)".into()));
         assert_eq!(song, original);
+    }
+
+    #[test]
+    fn reissues_and_record_sides_stay_distinct_in_both_lastfm_requests() {
+        for title in ["花 (Reissue)", "花（Ｒｅｉｓｓｕｅ）", "花 [Side A]", "花 [Side B]", "花（Ｓｉｄｅ　Ａ）", "花 (A Side)", "花 (Tape)"] {
+            let song = Scrobble { artist: "Artist".into(), track: title.into(), album: None, duration: None, timestamp: 45 };
+            assert_eq!(now_playing_fields(&song, None)[1], ("track", title));
+            assert_eq!(batch_fields(&[song])[1], ("track[0]".into(), title.into()));
+        }
     }
 
     #[test]
