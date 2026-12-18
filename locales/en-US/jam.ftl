@@ -102,6 +102,7 @@ jam-activity-pause = { $name } paused playback
 jam-activity-resume = { $name } resumed playback
 jam-activity-now = Now
 jam-activity-minutes = { $count } min ago
+jam-activity-hours = { $hours }h { $minutes }m ago - { $time }
 jam-activity-show = Show all
 jam-activity-hide = Show less
 

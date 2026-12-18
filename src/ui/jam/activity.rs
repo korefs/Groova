@@ -12,9 +12,39 @@ use egui::{Align2, Sense, Ui, pos2, vec2};
 const LIMIT: usize = 30;
 const PREVIEW: usize = 4;
 
+struct Timestamp {
+    at: Instant,
+    clock: String,
+}
+
+impl Timestamp {
+    fn now() -> Self {
+        // Keep the original local time even if the offset changes during a long jam.
+        let clock = local_clock(crate::unix_secs(), crate::ytmapi::utc_offset_minutes());
+        Self { at: Instant::now(), clock }
+    }
+
+    fn label(&self, now: Instant) -> (String, std::time::Duration) {
+        let elapsed = now.duration_since(self.at);
+        let minutes = elapsed.as_secs() / 60;
+        let label = match minutes {
+            0 => crate::tr!("jam-activity-now").to_owned(),
+            1..60 => crate::tr!("jam-activity-minutes", count = minutes),
+            _ => crate::tr!("jam-activity-hours", hours = minutes / 60, minutes = format!("{:02}", minutes % 60), time = self.clock.as_str()),
+        };
+        let next = std::time::Duration::from_secs((minutes + 1) * 60);
+        (label, next - elapsed)
+    }
+}
+
+fn local_clock(seconds: u64, offset_minutes: i32) -> String {
+    let minutes = ((seconds / 60) as i64 + i64::from(offset_minutes)).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 #[derive(Default)]
 pub(super) struct Feed {
-    rows: VecDeque<(Instant, char, String)>,
+    rows: VecDeque<(Timestamp, char, String)>,
     pending: Vec<Activity>,
     expanded: bool,
     pub(super) requester: Option<String>,
@@ -60,7 +90,7 @@ impl Feed {
     }
 
     fn push(&mut self, glyph: char, text: String) {
-        self.rows.push_front((Instant::now(), glyph, text));
+        self.rows.push_front((Timestamp::now(), glyph, text));
         self.rows.truncate(LIMIT);
     }
 
@@ -70,12 +100,14 @@ impl Feed {
         settings_card(ui, |ui| {
             ui.add_space(6.0);
             let count = if self.expanded { LIMIT } else { PREVIEW };
-            for (at, glyph, text) in self.rows.iter().take(count) {
+            let now = Instant::now();
+            for (timestamp, glyph, text) in self.rows.iter().take(count) {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                 if !ui.is_rect_visible(r) { continue; }
                 let y = r.center().y;
-                let minutes = (at.elapsed().as_secs() / 60) as usize;
-                let age = if minutes == 0 { crate::tr!("jam-activity-now").to_owned() } else { crate::tr!("jam-activity-minutes", count = minutes) };
+                // A paused room can sit idle past the next minute boundary.
+                let (age, refresh_in) = timestamp.label(now);
+                ui.ctx().request_repaint_after(refresh_in);
                 let end = ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, age, theme::regular(12.0), theme::text_dim()).left();
                 icon_at(ui, pos2(r.left() + 10.0, y), *glyph, 15.0, theme::text_dim());
                 text_at(ui, pos2(r.left() + 30.0, y - 9.0), text, theme::regular(14.0), theme::text(), (end - r.left() - 42.0).max(0.0));
@@ -106,6 +138,28 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_switches_to_hours_and_the_original_clock_at_sixty_minutes() {
+        let at = Instant::now();
+        let timestamp = Timestamp { at, clock: local_clock((16 * 60 + 27) * 60, -180) };
+        let label = |seconds| timestamp.label(at + std::time::Duration::from_secs(seconds)).0;
+        let (_, refresh) = timestamp.label(at + std::time::Duration::from_millis(3_599_750));
+        assert_eq!(refresh, std::time::Duration::from_millis(250));
+        assert_eq!(label(59), "Now");
+        assert_eq!(label(60), "1 min ago");
+        assert_eq!(label(3599), "59 min ago");
+        assert_eq!(label(3600), "1h 00m ago - 13:27");
+        assert_eq!(label(62 * 60), "1h 02m ago - 13:27");
+        assert_eq!(label(90 * 60), "1h 30m ago - 13:27");
+        assert_eq!(label(453 * 60), "7h 33m ago - 13:27");
+    }
+
+    #[test]
+    fn local_clock_wraps_at_midnight_in_both_directions() {
+        assert_eq!(local_clock(30 * 60, -180), "21:30");
+        assert_eq!(local_clock(23 * 3600 + 5 * 60, 60), "00:05");
+    }
 
     fn member(id: &str) -> Member {
         serde_json::from_value(serde_json::json!({"id": id, "name": id})).unwrap()

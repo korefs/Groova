@@ -102,6 +102,7 @@ jam-activity-pause = { $name } pausou a reprodução
 jam-activity-resume = { $name } retomou a reprodução
 jam-activity-now = Agora
 jam-activity-minutes = Há { $count } min
+jam-activity-hours = Há { $hours }h{ $minutes } - { $time }
 jam-activity-show = Ver tudo
 jam-activity-hide = Ver menos
 
