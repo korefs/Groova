@@ -671,3 +671,12 @@ settings-downloads-and-counting = { RO_PLURAL($count) ->
    *[other] { $shown } de descărcări până acum
 }
 settings-counting-downloads = Se numără descărcările…
+
+settings-file-format-mp3 = MP3 (convertit)
+settings-file-format-mp3-desc = Pentru piesele descărcate de acum înainte. Formatul MP3 funcționează pe orice dispozitiv sau player. Din cauza conversiei din fluxul audio original, sunetul este puțin mai slab decât în format AAC sau Opus, iar fișierele sunt mai mari.
+settings-audio-cache = Păstrează pe disc piesele redate
+settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu fie descărcate din nou când le reasculți. Piesele descărcate au în continuare prioritate. Dacă dezactivezi opțiunea, piesele rămân pe disc până când golești memoria cache.
+settings-audio-cache-limit = Spațiu pentru piesele redate
+settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
+settings-shortcut-jump = Salt la 0%, 10% … 90% din durata piesei
+settings-shortcut-now-playing = Deschide sau închide ecranul de redare
