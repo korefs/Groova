@@ -3,6 +3,27 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use eframe::{egui_wgpu::WgpuSetup, wgpu};
+
+// With UIApplicationMain the event loop can terminate directly on a renderer
+// error, without returning it to groova_run. Keep simulator diagnostics scoped
+// to the window and graphics stack, not network or playback requests.
+#[cfg(target_abi = "sim")]
+struct GraphicsLog;
+
+#[cfg(target_abi = "sim")]
+impl log::Log for GraphicsLog {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        matches!(metadata.target().split("::").next(), Some("eframe" | "egui_wgpu" | "wgpu" | "wgpu_core" | "wgpu_hal" | "winit"))
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) { eprintln!("{}: {}", record.target(), record.args()); }
+    }
+
+    fn flush(&self) {}
+}
+
 unsafe extern "C" {
     // Synchronous copy. Negative: error, zero: nil, otherwise UTF-8 byte count + 1.
     fn groova_command(action: *const c_char, value: *const c_char, extra: *const c_char,
@@ -30,14 +51,29 @@ unsafe extern "C" fn groova_run(directory: *const c_char) -> i32 {
     // SAFETY: main.swift passes a non-null NUL-terminated application support path.
     let Ok(path) = unsafe { CStr::from_ptr(directory) }.to_str() else { return 1 };
     let dir = PathBuf::from(path);
-    let options = eframe::NativeOptions {
+    #[cfg(target_abi = "sim")]
+    if log::set_logger(&GraphicsLog).is_ok() { log::set_max_level(log::LevelFilter::Info); }
+    let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    let result = eframe::run_native("Groova", options, Box::new(move |cc| {
+    // The simulator exposes only 15 inter-stage variables, below the default
+    // request of 16. egui needs no compute shaders, but does need a texture
+    // large enough for the native screen (including Retina iPads).
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
+            label: Some("Groova UI"),
+            required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        });
+    }
+    if let Err(error) = eframe::run_native("Groova", options, Box::new(move |cc| {
         Ok(Box::new(crate::App::new(&cc.egui_ctx, Some(dir), Arc::new(command))))
-    }));
-    i32::from(result.is_err())
+    })) {
+        eprintln!("Groova iOS: {error}");
+        return 1;
+    }
+    0
 }
 
 #[unsafe(no_mangle)]

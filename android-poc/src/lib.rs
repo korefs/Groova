@@ -365,6 +365,11 @@ impl eframe::App for App {
         }
         self.poll(ui.ctx());
         self.draw(ui);
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        {
+            static FIRST_FRAME: std::sync::Once = std::sync::Once::new();
+            FIRST_FRAME.call_once(|| eprintln!("Groova: first UI frame ready"));
+        }
     }
 }
 

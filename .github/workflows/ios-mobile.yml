@@ -30,6 +30,7 @@ jobs:
         with:
           targets: aarch64-apple-ios-sim, aarch64-apple-ios
       - name: Generate the Xcode project
+        id: project
         run: |
           command -v xcodegen || brew install xcodegen
           xcodegen generate
@@ -44,10 +45,16 @@ jobs:
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/Groova.app
-          pid=$(xcrun simctl launch "$device" cc.groova.mobile | awk '{print $NF}')
+          export SIMCTL_CHILD_RUST_BACKTRACE=1
+          pid=$(xcrun simctl launch --stderr="$PWD/launch.log" "$device" cc.groova.mobile | awk '{print $NF}')
           sleep 12
           xcrun simctl io "$device" screenshot home.png
-          kill -0 "$pid"
+          if ! kill -0 "$pid" || ! grep -q 'Groova: first UI frame ready' launch.log; then
+            tail -100 launch.log || true
+            xcrun simctl spawn "$device" log show --last 2m --style compact \
+              --predicate 'process == "Groova" OR (process == "SpringBoard" AND eventMessage CONTAINS "cc.groova.mobile")' | tail -60
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -55,8 +62,10 @@ jobs:
           path: |
             android-poc/ios/Groova-simulator.zip
             android-poc/ios/home.png
+            android-poc/ios/launch.log
           retention-days: 7
       - name: Check device linking without signing
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
         run: |
           xcodebuild -project Groova.xcodeproj -scheme Groova -configuration Debug \
             -destination 'generic/platform=iOS' -derivedDataPath build \

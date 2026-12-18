@@ -8,6 +8,9 @@ license = "GPL-3.0-only"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
+log = "0.4"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }

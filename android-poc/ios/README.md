@@ -15,7 +15,7 @@ open Groova.xcodeproj
 
 Select the **Groova** scheme and an iPhone simulator (iOS 16 or newer). Run the scheme. Regenerate after changing `project.yml` or the source list; the generated project is ignored. The build phase runs `build-rust.sh`, which compiles the Cargo target as a static library for the selected SDK. For a physical device select your own development team and a bundle identifier you can sign in your local project. No signing material belongs in the repository.
 
-The **Groova Mobile iOS** workflow builds the simulator app, launches it, captures `home.png`, and checks that the process is still alive. It also checks device linking without signing. The `groova-ios-simulator-arm64` artifact is for the simulator, **not** TestFlight or an iPhone installer.
+The **Groova Mobile iOS** workflow builds the simulator app, launches it, captures `home.png`, and checks both the first UI frame marker in `launch.log` and the live process. It also checks device linking without signing, even if the simulator launch fails. The `groova-ios-simulator-arm64` artifact is for the simulator, **not** TestFlight or an iPhone installer.
 
 ## Manual checks
 
