@@ -3003,9 +3003,9 @@ impl eframe::App for App {
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
-        phone::dialog(self, &ctx);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
+        phone::dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
