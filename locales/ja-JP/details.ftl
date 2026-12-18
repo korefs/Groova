@@ -38,3 +38,6 @@ backend-channel-not-saved = チャンネルの選択を保存できませんで�
 status-another-channel = 別のチャンネル
 audio-no-device = 音声出力デバイスがありません
 audio-seek-failed = シークに失敗しました: { $error }
+
+backend-region = この地域ではサービスを利用できません
+backend-cookie-no-sapisid = Cookie に SAPISID が含まれていないため、ログイン済みのセッションの Cookie ではありません。もう一度ログインしてください

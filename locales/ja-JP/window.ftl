@@ -55,3 +55,13 @@ palette-actions = 操作
 palette-title = コマンド パレット
 palette-search = ページ、設定、プレイリスト、操作を検索
 palette-search-for = 「{ $query }」を検索
+
+window-mac-settings = 設定…
+window-mac-window = ウィンドウ
+window-mac-close = 閉じる
+window-startup-error-title = Groova を起動できませんでした
+window-startup-error-log = 詳細は { $path } に記録されました。
+widget-hide-from-sidebar = サイドバーから非表示
+widget-show-in-sidebar = サイドバーに表示
+widget-pin-speed-dial = 「もう一度聴く」にピン留め
+widget-unpin-speed-dial = 「もう一度聴く」からピン留めを解除
