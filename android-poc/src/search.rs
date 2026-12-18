@@ -333,6 +333,38 @@ mod tests {
     }
 
     #[test]
+    fn multiple_discs_and_continuations_keep_album_order_and_duplicate_occurrences() {
+        let song = |id| {
+            let mut value = row();
+            value["musicResponsiveListItemRenderer"]["playlistItemData"]["videoId"] = json!(id);
+            value
+        };
+        let (a, b) = ("mZdfvOuRvFc", "_l3v7ZyJZUI");
+        let data = json!({"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{
+            "contents":[
+                {"musicShelfRenderer":{"contents":[song(a), song(b)]}},
+                {"musicShelfRenderer":{"contents":[song(a)], "continuations":[{"nextContinuationData":{"continuation":"more"}}]}},
+                {"musicCarouselShelfRenderer":{"contents":[song(b)]}}
+            ]
+        }}}}});
+        let mut album = crate::Collection::default();
+        album.item.kind = Kind::Album;
+        let push = |data: &Value, album: &mut crate::Collection| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            album.catalog.pending = Some(rx);
+            assert!(tx.send(parse(data, true)).is_ok());
+            album.catalog.poll();
+        };
+        push(&data, &mut album);
+        assert_eq!(album.catalog.next.as_deref(), Some("more"));
+        assert!(album.copy_source().is_none());
+        assert_eq!(album.catalog.related.len(), 1);
+        push(&json!({"continuationContents":{"musicShelfContinuation":{"contents":[song(b), song(b)]}}}), &mut album);
+        let tracks = album.copy_source().unwrap();
+        assert_eq!(tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [a, b, a, b, b]);
+    }
+
+    #[test]
     fn album_fills_missing_credits_without_overwriting_guest_artists() {
         let mut page = Page::default();
         page.rows(String::new(), &[row(), row()]);
@@ -380,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uses the live public catalog and reads a short audio range"]
+    #[ignore = "uses the live public catalog and reads several audio ranges"]
     fn public_catalog_and_audio() {
         let api = Visitor::new();
         assert!(!api.id(false).expect("bootstrap").is_empty());
@@ -408,10 +440,18 @@ mod tests {
                 assert!(page.sections.iter().flat_map(|s| &s.items).any(|i| i.kind == Kind::Song));
             } else {
                 let stream = crate::resolve::resolve_audio(&api, &first.id).expect("resolve");
-                let header = crate::resolve::read_range(&stream.url, 0, 65536).expect("first block");
-                assert_eq!(&header[4..8], b"ftyp");
-                let tail = crate::resolve::read_range(&stream.url, stream.length - 4096, 4096).expect("seek to end");
-                assert_eq!(tail.len(), 4096);
+                const BLOCK: usize = 256 * 1024;
+                assert!(stream.length > (2 * BLOCK) as u64);
+                let read = |start, size| crate::resolve::read_range(&stream.url, start, size).expect("AAC range");
+                let first = read(0, BLOCK);
+                assert_eq!(&first[4..8], b"ftyp");
+                let second = read(BLOCK as u64, BLOCK);
+                // A seek across a block boundary must return the same bytes as
+                // sequential reads. Don't print any audio or URLs on failure.
+                let overlap = read((BLOCK - 2048) as u64, 4096);
+                assert!(overlap[..2048] == first[BLOCK - 2048..] && overlap[2048..] == second[..2048]);
+                assert_eq!(read(stream.length / 2, 4096).len(), 4096);
+                assert_eq!(read(stream.length - 4096, 4096).len(), 4096);
             }
         }
     }
