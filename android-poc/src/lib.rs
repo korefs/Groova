@@ -5,13 +5,14 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use fluent_templates::fluent_bundle::{FluentBundle, FluentResource};
+use language::Messages;
 
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "ios")]
 mod ios;
 mod covers;
+mod language;
 mod library;
 mod list_file;
 mod lyrics;
@@ -118,7 +119,7 @@ enum List {
 }
 
 struct App {
-    messages: FluentBundle<FluentResource>,
+    messages: Messages,
     platform: Arc<Platform>,
     api: Visitor,
     covers: covers::Covers,
@@ -147,15 +148,12 @@ struct App {
 impl App {
     fn new(ctx: &egui::Context, dir: Option<PathBuf>, platform: Arc<Platform>) -> Self {
         ui::style(ctx);
-        static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
-        let mut messages = FluentBundle::new(vec!["en-US".parse().unwrap()]);
-        for source in FILES.iter().find(|(lang, _)| *lang == "en-US").unwrap().1 {
-            messages.add_resource(FluentResource::try_new((*source).to_owned()).expect("valid translations")).expect("unique translations");
-        }
         if let Some(dir) = &dir { offline::init(dir); }
         let library = Library::open(dir);
         ui::set_theme(ctx, library.theme());
-        let api = Visitor::new();
+        let messages = Messages::load(library.language(), &*platform);
+        let mut api = Visitor::new();
+        api.language = messages.catalog;
         let ctx = ctx.clone();
         let player = Player::new(api.clone(), platform.clone(), move || ctx.request_repaint());
         Self {
@@ -167,9 +165,24 @@ impl App {
         }
     }
 
-    fn text(&self, id: &str) -> String {
-        let pattern = self.messages.get_message(id).and_then(|message| message.value()).expect("translation exists");
-        self.messages.format_pattern(pattern, None, &mut Vec::new()).into_owned()
+    fn text(&self, id: &str) -> String { self.messages.text(id) }
+
+    fn change_language(&mut self, preference: Option<&str>, ctx: &egui::Context) {
+        if self.library.set_language(preference).is_err() {
+            self.notify(tr!("mobile-save-failed", self));
+            return;
+        }
+        self.messages = Messages::load(preference, &*self.platform);
+        if self.api.language != self.messages.catalog {
+            // Discard pending pages and continuation tokens in the old language.
+            // Leave the playback worker and its active queue alone.
+            self.api.language = self.messages.catalog;
+            self.home = Catalog::start(Request::Home, &self.api, ctx);
+            if let Some(request) = self.results.request.take() {
+                self.results = Catalog::start(request, &self.api, ctx);
+            }
+        }
+        ctx.request_repaint();
     }
 
     fn notify(&mut self, message: String) {

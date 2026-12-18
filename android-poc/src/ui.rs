@@ -572,6 +572,15 @@ impl App {
                 }
             }
         });
+        heading(ui, &tr!("settings-language", self));
+        ui.horizontal_wrapped(|ui| {
+            let system = tr!("ui-system", self);
+            let options = std::iter::once((None, system.as_str())).chain(crate::language::choices().map(|(id, name)| (Some(id), name)));
+            for (id, name) in options {
+                let selected = self.library.language() == id;
+                if pill(ui, name.to_owned(), selected) && !selected { self.change_language(id, ui.ctx()); }
+            }
+        });
         heading(ui, &tr!("nav-history", self));
         self.history_controls(ui);
         if self.library.paired() {

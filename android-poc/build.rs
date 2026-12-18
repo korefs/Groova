@@ -3,7 +3,9 @@ use std::path::PathBuf;
 fn main() {
     let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../locales");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut langs: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+    // Only ship languages with a mobile catalog, not every desktop translation.
+    let mut langs: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path())
+        .filter(|p| p.join("android-poc.ftl").is_file()).collect();
     langs.sort();
     let mut out = String::from("&[\n");
     for lang in langs {

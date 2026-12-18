@@ -156,7 +156,9 @@ fn item(value: &Value) -> Option<Item> {
     if title.is_empty() { return None; }
     let mut subtitle = text(detail);
     if kind == Kind::Song {
-        subtitle = subtitle.split('•').map(str::trim).find(|name| !matches!(*name, "Song" | "Video" | "Episode" | "")).unwrap_or_default().to_owned();
+        subtitle = subtitle.split('•').map(str::trim).find(|name| !matches!(*name,
+            "Song" | "Video" | "Episode" | "Música" | "Vídeo" | "Episódio" | "Canción" | "Episodio" | ""
+        )).unwrap_or_default().to_owned();
     }
     Some(Item { kind, id, title, subtitle, cover: cover(thumb) })
 }
@@ -246,6 +248,15 @@ mod tests {
             assert_eq!(song.subtitle, "Emily & Sandy");
             assert_eq!(song.title, "Hello World");
             assert_eq!(page.next.as_deref(), Some("more"));
+        }
+    }
+
+    #[test]
+    fn translated_track_types_do_not_replace_artist_names() {
+        for label in ["Música", "Canción", "Vídeo", "Episódio", "Episodio"] {
+            let mut translated = row();
+            translated["musicResponsiveListItemRenderer"]["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]["text"] = json!(format!("{label} • "));
+            assert_eq!(item(&translated).unwrap().subtitle, "Emily & Sandy");
         }
     }
 

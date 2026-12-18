@@ -48,6 +48,8 @@ struct Data {
     private: bool,
     #[serde(default)]
     theme: usize,
+    #[serde(default)]
+    language: Option<String>,
 }
 
 pub struct Library {
@@ -118,6 +120,13 @@ impl Library {
     pub fn history(&self) -> &[Item] { &self.data.history }
     pub fn private(&self) -> bool { self.data.private }
     pub fn theme(&self) -> usize { self.data.theme }
+
+    pub fn language(&self) -> Option<&str> { self.data.language.as_deref() }
+
+    pub fn set_language(&mut self, language: Option<&str>) -> io::Result<()> {
+        let old = std::mem::replace(&mut self.data.language, language.map(str::to_owned));
+        self.save().inspect_err(|_| self.data.language = old)
+    }
 
     pub fn set_theme(&mut self, theme: usize) -> io::Result<()> {
         let old = std::mem::replace(&mut self.data.theme, theme);
@@ -550,10 +559,13 @@ mod tests {
         let song = |id: &str| Item { id: id.into(), ..Default::default() };
         for id in ["a", "b", "a"] { library.remember(song(id)).unwrap(); }
         assert_eq!(library.theme(), 0);
+        assert_eq!(library.language(), None);
+        library.set_language(Some("pt-BR")).unwrap();
         library.set_theme(2).unwrap();
         library.toggle_private().unwrap();
         let mut library = Library::open(Some(dir.clone()));
         assert_eq!(library.theme(), 2);
+        assert_eq!(library.language(), Some("pt-BR"));
         assert!(library.private());
         library.remember(song("c")).unwrap();
         assert_eq!(library.history(), &[song("a"), song("b")]);

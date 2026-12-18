@@ -1,0 +1,9 @@
+<resources>
+    <string name="playback_channel">Reprodução de músicas</string>
+    <string name="playback_loading">Carregando…</string>
+    <string name="playback_previous">Anterior</string>
+    <string name="playback_next">Próxima</string>
+    <string name="playback_pause">Pausar</string>
+    <string name="playback_resume">Retomar</string>
+    <string name="playback_stop">Parar</string>
+</resources>

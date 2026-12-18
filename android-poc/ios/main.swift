@@ -79,6 +79,7 @@ private final class Host: NSObject, UIDocumentPickerDelegate {
 
     func command(_ action: String, _ value: String, _ extra: String) -> String? {
         switch action {
+        case "languages": return Locale.preferredLanguages.joined(separator: ",")
         case "viewport":
             guard let window = window, let view = window.rootViewController?.view else { return nil }
             let scale = window.screen.scale

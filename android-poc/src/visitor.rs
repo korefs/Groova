@@ -51,12 +51,13 @@ pub static HTTP: LazyLock<Client> = LazyLock::new(|| {
 #[derive(Clone)]
 pub struct Visitor {
     pub http: Client,
+    pub language: &'static str,
     cache: Arc<Mutex<Option<Arc<Web>>>>,
 }
 
 impl Visitor {
     pub fn new() -> Self {
-        Self { http: HTTP.clone(), cache: Default::default() }
+        Self { http: HTTP.clone(), language: "en", cache: Default::default() }
     }
 
     fn web(&self, refresh: bool) -> Result<Arc<Web>, Error> {
@@ -85,7 +86,7 @@ impl Visitor {
             let web = self.web(refresh)?;
             payload["context"] = json!({
                 "client": {"clientName":"WEB_REMIX", "clientVersion":web.version, "platform":"DESKTOP",
-                    "originalUrl":ORIGIN, "visitorData":web.visitor, "hl":"en", "gl":"US"},
+                    "originalUrl":ORIGIN, "visitorData":web.visitor, "hl":self.language, "gl":"US"},
                 "request":{"useSsl":true}, "user":{"lockedSafetyMode":false}
             });
             let response = self.http.post(format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false"))
