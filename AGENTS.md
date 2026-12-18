@@ -4,8 +4,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before making changes or opening a pull 
 
 ## Project conventions
 
-- Use **Groova** in the UI, documentation, and packages. The project lives at [korefs/Groova](https://github.com/korefs/Groova). Check `git remote -v` before pushing: `origin` may point to the upstream project.
-- Keep existing data paths, credential keys, Cargo target names, and deployment identifiers compatible. Don't rename them as part of a branding change. Keep the GPL-3.0 license and the upstream credit at the end of the README.
+- Use **Groova** in the UI, documentation, and packages.
 - Write desktop UI text in American English through `tr!` and `locales/en-US/`. Keep the website's Brazilian Portuguese, Spanish, and US English versions in sync in `server/landing/`.
 - Preserve saved preferences. The Groova theme and Classic cat icon are defaults for new profiles, not overrides for existing users.
 
