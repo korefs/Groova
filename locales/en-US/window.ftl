@@ -28,6 +28,7 @@ window-tray-hide = Hide Groova
 window-tray-show = Show Groova
 window-quit = Quit
 window-startup-error-title = Groova couldn't open
+window-startup-error-graphics = Groova couldn't start the graphics system. Install or update your graphics driver through Windows Update or your graphics card manufacturer's website, then reopen Groova.
 window-startup-error-log = Details were written to { $path }.
 window-update-available = Update available
 window-release-available = Groova { $version } is out
