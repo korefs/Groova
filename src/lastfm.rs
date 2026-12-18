@@ -200,15 +200,74 @@ fn now_playing_with<F: Future<Output = anyhow::Result<()>> + Send>(state: &Mutex
     }
 }
 
-async fn send_now_playing(http: &reqwest::Client, s: &Scrobble, session: &Session) -> anyhow::Result<()> {
-    let duration = s.duration.map(|d| d.to_string());
-    let mut params = vec![("artist", s.artist.as_str()), ("track", s.track.as_str())];
+/// Only at the Last.fm boundary. Keep the original in the queue, search, UI and other services.
+fn lastfm_title(title: &str) -> &str {
+    use unicode_normalization::UnicodeNormalization;
+
+    let trimmed = title.trim_end();
+    let Some((open, close)) = [('(', ')'), ('[', ']'), ('（', '）'), ('［', '］'), ('【', '】')]
+        .into_iter().find(|&(_, close)| trimmed.ends_with(close)) else { return title };
+    let Some((base, reading)) = trimmed.strip_suffix(close).and_then(|s| s.rsplit_once(open)) else { return title };
+    let base = base.trim_end();
+    // Multiple annotations, mixed scripts and dash-separated subtitles are ambiguous.
+    if [" - ", " – ", " — "].iter().any(|dash| base.contains(dash))
+        || base.contains(['(', ')', '[', ']', '（', '）', '［', '］', '【', '】'])
+        || !base.chars().any(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | '一'..='鿿'))
+        || base.nfkc().any(|c| c.is_alphanumeric() && !matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | '一'..='鿿' | 'ー' | '々'))
+    {
+        return title;
+    }
+    let folded: String = reading.nfkc().flat_map(char::to_lowercase).collect();
+    let reading = folded.trim();
+    if reading.chars().count() < 3 || !reading.split_whitespace().all(romaji_word) {
+        return title;
+    }
+    base
+}
+
+/// Prefer a missed reading to cutting off a credit, version or English subtitle.
+/// Look for Japanese syllables, including long vowels, doubled consonants and final n.
+fn romaji_word(word: &str) -> bool {
+    if matches!(word, "feat" | "ft" | "featuring" | "with" | "prod" | "live"
+        | "demo" | "solo" | "piano" | "karaoke" | "mono" | "anime" | "radio" | "video" | "take"
+        | "duo" | "remake" | "bonus" | "remix" | "cover" | "version") {
+        return false;
+    }
+    let mut onset = String::new();
+    let mut vowels = 0;
+    for c in word.chars() {
+        if matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'ā' | 'ē' | 'ī' | 'ō' | 'ū') {
+            let sound = onset.strip_prefix('n').filter(|s| !s.is_empty()).unwrap_or(&onset);
+            let sound = if sound.len() > 1 && sound.as_bytes()[0] == sound.as_bytes()[1] { &sound[1..] } else { sound };
+            if !matches!(sound, "" | "k" | "s" | "t" | "n" | "h" | "m" | "y" | "r" | "w" | "g" | "z" | "d" | "b" | "p" | "f" | "j"
+                | "sh" | "ch" | "ts" | "ky" | "gy" | "ny" | "hy" | "by" | "py" | "my" | "ry") {
+                return false;
+            }
+            vowels += 1;
+            onset.clear();
+        } else if c.is_ascii_lowercase() && onset.len() < 3 {
+            onset.push(c);
+        } else {
+            return false;
+        }
+    }
+    vowels > 0 && (onset.is_empty() || onset == "n")
+}
+
+fn now_playing_fields<'a>(s: &'a Scrobble, duration: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+    let mut params = vec![("artist", s.artist.as_str()), ("track", lastfm_title(&s.track))];
     if let Some(album) = &s.album {
         params.push(("album", album));
     }
-    if let Some(d) = &duration {
+    if let Some(d) = duration {
         params.push(("duration", d));
     }
+    params
+}
+
+async fn send_now_playing(http: &reqwest::Client, s: &Scrobble, session: &Session) -> anyhow::Result<()> {
+    let duration = s.duration.map(|d| d.to_string());
+    let params = now_playing_fields(s, duration.as_deref());
     call(http, "track.updateNowPlaying", &params, Some(&session.key), true).await.map(|_| ())
 }
 
@@ -283,12 +342,12 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
     }
 }
 
-async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
-    let fields: Vec<(String, String)> = batch
+fn batch_fields(batch: &[Scrobble]) -> Vec<(String, String)> {
+    batch
         .iter()
         .enumerate()
         .flat_map(|(i, s)| {
-            let mut f = vec![(format!("artist[{i}]"), s.artist.clone()), (format!("track[{i}]"), s.track.clone()), (format!("timestamp[{i}]"), s.timestamp.to_string())];
+            let mut f = vec![(format!("artist[{i}]"), s.artist.clone()), (format!("track[{i}]"), lastfm_title(&s.track).to_owned()), (format!("timestamp[{i}]"), s.timestamp.to_string())];
             if let Some(album) = &s.album {
                 f.push((format!("album[{i}]"), album.clone()));
             }
@@ -297,7 +356,11 @@ async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> any
             }
             f
         })
-        .collect();
+        .collect()
+}
+
+async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
+    let fields = batch_fields(batch);
     let params: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     call(http, "track.scrobble", &params, Some(sk), true).await
 }
@@ -402,6 +465,44 @@ mod race_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_likely_readings_are_removed_from_lastfm_titles() {
+        for (title, expected) in [
+            ("夜に駆ける (Yoru ni Kakeru)", "夜に駆ける"),
+            ("夜に駆ける（Ｙｏｒｕ　ｎｉ　Ｋａｋｅｒｕ）", "夜に駆ける"),
+            ("夜【Yoru】", "夜"),
+            ("アイドル [Aidoru]", "アイドル"),
+            ("東京［Tōkyō］ ", "東京"),
+            ("学校 (Gakkou)", "学校"),
+        ] {
+            assert_eq!(lastfm_title(title), expected);
+        }
+        for title in [
+            "", "Lemon (Lemon)", "愛 Love (Ai)", "東京 (Live)", "東京（Ｐｉａｎｏ）", "夜 (Karaoke)",
+            "夜 (TV Size)", "夜 (Demo)", "夜 (Acoustic)", "夜 (Remix)", "夜 (Radio Edit)", "夜 (Solo)",
+            "夜 (feat. Yuki)", "夜 (Yoru feat Yuki)", "夜 (ft. A)", "夜 (with Kiko)", "夜 [Prod. Someone]",
+            "夜 (2)", "夜 (TVサイズ)", "夜 (Yoru]", "夜 (Yoru (Night))", "夜 (Live) (Yoru)", "夜 (Night)",
+            "夜 - 昼 (Hiru)", "夜 - Yoru", "夜 (Yoru) - Live", "夜 (Yoru!)", "夜 (   )", "孤勇者 - Warrior of the Darkness",
+        ] {
+            assert_eq!(lastfm_title(title), title);
+        }
+    }
+
+    #[test]
+    fn lastfm_fields_leave_the_queued_title_and_other_metadata_intact() {
+        let song = Scrobble { artist: "Artist".into(), track: "夜 (Yoru)".into(), album: Some("Album".into()), duration: Some(123), timestamp: 45 };
+        let original = song.clone();
+        let now = now_playing_fields(&song, Some("123"));
+        assert_eq!(now, [("artist", "Artist"), ("track", "夜"), ("album", "Album"), ("duration", "123")]);
+        let mut live = song.clone();
+        live.track = "夜 (Live)".into();
+        let fields = batch_fields(&[song.clone(), live]);
+        assert_eq!(fields[1], ("track[0]".into(), "夜".into()));
+        assert_eq!(fields[2].1, "45");
+        assert_eq!(fields[6], ("track[1]".into(), "夜 (Live)".into()));
+        assert_eq!(song, original);
+    }
 
     #[test]
     fn signature_sorts_params_and_appends_the_secret() {
