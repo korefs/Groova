@@ -44,6 +44,7 @@ jobs:
       - name: Launch Groova on an iPhone simulator
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/Groova.app
           export SIMCTL_CHILD_RUST_BACKTRACE=1
@@ -58,6 +59,22 @@ jobs:
           fi
       - name: Check that the header and bottom navigation are visible
         run: swift ../../.github/scripts/check-ios-home.swift home.png
+      - name: Test tab navigation and native keyboard
+        id: navigation
+        run: |
+          xcodebuild -project Groova.xcodeproj -scheme Groova -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
+            -parallel-testing-enabled NO -resultBundlePath build/Navigation.xcresult -quiet test
+      - name: Export UI test screenshots
+        if: ${{ !cancelled() && steps.navigation.outcome != 'skipped' }}
+        run: |
+          xcrun xcresulttool export attachments --path build/Navigation.xcresult --output-path build/screens
+      - name: Check that the taps opened Library and Queue
+        run: |
+          for title in Library Queue; do
+            image=$(jq -er --arg title "$title" 'first(.[].attachments[] | select((.suggestedHumanReadableName // "") | startswith($title)) | .exportedFileName)' build/screens/manifest.json)
+            swift ../../.github/scripts/check-ios-home.swift "build/screens/$image" "$title"
+          done
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -66,6 +83,7 @@ jobs:
             android-poc/ios/Groova-simulator.zip
             android-poc/ios/home.png
             android-poc/ios/launch.log
+            android-poc/ios/build/screens/
           retention-days: 7
       - name: Check device linking without signing
         if: ${{ !cancelled() && steps.project.outcome == 'success' }}

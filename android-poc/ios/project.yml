@@ -44,10 +44,28 @@ targets:
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(BUILT_PRODUCTS_DIR)/libgroova_android_poc.a
+  GroovaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - NavigationTests.swift
+    dependencies:
+      - target: Groova
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.groova.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Groova
+        SWIFT_VERSION: '5.0'
+        ARCHS: arm64
 schemes:
   Groova:
     build:
       targets:
         Groova: all
+        GroovaUITests: testing
     run:
       config: Debug
+    test:
+      targets:
+        - GroovaUITests
