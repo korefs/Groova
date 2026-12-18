@@ -10,12 +10,14 @@ pub enum Kind {
     Song,
     Playlist,
     Album,
+    Artist,
 }
 
 impl Kind {
     fn filter(self) -> &'static str {
         match self {
             Self::Song => "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D",
+            Self::Artist => "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D",
             Self::Album => "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D",
             Self::Playlist => "EgeKAQQoADgBahIQAxAEEAkQDhAKEAUQERAQEBU%3D",
         }
@@ -31,7 +33,7 @@ pub struct Item {
     pub cover: Option<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Section {
     pub title: String,
     pub items: Vec<Item>,
@@ -47,6 +49,7 @@ pub struct Page {
 #[derive(Clone)]
 pub enum Request {
     Home,
+    Song(String),
     Search(String, Kind),
     Collection(String),
 }
@@ -54,6 +57,12 @@ pub enum Request {
 pub fn load(api: &Visitor, request: &Request, next: Option<&str>) -> Result<Page, Error> {
     let (endpoint, mut body) = match request {
         Request::Home => ("browse", json!({"browseId":"FEmusic_home"})),
+        Request::Song(id) if valid_video_id(id) => {
+            let items = crate::list_file::lookup(api, std::slice::from_ref(id))?;
+            let mut page = Page::default();
+            if !items.is_empty() { page.sections.push(Section { title: String::new(), items }); }
+            return Ok(page);
+        }
         Request::Search(query, kind) if !query.trim().is_empty() => ("search", json!({"query":query.trim(), "params":kind.filter()})),
         Request::Collection(id) => ("browse", json!({"browseId":id})),
         _ => return Err(Error::Invalid),
@@ -73,16 +82,36 @@ pub fn load(api: &Visitor, request: &Request, next: Option<&str>) -> Result<Page
     Ok(page)
 }
 
-/// Resolve links locally. Never fetch the URL pasted into Search.
-pub fn playlist_link(input: &str) -> Option<Item> {
+/// Parse public links locally. Tracking parameters and unsupported URLs must
+/// never become search queries or be fetched as-is.
+pub fn public_link(input: &str) -> Option<Item> {
     let url = reqwest::Url::parse(input.trim()).ok()?;
-    if url.scheme() != "https" || !matches!(url.host_str()?, "music.youtube.com" | "www.youtube.com" | "youtube.com" | "youtu.be" | "m.youtube.com") { return None; }
-    let (_, id) = url.query_pairs().find(|(k, _)| k == "list")?;
-    if id.is_empty() || id.len() > 150 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_'|b'-')) { return None; }
-    Some(Item { kind: Kind::Playlist, id: format!("VL{id}"), title: id.into_owned(), ..Default::default() })
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() { return None; }
+    let host = url.host_str()?;
+    let path = url.path().trim_matches('/');
+    let param = |name| url.query_pairs().find(|(key, _)| key == name).map(|(_, v)| v.into_owned());
+    let valid = |id: &str| !id.is_empty() && id.len() <= 150 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    let (kind, id) = if host == "youtu.be" {
+        (Kind::Song, path.to_owned())
+    } else if matches!(host, "music.youtube.com" | "www.youtube.com" | "youtube.com" | "m.youtube.com") {
+        match path.split_once('/').unwrap_or((path, "")) {
+            ("watch" | "playlist", "") if let Some(list) = param("list").filter(|id| valid(id)) => {
+                (Kind::Playlist, format!("VL{}", list.strip_prefix("VL").unwrap_or(&list)))
+            }
+            ("watch", "") => (Kind::Song, param("v")?),
+            ("shorts" | "live" | "embed", id) => (Kind::Song, id.into()),
+            ("browse" | "channel", id) if valid(id) && id.starts_with("UC") => (Kind::Artist, id.into()),
+            ("browse", id) if valid(id) && id.starts_with("MPRE") => (Kind::Album, id.into()),
+            ("browse", id) if valid(id) && id.starts_with("VL") => (Kind::Playlist, id.into()),
+            _ => return None,
+        }
+    } else { return None };
+    if kind == Kind::Song && !valid_video_id(&id) { return None; }
+    let title = id.strip_prefix("VL").unwrap_or(&id).to_owned();
+    Some(Item { kind, id, title, ..Default::default() })
 }
 
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     value["simpleText"].as_str().map(str::to_owned).unwrap_or_else(|| {
         value["runs"].as_array().into_iter().flatten().filter_map(|run| run["text"].as_str()).collect::<String>().trim().to_owned()
     })
@@ -119,6 +148,8 @@ fn item(value: &Value) -> Option<Item> {
             (Kind::Playlist, if id.starts_with("VL") { id.to_owned() } else { format!("VL{id}") })
         } else if id.starts_with("MPRE") || page_type == "MUSIC_PAGE_TYPE_ALBUM" {
             (Kind::Album, id.to_owned())
+        } else if id.starts_with("UC") || page_type == "MUSIC_PAGE_TYPE_ARTIST" {
+            (Kind::Artist, id.to_owned())
         } else { return None; }
     };
     let title = text(title);
@@ -239,15 +270,29 @@ mod tests {
         let page = parse(&data).unwrap();
         assert_eq!(page.sections[0].title, "Featured");
         let rows = &page.sections[0].items;
-        assert_eq!(rows.len(), 2);
-        assert_eq!((rows[0].kind, rows[1].kind), (Kind::Playlist, Kind::Album));
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].kind, rows[1].kind, rows[2].kind), (Kind::Playlist, Kind::Album, Kind::Artist));
         assert_eq!(page.next.as_deref(), Some("next"));
     }
 
     #[test]
-    fn only_reads_playlist_ids_from_known_links() {
-        assert_eq!(playlist_link("https://music.youtube.com/watch?v=abc&list=PLabc-01").unwrap().id,"VLPLabc-01");
-        for link in ["https://evil.com/?list=PL123", "https://youtube.com/?list=../x", "abc"] { assert!(playlist_link(link).is_none()); }
+    fn public_links_keep_only_known_ids() {
+        for (link, kind, id) in [
+            ("https://music.youtube.com/watch?v=abc&list=PLabc-01", Kind::Playlist, "VLPLabc-01"),
+            ("https://youtube.com/playlist?list=VLPL123", Kind::Playlist, "VLPL123"),
+            ("https://youtu.be/mZdfvOuRvFc?si=private", Kind::Song, "mZdfvOuRvFc"),
+            ("https://music.youtube.com/watch?v=_l3v7ZyJZUI&t=90", Kind::Song, "_l3v7ZyJZUI"),
+            ("https://music.youtube.com/browse/MPREabc?si=private", Kind::Album, "MPREabc"),
+            ("https://www.youtube.com/channel/UCartist", Kind::Artist, "UCartist"),
+        ] {
+            let item = public_link(link).unwrap();
+            assert_eq!((item.kind, item.id.as_str()), (kind, id));
+            assert!(!item.title.contains("private"));
+        }
+        for link in ["https://evil.com/?list=PL123", "https://youtube.com/playlist?list=../x", "abc",
+            "https://music.youtube.com.evil.com/watch?v=mZdfvOuRvFc", "https://youtu.be/invalid", "https://youtube.com/browse/MPREabc/x"] {
+            assert!(public_link(link).is_none());
+        }
         assert!(parse(&json!({"error":{}})).is_err());
     }
 
@@ -260,7 +305,9 @@ mod tests {
         let home = load(&api, &Request::Home, None).expect("home");
         eprintln!("home: {} sections", home.sections.len());
         assert!(!home.sections.is_empty());
-        for kind in [Kind::Playlist, Kind::Album, Kind::Song] {
+        let linked = load(&api, &Request::Song("mZdfvOuRvFc".into()), None).expect("song link");
+        assert_eq!(linked.sections[0].items[0].id, "mZdfvOuRvFc");
+        for kind in [Kind::Playlist, Kind::Album, Kind::Artist, Kind::Song] {
             let request = Request::Search("daft punk".into(), kind);
             let page = load(&api, &request, None).expect("search");
             let results = &page.sections[0].items;

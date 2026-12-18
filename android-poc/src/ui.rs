@@ -1,16 +1,29 @@
 use std::sync::Arc;
 
 use crate::covers::Covers;
-use crate::player::State;
+use crate::player::{Repeat, State};
 use crate::resolve::ResolveError;
-use crate::{App, Catalog, Import, Item, Kind, Library, Request, Tab, Visitor, egui, visitor};
+use crate::{App, Catalog, Document, Import, Item, Kind, Library, List, Request, Tab, Visitor, egui, list_file, visitor};
 use egui::{Align2, Color32, FontFamily, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 
 const BG: Color32 = Color32::from_rgb(12, 10, 14);
 const PANEL: Color32 = Color32::from_rgb(29, 25, 34);
 const TEXT: Color32 = Color32::from_rgb(246, 243, 249);
 const DIM: Color32 = Color32::from_rgb(179, 171, 190);
-const ACCENT: Color32 = Color32::from_rgb(208, 171, 255);
+const THEMES: [Color32; 4] = [
+    Color32::from_rgb(208, 171, 255), Color32::from_rgb(131, 233, 193),
+    Color32::from_rgb(255, 164, 146), Color32::from_rgb(134, 211, 255),
+];
+
+fn accent(ui: &Ui) -> Color32 { ui.visuals().selection.bg_fill }
+
+pub fn set_theme(ctx: &egui::Context, index: usize) {
+    ctx.global_style_mut(|s| {
+        let tint = THEMES.get(index).copied().unwrap_or(THEMES[0]);
+        s.visuals.selection.bg_fill = tint;
+        s.visuals.hyperlink_color = tint;
+    });
+}
 const HEART: char = '\u{e0f2}';
 const PLAY: char = '\u{e13c}';
 const SEARCH: char = '\u{e151}';
@@ -28,7 +41,6 @@ pub fn style(ctx: &egui::Context) {
         s.visuals = egui::Visuals::dark();
         s.visuals.panel_fill = BG;
         s.visuals.override_text_color = Some(TEXT);
-        s.visuals.selection.bg_fill = ACCENT;
         s.visuals.widgets.inactive.weak_bg_fill = PANEL;
         s.spacing.interact_size.y = 42.;
         s.spacing.button_padding = vec2(12., 8.);
@@ -50,7 +62,7 @@ fn icon(ui: &mut Ui, glyph: char, color: Color32) -> bool {
 
 fn pill(ui: &mut Ui, text: String, active: bool) -> bool {
     let label = RichText::new(text).color(if active { BG } else { TEXT });
-    ui.add(egui::Button::new(label).fill(if active { ACCENT } else { PANEL }).corner_radius(22)).clicked()
+    ui.add(egui::Button::new(label).fill(if active { accent(ui) } else { PANEL }).corner_radius(22)).clicked()
 }
 
 fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, size: f32, color: Color32) {
@@ -79,8 +91,11 @@ enum Action {
     Open(Item),
     Play(Vec<Item>, usize, Option<(Request, String)>),
     Jump(usize),
+    Remove(usize),
     Save(Item),
     Enqueue(Item),
+    FindTitles,
+    SongMenu(Item, Option<usize>),
     More,
 }
 
@@ -105,11 +120,11 @@ impl Rows<'_> {
         self.cover(ui, Rect::from_min_size(pos2(rect.left(), center - 23.), vec2(46., 46.)), item);
         let left = rect.left() + 56.;
         let width = rect.width() - 59.;
-        line(ui, pos2(left, center - if item.subtitle.is_empty() { 10. } else { 20. }), width, &item.title, 15., if active { ACCENT } else { TEXT });
+        line(ui, pos2(left, center - if item.subtitle.is_empty() { 10. } else { 20. }), width, &item.title, 15., if active { accent(ui) } else { TEXT });
         line(ui, pos2(left, center + 2.), width, &item.subtitle, 12.5, DIM);
     }
 
-    fn row(&mut self, ui: &mut Ui, item: &Item, active: bool, queue: bool, selected: impl FnOnce() -> Action) -> Option<Action> {
+    fn row(&mut self, ui: &mut Ui, item: &Item, active: bool, queue_index: Option<usize>, selected: impl FnOnce() -> Action) -> Option<Action> {
         let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 56.), Sense::hover());
         if !ui.is_rect_visible(rect) { return None; }
         let mut end = rect.right();
@@ -119,15 +134,19 @@ impl Rows<'_> {
             symbol(ui, at.center(), glyph, 20., color);
             ui.interact(at, row.id.with(name), Sense::click()).clicked()
         };
-        if button("save", HEART, if self.library.saved(item) { ACCENT } else { DIM }) {
+        if button("save", HEART, if self.library.saved(item) { accent(ui) } else { DIM }) {
             return Some(Action::Save(item.clone()));
         }
-        if !queue && item.kind == Kind::Song && button("enqueue", '\u{e23f}', DIM) {
+        if let Some(index) = queue_index {
+            if button("remove", CLOSE, DIM) { return Some(Action::Remove(index)); }
+        } else if item.kind == Kind::Song && button("enqueue", '\u{e23f}', DIM) {
             return Some(Action::Enqueue(item.clone()));
         }
         let main = Rect::from_min_max(rect.min, pos2(end, rect.bottom()));
         self.label(ui, main, item, active);
-        if ui.interact(main, row.id.with("open"), Sense::click()).clicked() {
+        let response = ui.interact(main, row.id.with("open"), Sense::click());
+        if item.kind == Kind::Song && response.secondary_clicked() { return Some(Action::SongMenu(item.clone(), None)); }
+        if response.clicked() {
             return Some(if item.kind == Kind::Song { selected() } else { Action::Open(item.clone()) });
         }
         None
@@ -143,7 +162,9 @@ impl Rows<'_> {
                     self.cover(ui, Rect::from_min_size(tile.min, vec2(132., 132.)), item);
                     line(ui, tile.min + vec2(0., 138.), 130., &item.title, 14., TEXT);
                     line(ui, tile.min + vec2(0., 158.), 130., &item.subtitle, 12., DIM);
-                    if response.clicked() {
+                    if item.kind == Kind::Song && response.secondary_clicked() {
+                        action = Some(Action::SongMenu(item.clone(), None));
+                    } else if response.clicked() {
                         action = Some(if item.kind == Kind::Song { Action::Play(items.to_vec(), i, None) } else { Action::Open(item.clone()) });
                     }
                 }
@@ -170,10 +191,15 @@ impl Rows<'_> {
                 for (offset, item) in items[first..last].iter().enumerate() {
                     let i = first + offset;
                     let active = self.current == Some(&item.id);
-                    let click = ui.push_id((index, i), |ui| self.row(ui, item, active, false, || {
+                    let click = ui.push_id((index, i), |ui| self.row(ui, item, active, None, || {
                         Action::Play(items.clone(), i, catalog.request.clone().zip(catalog.next.clone()))
                     })).inner;
-                    if click.is_some() { action = click; }
+                    if let Some(click) = click {
+                        action = Some(match click {
+                            Action::SongMenu(song, _) => Action::SongMenu(song, Some(i)),
+                            other => other,
+                        });
+                    }
                 }
                 ui.add_space(height * (items.len() - last) as f32);
             }
@@ -190,17 +216,26 @@ impl App {
     fn handle(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::Open(item) => self.open(item, ctx),
-            Action::Play(items, start, more) => {
-                self.player.replace(&items, start, more);
-                self.player.play(self.player.index, &self.api, &*self.platform, ctx);
-            }
-            Action::Jump(index) => self.player.play(index, &self.api, &*self.platform, ctx),
+            Action::Play(items, start, more) => self.player.replace(items, start, more),
+            Action::Jump(index) => self.player.jump(index),
+            Action::Remove(index) => self.player.remove(index),
             Action::Save(item) => {
                 if self.library.toggle(item).is_err() { self.notify(tr!("mobile-save-failed", self)); }
             }
             Action::Enqueue(item) => {
-                self.player.tracks.push(item);
+                self.player.append(item);
                 self.notify(tr!("mobile-queued", self));
+            }
+            Action::SongMenu(song, position) => {
+                self.song_menu = Some((song, position));
+                self.remove = None;
+                self.delete_audio = None;
+            }
+            Action::FindTitles => {
+                if let Some(c) = &mut self.collection && let Some(section) = c.catalog.sections.first() {
+                    let ids = list_file::batch(&section.items, &mut c.lookup_offset);
+                    if !ids.is_empty() { c.titles = Some(crate::worker(ctx, &self.api, move |api| list_file::lookup(api, &ids).unwrap_or_default())); }
+                }
             }
             Action::More => {
                 let catalog = if let Some(collection) = &mut self.collection { &mut collection.catalog }
@@ -222,7 +257,7 @@ impl App {
         let width = bar.width() / tabs.len() as f32;
         for (index, (tab, glyph, label)) in tabs.into_iter().enumerate() {
             let rect = Rect::from_min_size(bar.min + vec2(index as f32 * width, 0.), vec2(width, bar.height()));
-            let tint = if tab == self.tab { ACCENT } else { DIM };
+            let tint = if tab == self.tab { accent(ui) } else { DIM };
             symbol(ui, rect.center() - vec2(0., 9.), glyph, 21., tint);
             ui.painter().text(rect.center() + vec2(0., 14.), Align2::CENTER_CENTER, label, FontId::proportional(12.), tint);
             if ui.interact(rect, response.id.with(tab), Sense::click()).clicked() { self.navigate(tab); }
@@ -231,28 +266,30 @@ impl App {
 
     fn controls(&mut self, ui: &mut Ui) {
         let Some(track) = self.player.current().cloned() else { return };
-        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(vec2((ui.available_width() - 144.).max(60.), 52.), Sense::click());
             self.rows().label(ui, rect, &track, false);
             if response.clicked() { self.navigate(Tab::Queue); }
             let index = self.player.index;
             if icon(ui, '\u{e15f}', if index > 0 { TEXT } else { DIM }) {
-                self.player.play(index.saturating_sub(1), &self.api, &*self.platform, &ctx);
+                self.player.previous();
             }
             let glyph = match self.player.state { State::Playing => '\u{e12e}', State::Loading => CLOSE, _ => PLAY };
-            if icon(ui, glyph, ACCENT) { self.player.toggle(&self.api, &*self.platform, &ctx); }
+            if icon(ui, glyph, accent(ui)) { self.player.toggle(); }
             let next = self.player.can_advance();
-            if icon(ui, '\u{e160}', if next { TEXT } else { DIM }) && next { self.player.next(&self.api, &*self.platform, &ctx); }
+            if icon(ui, '\u{e160}', if next { TEXT } else { DIM }) && next { self.player.next(); }
         });
         if let State::Failed(error) = self.player.state {
             let msg = match error {
                 ResolveError::Login => tr!("mobile-sign-in-required", self),
+                ResolveError::Verification => tr!("mobile-verification", self),
                 ResolveError::Guest => tr!("mobile-visitor-error", self),
                 _ => tr!("mobile-audio-failed", self),
             };
             ui.label(msg);
-            if ui.link(tr!("mobile-open", self)).clicked() { let _ = (self.platform)("open", &track.id, ""); }
+            if crate::resolve::valid_video_id(&track.id) && ui.link(tr!("mobile-open", self)).clicked() {
+                let _ = (self.platform)("open", &track.id, "");
+            }
         } else if self.player.state == State::Loading {
             ui.horizontal(|ui| { ui.spinner(); ui.label(tr!("ui-loading", self)); });
         } else if self.player.duration > 0 {
@@ -263,39 +300,41 @@ impl App {
             let mut position = self.player.position.min(duration);
             if let Some(pointer) = response.interact_pointer_pos() {
                 position = (((pointer.x - left) / width).clamp(0., 1.) * duration as f32) as u32;
-                if response.clicked() || response.drag_stopped() { let _ = (self.platform)("seek", &position.to_string(), ""); }
+                if response.clicked() || response.drag_stopped() { self.player.seek(position); }
             }
             let y = rect.center().y;
             let thumb = left + width * position as f32 / duration as f32;
             ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, time(position), FontId::proportional(12.), DIM);
             ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, time(duration), FontId::proportional(12.), DIM);
             ui.painter().line_segment([pos2(left, y), pos2(left + width, y)], (3., DIM));
-            ui.painter().line_segment([pos2(left, y), pos2(thumb, y)], (3., ACCENT));
-            ui.painter().circle_filled(pos2(thumb, y), 6., ACCENT);
+            ui.painter().line_segment([pos2(left, y), pos2(thumb, y)], (3., accent(ui)));
+            ui.painter().circle_filled(pos2(thumb, y), 6., accent(ui));
         }
     }
 
     fn search_header(&mut self, ui: &mut Ui) {
         let hint = tr!("mobile-search", self);
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
             ui.painter().rect_filled(rect, 24, PANEL);
-            symbol(ui, rect.left_center() + vec2(23., 0.), SEARCH, 20., ACCENT);
+            symbol(ui, rect.left_center() + vec2(23., 0.), SEARCH, 20., accent(ui));
             let value = if self.query.is_empty() { &hint } else { &self.query };
             line(ui, rect.min + vec2(44., 14.), rect.width() - 56., value, 14., TEXT);
             if response.clicked() && !self.editing {
+                #[cfg(target_os = "ios")]
+                let _ = (self.platform)("labels", &tr!("settings-search", self), &tr!("ui-cancel", self));
                 self.editing = (self.platform)("search", &self.query, &hint).is_ok();
                 ui.ctx().request_repaint();
             }
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         ui.horizontal(|ui| {
             let response = ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(ui.available_width() - 60.).hint_text(hint));
-            if icon(ui, SEARCH, ACCENT) || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) { self.search(ui.ctx()); }
+            if icon(ui, SEARCH, accent(ui)) || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) { self.search(ui.ctx()); }
         });
         ui.horizontal_wrapped(|ui| {
-            for (kind, label) in [(Kind::Song, tr!("nav-songs", self)), (Kind::Playlist, tr!("nav-playlists", self)), (Kind::Album, tr!("nav-albums", self))] {
+            for (kind, label) in [(Kind::Song, tr!("nav-songs", self)), (Kind::Playlist, tr!("nav-playlists", self)), (Kind::Album, tr!("nav-albums", self)), (Kind::Artist, tr!("nav-artists", self))] {
                 if pill(ui, label, self.kind == kind) && self.kind != kind {
                     self.kind = kind;
                     self.search(ui.ctx());
@@ -315,10 +354,15 @@ impl App {
                     && pill(ui, tr!("ui-play-all", self), true) {
                     action = Some(Action::Play(section.items.clone(), start, catalog.request.clone().zip(catalog.next.clone())));
                 }
-                if catalog.request.is_some() && !catalog.sections.is_empty() && icon(ui, HEART, if self.library.saved(item) { ACCENT } else { DIM }) {
+                if catalog.request.is_some() && !catalog.sections.is_empty() && icon(ui, HEART, if self.library.saved(item) { accent(ui) } else { DIM }) {
                     action = Some(Action::Save(item.clone()));
                 }
             });
+            if collection.titles.is_some() { ui.spinner(); }
+            else if collection.personal.is_some() && catalog.sections[0].items.iter().any(list_file::untitled) {
+                ui.label(RichText::new(tr!("mobile-list-titles", self)).color(DIM));
+                if pill(ui, tr!("mobile-list-find", self), false) { action = Some(Action::FindTitles); }
+            }
         }
         let mut rows = Rows { api: &self.api, covers: &mut self.covers, library: &self.library, current: self.player.current().map(|t| t.id.as_str()) };
         action = rows.catalog(ui, catalog).or(action);
@@ -340,7 +384,7 @@ impl App {
             ui.label(tr!("mobile-pair", self));
             ui.add_space(12.);
             ui.label(RichText::new(tr!("phone-code", self)).color(DIM));
-            ui.label(RichText::new(&import.code).monospace().size(32.).color(ACCENT));
+            ui.label(RichText::new(&import.code).monospace().size(32.).color(accent(ui)));
             ui.label(tr!("mobile-expiry", self));
             ui.add_space(12.);
             ui.label(RichText::new(tr!("mobile-manual", self)).color(DIM));
@@ -349,7 +393,21 @@ impl App {
             return None;
         }
         ui.label(RichText::new(tr!("mobile-library-help", self)).color(DIM));
-        if pill(ui, tr!("mobile-import", self), true) {
+        let mut import_pc = false;
+        ui.horizontal_wrapped(|ui| {
+            if self.picking.is_some() || self.reading.is_some() { ui.spinner(); return; }
+            import_pc = pill(ui, tr!("mobile-import", self), true);
+            if pill(ui, tr!("mobile-file", self), false) {
+                if (self.platform)("pick", "audio", "").is_ok() { self.picking = Some(Document::Audio); }
+                else { self.notify(tr!("mobile-file-failed", self)); }
+            }
+            if pill(ui, tr!("mobile-list-file", self), false) {
+                if (self.platform)("pick", "playlist", "").is_ok() { self.picking = Some(Document::Playlist); }
+                else { self.notify(tr!("mobile-list-failed", self)); }
+            }
+        });
+        ui.label(RichText::new(tr!("mobile-list-help", self)).color(DIM));
+        if import_pc {
             match Import::start(ui.ctx().clone()) {
                 Ok(import) => {
                     let _ = (self.platform)("advertise", &crate::phone_link::PORT.to_string(), "");
@@ -359,53 +417,250 @@ impl App {
                 Err(_) => self.notify(tr!("mobile-import-failed", self)),
             }
         }
-        if !self.library.lists().is_empty() { heading(ui, &tr!("mobile-pc", self)); }
-        for index in 0..self.library.lists().len() {
-            let list = &self.library.lists()[index];
+        if !self.library.offline().is_empty() {
+            heading(ui, &tr!("mobile-offline", self));
+            for i in 0..self.library.offline().len() {
+                let item = self.library.offline()[i].clone();
+                let mut play = false;
+                ui.horizontal(|ui| {
+                    let (rect, response) = ui.allocate_exact_size(vec2((ui.available_width() - 96.).max(30.), 54.), Sense::click());
+                    let active = self.player.current().is_some_and(|song| song.id == item.id);
+                    self.rows().label(ui, rect, &item, active);
+                    if response.secondary_clicked() { self.song_menu = Some((item.clone(), None)); }
+                    else { play = response.clicked(); }
+                    if icon(ui, '\u{e23f}', DIM) { self.player.append(item.clone()); self.notify(tr!("mobile-queued", self)); }
+                    if icon(ui, CLOSE, DIM) { self.delete_audio = Some(item.id.clone()); }
+                });
+                if play { return Some(Action::Play(self.library.offline().to_vec(), i, None)); }
+                if self.delete_audio.as_ref() == Some(&item.id) {
+                    ui.label(tr!("mobile-file-copy", self));
+                    let mut delete = false;
+                    ui.horizontal(|ui| {
+                        delete = pill(ui, tr!("ui-delete", self), true);
+                        if pill(ui, tr!("ui-cancel", self), false) { self.delete_audio = None; }
+                    });
+                    if delete {
+                        if self.player.tracks.iter().any(|song| song.id == item.id) { self.player.clear(); }
+                        if self.library.delete_audio(&item.id).is_err() { self.notify(tr!("mobile-save-failed", self)); }
+                        self.delete_audio = None;
+                        break;
+                    }
+                }
+            }
+        }
+        let personal = (0..self.library.playlists().len()).map(List::Personal);
+        let imported = (0..self.library.lists().len()).map(List::Imported);
+        for list in personal.chain(imported) {
+            let title = match list {
+                List::Personal(i) => {
+                    if i == 0 { heading(ui, &tr!("mobile-playlists", self)); }
+                    &self.library.playlists()[i].title
+                }
+                List::Imported(i) => {
+                    if i == 0 { heading(ui, &tr!("mobile-pc", self)); }
+                    &self.library.lists()[i].name
+                }
+            };
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
             let close = Rect::from_min_size(rect.right_top() - vec2(44., 0.), vec2(44., 50.));
-            symbol(ui, rect.left_center() + vec2(16., 0.), QUEUE, 21., ACCENT);
-            line(ui, rect.min + vec2(38., 14.), rect.width() - 88., &list.name, 16., TEXT);
+            symbol(ui, rect.left_center() + vec2(16., 0.), QUEUE, 21., accent(ui));
+            line(ui, rect.min + vec2(38., 14.), rect.width() - 88., title, 16., TEXT);
             symbol(ui, close.center(), CLOSE, 18., DIM);
-            if ui.interact(close, response.id.with("remove"), Sense::click()).clicked() { self.remove = Some(index); }
+            if ui.interact(close, response.id.with("remove"), Sense::click()).clicked() { self.remove = Some(list); }
             if ui.interact(Rect::from_min_max(rect.min, close.left_bottom()), response.id.with("open"), Sense::click()).clicked() {
                 self.remove = None;
-                self.open_import(index);
+                self.open_list(list);
                 return None;
             }
-            if self.remove == Some(index) {
+            if self.remove == Some(list) {
                 let mut delete = false;
                 ui.horizontal(|ui| {
                     delete = pill(ui, tr!("ui-delete", self), true);
                     if pill(ui, tr!("ui-cancel", self), false) { self.remove = None; }
                 });
                 if delete {
-                    if self.library.remove(index).is_err() { self.notify(tr!("mobile-save-failed", self)); }
+                    let result = match list {
+                        List::Personal(i) => self.library.remove_playlist(i),
+                        List::Imported(i) => self.library.remove(i),
+                    };
+                    if result.is_err() { self.notify(tr!("mobile-save-failed", self)); }
                     self.remove = None;
                     break;
                 }
             }
         }
         heading(ui, &tr!("mobile-library", self));
-        let sections: Vec<_> = [(Kind::Playlist, tr!("nav-playlists", self)), (Kind::Album, tr!("nav-albums", self)), (Kind::Song, tr!("mobile-favorites", self))]
+        let sections: Vec<_> = [(Kind::Playlist, tr!("nav-playlists", self)), (Kind::Album, tr!("nav-albums", self)),
+            (Kind::Artist, tr!("nav-artists", self)), (Kind::Song, tr!("mobile-favorites", self))]
             .into_iter().map(|(kind, title)| self.library.section(kind, title)).filter(|s| !s.items.is_empty()).collect();
         if sections.is_empty() { ui.label(tr!("nav-empty", self)); }
-        self.rows().catalog(ui, &Catalog { sections, ..Default::default() })
+        let saved = self.rows().catalog(ui, &Catalog { sections, ..Default::default() });
+        heading(ui, &tr!("nav-history", self));
+        self.history_controls(ui);
+        let recent = crate::Section { title: String::new(), items: self.library.history().to_vec() };
+        ui.push_id("history", |ui| self.rows().catalog(ui, &Catalog { sections: vec![recent], ..Default::default() })).inner.or(saved)
+    }
+
+    fn history_controls(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let label = if self.library.private() { tr!("mobile-history-resume", self) } else { tr!("mobile-history-pause", self) };
+            if pill(ui, label, false) && self.library.toggle_private().is_err() { self.notify(tr!("mobile-save-failed", self)); }
+            if !self.library.history().is_empty() && pill(ui, tr!("mobile-history-clear", self), false)
+                && self.library.clear_history().is_err() { self.notify(tr!("mobile-save-failed", self)); }
+        });
+    }
+
+    fn preferences(&mut self, ui: &mut Ui) {
+        heading(ui, &tr!("ui-theme", self));
+        let themes = ["Groova".to_owned(), tr!("mobile-theme-mint", self), tr!("mobile-theme-coral", self), tr!("mobile-theme-sky", self)];
+        ui.horizontal_wrapped(|ui| {
+            for (index, label) in themes.into_iter().enumerate() {
+                let selected = self.library.theme() == index;
+                let label = RichText::new(label).color(if selected { BG } else { THEMES[index] });
+                let fill = if selected { THEMES[index] } else { PANEL };
+                if ui.add(egui::Button::new(label).fill(fill).corner_radius(22)).clicked() {
+                    if self.library.set_theme(index).is_ok() { set_theme(ui.ctx(), index); }
+                    else { self.notify(tr!("mobile-save-failed", self)); }
+                }
+            }
+        });
+        heading(ui, &tr!("nav-history", self));
+        self.history_controls(ui);
+    }
+
+    fn lyrics(&mut self, ui: &mut Ui) {
+        let Some(track) = self.player.current() else { return };
+        heading(ui, &track.title);
+        if !crate::resolve::valid_video_id(&track.id) {
+            ui.label(tr!("mobile-lyrics-local", self));
+            return;
+        }
+        if self.lyrics.id != track.id {
+            ui.label(tr!("mobile-lyrics-help", self));
+            if pill(ui, tr!("mobile-lyrics-find", self), true) {
+                self.lyrics = crate::lyrics::Lyrics::start(ui.ctx(), &self.api, track.clone(), self.player.duration);
+            }
+            return;
+        }
+        if self.lyrics.loading() { ui.spinner(); return; }
+        if self.lyrics.lines.is_empty() {
+            ui.label(tr!("mobile-lyrics-empty", self));
+            if pill(ui, tr!("ui-try-again", self), false) {
+                self.lyrics = crate::lyrics::Lyrics::start(ui.ctx(), &self.api, track.clone(), self.player.duration);
+            }
+            return;
+        }
+        ui.label(RichText::new(self.lyrics.source).color(DIM));
+        let active = self.lyrics.active(self.player.position);
+        let follow = active != self.lyrics.focused;
+        self.lyrics.focused = active;
+        egui::ScrollArea::vertical().id_salt(("lyrics", &track.id)).show(ui, |ui| {
+            for (index, (ms, text)) in self.lyrics.lines.iter().enumerate() {
+                let current = active == Some(index);
+                let tint = if current { accent(ui) } else if ms.is_none() { TEXT } else { DIM };
+                let label = egui::Label::new(RichText::new(text).size(20.).color(tint)).wrap();
+                let response = ui.add(if ms.is_some() { label.sense(Sense::click()) } else { label });
+                if current && follow { response.scroll_to_me(Some(egui::Align::Center)); }
+                if response.clicked() && let Some(ms) = ms { self.player.seek(*ms); }
+                ui.add_space(8.);
+            }
+        });
+    }
+
+    fn name_playlist(&mut self, ui: &Ui, tracks: Arc<Vec<Item>>) {
+        if self.editing { return; }
+        if tracks.len() > 20000 { self.notify(tr!("mobile-queue-limit", self)); return; }
+        #[cfg(target_os = "ios")]
+        let _ = (self.platform)("labels", &tr!("settings-save", self), &tr!("ui-cancel", self));
+        if (self.platform)("name", "", &tr!("dialog-playlist-name", self)).is_ok() {
+            self.saving = Some(tracks);
+            self.editing = true;
+            ui.ctx().request_repaint();
+        } else { self.notify(tr!("mobile-save-failed", self)); }
+    }
+
+    fn song_actions(&mut self, ui: &mut Ui, song: Item, position: Option<usize>) {
+        ui.horizontal(|ui| {
+            if icon(ui, '\u{e06e}', TEXT) { self.song_menu = None; }
+            ui.add(egui::Label::new(RichText::new(&song.title).size(20.)).truncate());
+        });
+        if !song.subtitle.is_empty() { ui.label(RichText::new(&song.subtitle).color(DIM)); }
+        let current = self.collection.as_ref().and_then(|c| c.personal);
+        if pill(ui, tr!("player-play-next", self), false) {
+            self.player.play_next(song);
+            self.song_menu = None;
+            self.notify(tr!("mobile-queued", self));
+            return;
+        }
+        if let (Some(index), Some(i)) = (current, position) && self.library.playlists()[index].items.len() > 1
+            && pill(ui, tr!("ui-remove-playlist", self), false) {
+            if self.library.remove_song(index, i).is_ok() { self.open_list(List::Personal(index)); }
+            else { self.notify(tr!("mobile-save-failed", self)); }
+            self.song_menu = None;
+            return;
+        }
+        heading(ui, &tr!("ui-add-playlist", self));
+        if pill(ui, tr!("ui-new-playlist", self), true) {
+            self.name_playlist(ui, Arc::new(vec![song]));
+            self.song_menu = None;
+            return;
+        }
+        for (index, list) in self.library.playlists().iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
+            symbol(ui, rect.left_center() + vec2(16., 0.), QUEUE, 21., accent(ui));
+            line(ui, rect.min + vec2(38., 14.), rect.width() - 42., &list.title, 16., TEXT);
+            if response.clicked() {
+                if list.items.len() >= 20_000 { self.notify(tr!("mobile-queue-limit", self)); }
+                else if self.library.add_to_playlist(index, song).is_ok() {
+                    if current == Some(index) { self.open_list(List::Personal(index)); }
+                    self.notify(tr!("status-playlist-added", self));
+                } else { self.notify(tr!("mobile-save-failed", self)); }
+                self.song_menu = None;
+                return;
+            }
+        }
     }
 
     fn queue(&mut self, ui: &mut Ui) -> Option<Action> {
         if self.player.tracks.is_empty() { ui.label(tr!("ui-empty-queue", self)); return None; }
+        ui.horizontal_wrapped(|ui| {
+            if pill(ui, tr!("settings-lyrics", self), self.show_lyrics) {
+                self.show_lyrics = !self.show_lyrics;
+                self.lyrics.focused = None;
+            }
+            if pill(ui, tr!("mobile-save-queue", self), false) { self.name_playlist(ui, self.player.tracks.clone()); }
+            if pill(ui, tr!("ui-clear-queue", self), false) { self.player.clear(); self.show_lyrics = false; }
+        });
+        if self.show_lyrics { self.lyrics(ui); return None; }
+        ui.horizontal_wrapped(|ui| {
+            let repeat = match self.player.repeat {
+                Repeat::Off => tr!("player-repeat-off", self),
+                Repeat::All => tr!("player-repeat-all", self),
+                Repeat::One => tr!("player-repeat-one", self),
+            };
+            if pill(ui, repeat, self.player.repeat != Repeat::Off) { self.player.cycle_repeat(); }
+            if self.player.index + 2 < self.player.tracks.len() && pill(ui, tr!("mobile-shuffle-next", self), false) {
+                self.player.shuffle_upcoming();
+                self.notify(tr!("mobile-shuffled", self));
+            }
+        });
         let mut action = None;
         let mut rows = Rows { api: &self.api, covers: &mut self.covers, library: &self.library, current: None };
         egui::ScrollArea::vertical().id_salt("queue").show_rows(ui, 56., self.player.tracks.len(), |ui, range| {
             for i in range {
-                if let Some(click) = rows.row(ui, &self.player.tracks[i], i == self.player.index, true, || Action::Jump(i)) { action = Some(click); }
+                if let Some(click) = rows.row(ui, &self.player.tracks[i], i == self.player.index, Some(i), || Action::Jump(i)) { action = Some(click); }
             }
         });
         action
     }
 
     fn safe_area(&self, ctx: &egui::Context) -> egui::Margin {
+        // egui-winit already removes iOS scene insets from the root UI. Fall
+        // back to the key window only if that scene isn't available (winit 0.30).
+        #[cfg(target_os = "ios")]
+        if ctx.input(|i| i.safe_area_insets() != egui::SafeAreaInsets::default()) {
+            return egui::Margin::default();
+        }
         let Ok(Some(px)) = (self.platform)("insets", "", "") else { return egui::Margin::default() };
         let scale = ctx.pixels_per_point();
         let mut edges = px.split(':').map(|v| (v.parse::<f32>().unwrap_or_default() / scale).ceil() as i8);
@@ -422,28 +677,37 @@ impl App {
         egui::Panel::bottom("controls").resizable(false).show_separator_line(false)
             .frame(egui::Frame::new().fill(PANEL).inner_margin(controls))
             .show(ui, |ui| {
-                if let Some((notice, _)) = &self.notice { ui.label(RichText::new(notice).color(ACCENT)); }
+                if let Some((notice, _)) = &self.notice { ui.label(RichText::new(notice).color(accent(ui))); }
                 self.controls(ui);
                 self.navigation(ui);
             });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(content)).show(ui, |ui| {
+            if let Some((song, position)) = self.song_menu.clone() {
+                egui::ScrollArea::vertical().id_salt(("actions", song.id.clone())).show(ui, |ui| self.song_actions(ui, song, position));
+                return;
+            }
             ui.horizontal(|ui| {
-                if (self.collection.is_some() || self.import.is_some()) && icon(ui, '\u{e06e}', TEXT) { self.navigate(self.tab); }
-                let title = if let Some(c) = &self.collection { c.item.title.clone() }
+                if (self.collection.is_some() || self.import.is_some() || self.settings) && icon(ui, '\u{e06e}', TEXT) { self.navigate(self.tab); }
+                let title = if self.settings { tr!("settings-title", self) }
+                    else if let Some(c) = &self.collection { c.item.title.clone() }
                     else if self.import.is_some() { tr!("mobile-import", self) }
                     else { match self.tab {
                         Tab::Home => "Groova".to_owned(), Tab::Search => tr!("settings-search", self),
                         Tab::Library => tr!("nav-library", self), Tab::Queue => tr!("ui-queue", self),
                     }};
                 ui.add(egui::Label::new(RichText::new(title).size(25.).strong()).truncate());
-                if self.tab == Tab::Home && self.collection.is_none() {
+                if self.tab == Tab::Home && self.collection.is_none() && !self.settings {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(tr!("mobile-guest", self)).color(ACCENT));
+                        if icon(ui, '\u{e154}', TEXT) { self.settings = true; }
+                        ui.label(RichText::new(tr!("mobile-guest", self)).color(accent(ui)));
                     });
                 }
             });
             if self.tab == Tab::Search && self.collection.is_none() { self.search_header(ui); }
-            let action = if self.tab == Tab::Queue {
+            let action = if self.settings {
+                egui::ScrollArea::vertical().id_salt("settings").show(ui, |ui| self.preferences(ui));
+                None
+            } else if self.tab == Tab::Queue {
                 self.queue(ui)
             } else {
                 let key = (self.tab, self.collection.as_ref().map(|c| &c.item.id), &self.query, self.kind as u8, self.import.is_some());

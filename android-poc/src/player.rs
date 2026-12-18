@@ -1,14 +1,14 @@
-//! A queue independent of the page on screen. Only the current request has a receiver:
-//! finishing an old resolution can never start a song after a skip.
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+//! One playback worker per app. UI frames only read snapshots; neither completion
+//! nor a headset/lock-screen command needs a window or a running render loop.
+use std::sync::{Arc, Mutex, Weak, mpsc::{self, Receiver, Sender}};
+use std::time::Duration;
 
+use crate::Platform;
 use crate::resolve::{self, ResolveError};
 use crate::search::{self, Item, Kind, Request};
 use crate::visitor::Visitor;
-use crate::{Platform, egui, worker};
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum State {
     #[default]
     Idle,
@@ -18,142 +18,376 @@ pub enum State {
     Failed(ResolveError),
 }
 
-#[derive(Default)]
-pub struct Player {
-    pub tracks: Vec<Item>,
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    // Progress reports must not copy a whole playlist or accumulate while hidden.
+    pub tracks: Arc<Vec<Item>>,
     pub index: usize,
     pub state: State,
     pub position: u32,
     pub duration: u32,
-    resolving: Option<Receiver<Result<resolve::Stream, ResolveError>>>,
-    next_poll: Option<Instant>,
-    continuation: Option<(Request, String)>,
-    extending: Option<Receiver<Result<search::Page, crate::visitor::Error>>>,
-    advance_pending: bool,
+    pub repeat: Repeat,
+    more: bool,
+}
+
+impl Snapshot {
+    pub fn current(&self) -> Option<&Item> { self.tracks.get(self.index) }
+    pub fn can_advance(&self) -> bool {
+        self.index + 1 < self.tracks.len() || self.more || (self.repeat == Repeat::All && !self.tracks.is_empty())
+    }
+}
+
+type Continuation = (Request, String);
+enum Command {
+    Replace(Vec<Item>, usize, Option<Continuation>),
+    Append(Item),
+    PlayNext(Item),
+    Jump(usize),
+    Remove(usize),
+    ShuffleUpcoming,
+    CycleRepeat,
+    Next,
+    Previous,
+    Toggle,
+    Pause,
+    Resume,
+    Seek(u32),
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    Stop,
+    Clear,
+    Resolved(u64, Result<resolve::Stream, ResolveError>),
+    Extended(u64, Option<search::Page>),
+    Shutdown,
+}
+
+// Native callbacks can arrive after an interruption or while the UI is hidden.
+// A weak handle never keeps the Activity or its playback thread alive.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static NATIVE: Mutex<Weak<Sender<Command>>> = Mutex::new(Weak::new());
+
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+fn remote(action: &str, value: i64) -> Option<Command> {
+    Some(match action {
+        "next" => Command::Next,
+        "previous" => Command::Previous,
+        "pause" => Command::Pause,
+        "resume" => Command::Resume,
+        "stop" => Command::Stop,
+        "seek" => Command::Seek(value.try_into().ok()?),
+        _ => return None,
+    })
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn control(action: &str, value: i64) {
+    if let Some(command) = remote(action, value) && let Some(tx) = NATIVE.lock().unwrap().upgrade() {
+        let _ = tx.send(command);
+    }
+}
+
+pub struct Player {
+    tx: Arc<Sender<Command>>,
+    latest: Arc<Mutex<Snapshot>>,
+    view: Snapshot,
+    pub started: Receiver<Item>,
+    #[cfg(target_os = "android")]
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::ops::Deref for Player {
+    type Target = Snapshot;
+    fn deref(&self) -> &Snapshot { &self.view }
 }
 
 impl Player {
-    pub fn current(&self) -> Option<&Item> {
-        self.tracks.get(self.index)
-    }
-
-    pub fn replace(&mut self, items: &[Item], start: usize, more: Option<(Request, String)>) {
-        self.index = items[..start].iter().filter(|i| i.kind == Kind::Song).count();
-        self.tracks = items.iter().filter(|i| i.kind == Kind::Song).cloned().collect();
-        self.continuation = more;
-        self.extending = None;
-    }
-
-    pub fn can_advance(&self) -> bool {
-        self.index + 1 < self.tracks.len() || self.continuation.is_some()
-    }
-
-    pub fn play(&mut self, index: usize, api: &Visitor, platform: &Platform, ctx: &egui::Context) {
-        let Some(track) = self.tracks.get(index) else { return };
-        let id = track.id.clone();
-        let _ = platform("stop", "", "");
-        self.index = index;
-        self.advance_pending = false;
-        self.position = 0;
-        self.duration = 0;
-        self.state = State::Loading;
-        self.next_poll = None;
-        self.resolving = Some(worker(ctx, api, move |api| resolve::resolve_audio(api, &id)));
-    }
-
-    pub fn next(&mut self, api: &Visitor, platform: &Platform, ctx: &egui::Context) {
-        if self.index + 1 < self.tracks.len() {
-            self.play(self.index + 1, api, platform, ctx);
-        } else if self.continuation.is_some() {
-            self.advance_pending = true;
-            self.state = State::Loading;
-            self.resolving = None;
-            let _ = platform("stop", "", "");
-            ctx.request_repaint();
-        } else {
-            self.position = 0;
-            self.state = State::Idle;
-        }
-    }
-
-    pub fn toggle(&mut self, api: &Visitor, platform: &Platform, ctx: &egui::Context) {
-        match self.state {
-            State::Playing | State::Paused => {
-                if platform("toggle", "", "").is_err() { self.state = State::Failed(ResolveError::RequestFailed); }
-                self.next_poll = None;
+    pub fn new(api: Visitor, platform: Arc<Platform>, wake: impl Fn() + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let tx = Arc::new(tx);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        { *NATIVE.lock().unwrap() = Arc::downgrade(&tx); }
+        let (plays, started) = mpsc::channel();
+        let latest = Arc::new(Mutex::new(Snapshot::default()));
+        let output = latest.clone();
+        let mut engine = Engine::new(api, platform, Arc::downgrade(&tx));
+        let _thread = std::thread::spawn(move || {
+            loop {
+                let event = match engine.timeout() {
+                    None => rx.recv().ok(),
+                    Some(delay) => match rx.recv_timeout(delay) {
+                        Ok(command) => Some(command),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            engine.status();
+                            None
+                        }
+                    },
+                };
+                if let Some(command) = event {
+                    if matches!(command, Command::Shutdown) { break; }
+                    engine.handle(command);
+                } else if engine.tx.strong_count() == 0 { break; }
+                if engine.view.state == State::Playing && !engine.reported {
+                    if let Some(song) = engine.view.current() { let _ = plays.send(song.clone()); }
+                    engine.reported = true;
+                }
+                *output.lock().unwrap() = engine.view.clone();
+                wake();
             }
-            State::Loading => {
-                self.resolving = None;
-                self.advance_pending = false;
-                let _ = platform("stop", "", "");
-                self.state = State::Idle;
-            }
-            _ => self.play(self.index, api, platform, ctx),
-        }
-    }
-
-    fn extend(&mut self, api: &Visitor, platform: &Platform, ctx: &egui::Context) {
-        if self.index + 2 < self.tracks.len() && !self.advance_pending { return; }
-        let Some((request, token)) = self.continuation.clone() else { return };
-        let rx = self.extending.get_or_insert_with(|| {
-            let query = request.clone();
-            worker(ctx, api, move |api| search::load(api, &query, Some(&token)))
         });
-        let result = match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
-            Ok(result) => result.ok(),
-            Err(_) => None,
-        };
-        self.extending = None;
-        self.continuation = None;
-        if let Some(page) = result {
-            let before = self.tracks.len();
-            self.tracks.extend(page.sections.into_iter().flat_map(|s| s.items).filter(|i| i.kind == Kind::Song));
-            if self.tracks.len() > before { self.continuation = page.next.map(|next| (request, next)); }
-        }
-        if self.advance_pending {
-            self.advance_pending = false;
-            self.next(api, platform, ctx);
+        Self {
+            tx, latest, started, view: Snapshot::default(),
+            #[cfg(target_os = "android")]
+            thread: Some(_thread),
         }
     }
 
-    pub fn poll(&mut self, api: &Visitor, platform: &Platform, ctx: &egui::Context) {
-        self.extend(api, platform, ctx);
-        if self.advance_pending { return; }
-        if let Some(rx) = &self.resolving {
-            let result = match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return,
-                Ok(result) => result,
-                Err(_) => Err(ResolveError::RequestFailed),
-            };
-            self.resolving = None;
-            if let Err(error) = result.and_then(|stream| platform("play", &stream.url, &stream.length.to_string()).map_err(|_| ResolveError::RequestFailed)) {
-                self.state = State::Failed(error);
-                return;
-            }
+    pub fn refresh(&mut self) { self.view = self.latest.lock().unwrap().clone(); }
+    pub fn replace(&self, items: Vec<Item>, start: usize, more: Option<Continuation>) {
+        let _ = self.tx.send(Command::Replace(items, start, more));
+    }
+    pub fn append(&self, item: Item) { let _ = self.tx.send(Command::Append(item)); }
+    pub fn play_next(&self, item: Item) { let _ = self.tx.send(Command::PlayNext(item)); }
+    pub fn jump(&self, index: usize) { let _ = self.tx.send(Command::Jump(index)); }
+    pub fn remove(&self, index: usize) { let _ = self.tx.send(Command::Remove(index)); }
+    pub fn shuffle_upcoming(&self) { let _ = self.tx.send(Command::ShuffleUpcoming); }
+    pub fn cycle_repeat(&self) { let _ = self.tx.send(Command::CycleRepeat); }
+    pub fn previous(&self) { let _ = self.tx.send(Command::Previous); }
+    pub fn next(&self) { let _ = self.tx.send(Command::Next); }
+    pub fn toggle(&self) { let _ = self.tx.send(Command::Toggle); }
+    pub fn seek(&self, ms: u32) { let _ = self.tx.send(Command::Seek(ms)); }
+    pub fn clear(&self) { let _ = self.tx.send(Command::Clear); }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Shutdown);
+        // Don't let JNI access an Activity once android_main returns. iOS must
+        // never join the worker from UIKit: native commands use the main queue.
+        #[cfg(target_os = "android")]
+        if let Some(thread) = self.thread.take() { let _ = thread.join(); }
+    }
+}
+
+struct Engine {
+    view: Snapshot,
+    api: Visitor,
+    platform: Arc<Platform>,
+    tx: Weak<Sender<Command>>,
+    // Independent generations: skipping invalidates the resolver, but not a
+    // continuation for the same queue. Replacing the list invalidates both.
+    track: u64,
+    queue: u64,
+    resolving: bool,
+    extending: bool,
+    waiting: bool,
+    reported: bool,
+    continuation: Option<Continuation>,
+}
+
+impl Engine {
+    fn new(api: Visitor, platform: Arc<Platform>, tx: Weak<Sender<Command>>) -> Self {
+        Self {
+            api, platform, tx, view: Snapshot::default(), track: 0, queue: 0,
+            resolving: false, extending: false, waiting: false, reported: false, continuation: None,
         }
-        if matches!(self.state, State::Idle | State::Failed(_)) { return; }
-        if self.next_poll.is_none_or(|t| t <= Instant::now()) {
-            self.next_poll = Some(Instant::now() + Duration::from_millis(250));
-            let status = platform("state", "", "").ok().flatten().unwrap_or_default();
-            if status == "ended" {
-                self.next(api, platform, ctx);
-            } else if status != "loading" {
-                self.snapshot(&status);
-            }
-        }
-        ctx.request_repaint_after(Duration::from_millis(250));
     }
 
-    fn snapshot(&mut self, status: &str) {
+    fn timeout(&self) -> Option<Duration> {
+        match self.view.state {
+            State::Playing => Some(Duration::from_millis(500)),
+            State::Loading if !self.resolving && !self.waiting => Some(Duration::from_millis(150)),
+            State::Paused => Some(Duration::from_secs(2)),
+            _ => None,
+        }
+    }
+
+    fn reset(&mut self, state: State) {
+        self.track += 1;
+        self.resolving = false;
+        self.waiting = false;
+        self.reported = false;
+        self.view.position = 0;
+        self.view.duration = 0;
+        self.view.state = state;
+        let _ = (self.platform)(if state == State::Loading { "stop" } else { "finish" }, "", "");
+    }
+
+    fn play(&mut self, index: usize) {
+        let Some(song) = self.view.tracks.get(index) else { return };
+        let id = song.id.clone();
+        self.reset(State::Loading);
+        self.view.index = index;
+        self.resolving = true;
+        let (api, track, tx) = (self.api.clone(), self.track, self.tx.clone());
+        if tx.strong_count() != 0 {
+            std::thread::spawn(move || {
+                let result = resolve::resolve_audio(&api, &id);
+                if let Some(tx) = tx.upgrade() { let _ = tx.send(Command::Resolved(track, result)); }
+            });
+        }
+        self.extend();
+    }
+
+    fn extend(&mut self) {
+        if self.extending || self.view.index + 2 < self.view.tracks.len() { return; }
+        let Some((request, token)) = self.continuation.clone() else { return };
+        self.extending = true;
+        let (api, queue, tx) = (self.api.clone(), self.queue, self.tx.clone());
+        if tx.strong_count() != 0 {
+            std::thread::spawn(move || {
+                let page = search::load(&api, &request, Some(&token)).ok();
+                if let Some(tx) = tx.upgrade() { let _ = tx.send(Command::Extended(queue, page)); }
+            });
+        }
+    }
+
+    fn next(&mut self) {
+        if self.view.index + 1 < self.view.tracks.len() {
+            self.play(self.view.index + 1);
+        } else if self.continuation.is_some() {
+            self.reset(State::Loading);
+            self.waiting = true;
+            self.extend();
+        } else if self.view.repeat == Repeat::All && !self.view.tracks.is_empty() {
+            self.play(0);
+        } else {
+            self.reset(State::Idle);
+        }
+    }
+
+    fn remove(&mut self, index: usize) {
+        if index >= self.view.tracks.len() { return; }
+        if self.view.tracks.len() == 1 { return self.handle(Command::Clear); }
+        Arc::make_mut(&mut self.view.tracks).remove(index);
+        if index < self.view.index {
+            self.view.index -= 1;
+        } else if index == self.view.index {
+            let play_next = index < self.view.tracks.len() && matches!(self.view.state, State::Playing | State::Loading);
+            self.view.index = index.min(self.view.tracks.len() - 1);
+            if play_next { return self.play(index); }
+            self.reset(State::Idle);
+        }
+        self.extend();
+    }
+
+    fn shuffle_upcoming(&mut self) {
+        let first = self.view.index + 1;
+        if first + 1 >= self.view.tracks.len() { return; }
+        let mut bytes = vec![0; (self.view.tracks.len() - first - 1) * 4];
+        if getrandom::fill(&mut bytes).is_err() { return; }
+        let songs = &mut Arc::make_mut(&mut self.view.tracks)[first..];
+        for (i, chunk) in (1..songs.len()).rev().zip(bytes.as_chunks::<4>().0) {
+            let random = u32::from_ne_bytes(*chunk) as u64;
+            let offset = (random * (i as u64 + 1)) >> 32;
+            songs.swap(i, offset as usize);
+        }
+    }
+
+    fn status(&mut self) {
+        let status = (self.platform)("state", "", "").ok().flatten().unwrap_or_default();
         let mut fields = status.split(':');
-        self.state = match fields.next() {
+        self.view.state = match fields.next() {
+            Some("ended") if self.view.repeat == Repeat::One => return self.play(self.view.index),
+            Some("ended") => return self.next(),
+            Some("loading") => return,
             Some("playing") => State::Playing,
             Some("paused") => State::Paused,
-            _ => State::Failed(ResolveError::RequestFailed),
+            _ => return self.reset(State::Failed(ResolveError::RequestFailed)),
         };
-        self.position = fields.next().and_then(|s| s.parse().ok()).unwrap_or_default();
-        self.duration = fields.next().and_then(|s| s.parse().ok()).unwrap_or_default();
+        self.view.position = fields.next().and_then(|s| s.parse().ok()).unwrap_or_default();
+        self.view.duration = fields.next().and_then(|s| s.parse().ok()).unwrap_or_default();
+    }
+
+    fn handle(&mut self, command: Command) {
+        match command {
+            Command::Replace(mut items, start, more) => {
+                if !items.get(start).is_some_and(|i| i.kind == Kind::Song) { return; }
+                let index = items[..start].iter().filter(|i| i.kind == Kind::Song).count();
+                items.retain(|i| i.kind == Kind::Song);
+                self.queue += 1;
+                self.extending = false;
+                self.continuation = more;
+                self.view.more = self.continuation.is_some();
+                self.view.tracks = Arc::new(items);
+                self.play(index);
+            }
+            Command::Append(item) => Arc::make_mut(&mut self.view.tracks).push(item),
+            Command::PlayNext(item) => {
+                let index = (self.view.index + 1).min(self.view.tracks.len());
+                Arc::make_mut(&mut self.view.tracks).insert(index, item);
+                if index == 0 || self.waiting { self.play(index); }
+            }
+            Command::Jump(index) => self.play(index),
+            Command::Remove(index) => self.remove(index),
+            Command::ShuffleUpcoming => self.shuffle_upcoming(),
+            Command::CycleRepeat => self.view.repeat = match self.view.repeat {
+                Repeat::Off => Repeat::All,
+                Repeat::All => Repeat::One,
+                Repeat::One => Repeat::Off,
+            },
+            Command::Next if self.view.can_advance() => self.next(),
+            Command::Previous => self.play(self.view.index.saturating_sub(1)),
+            Command::Clear => {
+                self.reset(State::Idle);
+                self.queue += 1;
+                self.extending = false;
+                self.continuation = None;
+                self.view = Snapshot::default();
+            }
+            #[cfg(any(target_os = "android", target_os = "ios", test))]
+            Command::Stop => self.reset(State::Idle),
+            Command::Toggle => match self.view.state {
+                State::Playing | State::Loading => self.handle(Command::Pause),
+                _ => self.handle(Command::Resume),
+            },
+            Command::Pause | Command::Resume => match (command, self.view.state) {
+                (Command::Pause, State::Playing) | (Command::Resume, State::Paused) => {
+                    if (self.platform)("toggle", "", "").is_err() {
+                        self.reset(State::Failed(ResolveError::RequestFailed));
+                    } else {
+                        self.view.state = if self.view.state == State::Playing { State::Paused } else { State::Playing };
+                    }
+                }
+                (Command::Pause, State::Loading) => self.reset(State::Idle),
+                (Command::Resume, State::Idle | State::Failed(_)) => self.play(self.view.index),
+                _ => (),
+            },
+            Command::Seek(ms) if matches!(self.view.state, State::Playing | State::Paused) => {
+                let ms = ms.min(self.view.duration).min(i32::MAX as u32);
+                if (self.platform)("seek", &ms.to_string(), "").is_ok() { self.view.position = ms; }
+            }
+            Command::Resolved(track, result) if track == self.track && self.resolving => {
+                self.resolving = false;
+                if let Some(song) = self.view.current() {
+                    let _ = (self.platform)("metadata", &song.title, &song.subtitle);
+                }
+                if let Err(error) = result.and_then(|stream| {
+                    (self.platform)("play", &stream.url, &stream.length.to_string()).map_err(|_| ResolveError::RequestFailed)
+                }) { self.reset(State::Failed(error)); }
+            }
+            Command::Extended(queue, result) if queue == self.queue && self.extending => {
+                self.extending = false;
+                let previous = self.continuation.take();
+                if let Some(page) = result {
+                    let before = self.view.tracks.len();
+                    Arc::make_mut(&mut self.view.tracks).extend(page.sections.into_iter().flat_map(|s| s.items).filter(|i| i.kind == Kind::Song));
+                    if self.view.tracks.len() > before {
+                        self.continuation = previous.and_then(|(request, _)| page.next.map(|next| (request, next)));
+                    }
+                }
+                self.view.more = self.continuation.is_some();
+                if self.waiting { self.next(); }
+            }
+            _ => (),
+        }
     }
 }
 
@@ -161,36 +395,129 @@ impl Player {
 mod tests {
     use super::*;
 
+    fn engine() -> Engine {
+        let platform = |action: &str, _: &str, _: &str| Ok((action == "state").then(|| "ended".to_owned()));
+        Engine::new(Visitor::new(), Arc::new(platform), Weak::new())
+    }
+
+    fn song(id: &str) -> Item { Item { id: id.into(), ..Default::default() } }
+
     #[test]
-    fn skips_non_songs_but_keeps_duplicate_positions() {
-        let song = Item { id: "A".into(), ..Default::default() };
+    fn skips_non_songs_keeps_duplicates_and_ignores_old_resolution_after_stop() {
+        let mut engine = engine();
         let playlist = Item { kind: Kind::Playlist, ..Default::default() };
-        let mut player = Player::default();
-        player.replace(&[playlist, song.clone(), song.clone()], 2, None);
-        assert_eq!(player.current(), Some(&song));
-        assert_eq!(player.index, 1);
-        assert!(!player.can_advance());
-        player.snapshot("playing:11500:230000");
-        assert_eq!((player.position, player.duration), (11500, 230000));
-        player.snapshot("paused:13000:230000");
-        assert_eq!(player.state, State::Paused);
-        player.snapshot("failed");
-        assert!(matches!(player.state, State::Failed(_)));
+        engine.handle(Command::Replace(vec![playlist, song("a"), song("a")], 2, None));
+        assert_eq!(engine.view.index, 1);
+        assert_eq!(engine.view.current(), Some(&song("a")));
+        assert!(!engine.view.can_advance());
+        let old = engine.track;
+        engine.handle(Command::Previous);
+        engine.handle(Command::Resolved(old, Err(ResolveError::Guest)));
+        assert_eq!(engine.view.state, State::Loading);
+        let track = engine.track;
+        engine.handle(remote("stop", 0).unwrap());
+        engine.handle(Command::Resolved(track, Err(ResolveError::Login)));
+        assert_eq!(engine.view.state, State::Idle);
+        assert_eq!(engine.timeout(), None);
     }
 
     #[test]
-    fn completion_advances_once_and_stops_at_end() {
-        let ctx = egui::Context::default();
-        let api = Visitor::new();
-        let platform: &Platform = &|action, _, _| Ok((action == "state").then(|| "ended".to_owned()));
-        let mut player = Player { tracks: vec![Item::default(); 2], state: State::Playing, ..Default::default() };
-        player.poll(&api, platform, &ctx);
-        assert_eq!(player.index, 1);
-        assert_eq!(player.state, State::Loading);
-        player.toggle(&api, platform, &ctx);
-        assert!(player.resolving.is_none());
-        player.state = State::Playing;
-        player.poll(&api, platform, &ctx);
-        assert_eq!(player.state, State::Idle);
+    fn native_commands_and_completion_need_no_render_loop() {
+        let mut engine = engine();
+        engine.handle(Command::Replace(vec![song("a"), song("b")], 0, None));
+        engine.handle(Command::Resolved(engine.track, Ok(resolve::Stream { url: String::new(), length: 1 })));
+        engine.status();
+        assert_eq!(engine.view.index, 1);
+        assert!(engine.resolving);
+        assert_eq!(engine.timeout(), None);
+        engine.handle(Command::Resolved(engine.track, Ok(resolve::Stream { url: String::new(), length: 1 })));
+        engine.view.state = State::Playing;
+        engine.view.duration = 9000;
+        for action in ["pause", "pause"] { engine.handle(remote(action, 0).unwrap()); }
+        assert_eq!(engine.view.state, State::Paused);
+        engine.handle(remote("seek", 10000).unwrap());
+        assert_eq!(engine.view.position, 9000);
+        assert!(remote("seek", -1).is_none());
+        assert!(remote("play-url", 0).is_none());
+        engine.handle(remote("resume", 0).unwrap());
+        assert_eq!(engine.view.state, State::Playing);
+        engine.status();
+        assert_eq!(engine.view.state, State::Idle);
+        assert_eq!(engine.view.index, 1);
+    }
+
+    #[test]
+    fn play_next_starts_an_empty_queue_and_inserts_after_the_current_song() {
+        let mut engine = engine();
+        engine.handle(Command::PlayNext(song("a")));
+        assert_eq!(engine.view.state, State::Loading);
+        let track = engine.track;
+        engine.handle(Command::Append(song("b")));
+        engine.handle(Command::PlayNext(song("c")));
+        assert_eq!(engine.track, track);
+        assert_eq!(&*engine.view.tracks, &[song("a"), song("c"), song("b")]);
+        engine.handle(Command::Next);
+        assert_eq!(engine.view.current(), Some(&song("c")));
+    }
+
+    #[test]
+    fn queue_edits_preserve_the_playing_occurrence_and_cancel_removed_tracks() {
+        let mut engine = engine();
+        engine.handle(Command::Replace(vec![song("a"), song("a"), song("b"), song("c")], 1, None));
+        let track = engine.track;
+        engine.handle(Command::ShuffleUpcoming);
+        assert_eq!(&engine.view.tracks[..2], &[song("a"), song("a")]);
+        assert!(engine.view.tracks.contains(&song("b")) && engine.view.tracks.contains(&song("c")));
+        engine.handle(Command::Remove(0));
+        assert_eq!(engine.view.index, 0);
+        assert_eq!(engine.track, track);
+        engine.handle(Command::Remove(0));
+        engine.handle(Command::Resolved(track, Err(ResolveError::Guest)));
+        assert_eq!(engine.view.state, State::Loading);
+        assert_ne!(engine.view.current(), Some(&song("a")));
+        engine.view.state = State::Paused;
+        engine.handle(Command::Remove(0));
+        assert_eq!(engine.view.state, State::Idle);
+        engine.handle(Command::Remove(0));
+        assert!(engine.view.tracks.is_empty());
+    }
+
+    #[test]
+    fn repeat_one_only_repeats_on_completion_and_all_wraps() {
+        let mut engine = engine();
+        engine.handle(Command::Replace(vec![song("a"), song("b")], 1, None));
+        engine.handle(Command::CycleRepeat);
+        assert!(engine.view.can_advance());
+        engine.status();
+        assert_eq!(engine.view.index, 0);
+        engine.handle(Command::CycleRepeat);
+        engine.status();
+        assert_eq!(engine.view.index, 0);
+        engine.handle(Command::Next);
+        assert_eq!(engine.view.index, 1);
+        engine.handle(Command::CycleRepeat);
+        engine.status();
+        assert_eq!(engine.view.state, State::Idle);
+    }
+
+    #[test]
+    fn completion_waits_for_pagination_and_a_new_queue_discards_old_pages() {
+        let mut engine = engine();
+        let replace = || Command::Replace(vec![song("a")], 0, Some((Request::Home, "more".into())));
+        let page = || Some(search::Page { sections: vec![crate::Section { title: String::new(), items: vec![song("b")] }], ..Default::default() });
+        engine.handle(replace());
+        let old = engine.queue;
+        engine.handle(replace());
+        engine.handle(Command::Extended(old, page()));
+        assert_eq!(engine.view.tracks.len(), 1);
+        engine.handle(Command::Next);
+        assert!(engine.waiting);
+        engine.handle(Command::Extended(engine.queue, page()));
+        assert_eq!(engine.view.current(), Some(&song("b")));
+        assert!(!engine.waiting);
+        assert!(!engine.view.can_advance());
+        engine.handle(Command::Clear);
+        assert!(engine.view.tracks.is_empty());
+        assert_eq!(engine.view.state, State::Idle);
     }
 }

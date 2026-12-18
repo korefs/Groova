@@ -28,10 +28,24 @@ fn parse(html: &str, cookie: Option<String>) -> Result<Web, Error> {
     Ok(Web { visitor, version, at: Instant::now() })
 }
 
-// The Android decoder pulls ranges on its own threads. Reuse the same HTTP
+// A redirect must not forward visitor headers or a signed URL to another service.
+// Media requests may move between hosts in the same CDN.
+fn redirect_allowed(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    let media = |url: &reqwest::Url| url.host_str().is_some_and(|host| host.ends_with(".googlevideo.com"));
+    to.scheme() == "https" && to.port().is_none() && to.username().is_empty() && to.password().is_none()
+        && (from.host_str() == to.host_str() || (media(from) && media(to)))
+}
+
+// Native decoders pull ranges on their own threads. Reuse the same HTTP
 // connection pool and user agent as the player request, not the system stack.
 pub static HTTP: LazyLock<Client> = LazyLock::new(|| {
-    Client::builder().user_agent(UA).timeout(Duration::from_secs(16)).build().expect("HTTP client")
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() <= 5 && attempt.previous().first().is_some_and(|from| redirect_allowed(from, attempt.url())) {
+            attempt.follow()
+        } else { attempt.error("unexpected redirect") }
+    });
+    Client::builder().user_agent(UA).https_only(true).referer(false).redirect(redirects)
+        .timeout(Duration::from_secs(16)).build().expect("HTTP client")
 });
 
 #[derive(Clone)]
@@ -90,6 +104,18 @@ impl Visitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirects_keep_requests_on_their_original_service() {
+        let allowed = |from: &str, to: &str| redirect_allowed(&from.parse().unwrap(), &to.parse().unwrap());
+        assert!(allowed(ORIGIN, "https://music.youtube.com/browse"));
+        let cdn = "https://a.googlevideo.com/track";
+        assert!(allowed(cdn, "https://b.googlevideo.com/track"));
+        assert!(!allowed(ORIGIN, cdn));
+        for url in ["https://a.googlevideo.com.example.org", "https://a.googlevideo.com:8443", "http://a.googlevideo.com", "https://localhost"] {
+            assert!(!allowed(cdn, url));
+        }
+    }
 
     #[test]
     fn prefers_cookie_and_live_version_then_uses_escaped_config() {

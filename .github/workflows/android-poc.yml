@@ -1,4 +1,4 @@
-name: Android PoC APK
+name: Groova Mobile Android APK
 
 on:
   pull_request:

@@ -4,6 +4,15 @@ use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_cc_groova_android_poc_GroovaActivity_control(
+    mut env: JNIEnv<'_>, _: JClass<'_>, action: JString<'_>, value: i64,
+) {
+    if let Ok(name) = env.get_string(&action) {
+        crate::player::control(&String::from(name), value);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_cc_groova_android_poc_GroovaActivity_cancelImport(_: JNIEnv<'_>, _: JClass<'_>) {
     crate::library::cancel_import();
 }

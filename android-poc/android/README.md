@@ -1,6 +1,12 @@
 # Build and test the Groova APK
 
-The Gradle project packages the Rust library and `GroovaActivity`. Rust owns browsing, local storage, the queue, and HTTPS range requests. Android handles text input, audio focus, decoding with `MediaPlayer`, and local service announcements. `GroovaSource` passes the decoder one 256 KiB block at a time and prefetches the next block. It does not expose signed URLs to the system HTTP player. Use this Gradle project, not the standalone Rust library, to test on a device.
+The Gradle project packages the shared Groova Mobile Rust library with `GroovaActivity` and `PlaybackService`. Rust owns browsing, local storage, the queue, and HTTPS range requests. Android handles text input, document selection, local service announcements, audio focus, and decoding. Use this project, not the standalone Rust library, to test on a device.
+
+## Background playback
+
+When you choose a track, Groova starts a private `mediaPlayback` foreground service before Rust resolves the stream. Home and screen lock leave the queue running. The media notification, lock screen, and headset buttons send commands back to the Rust queue worker through `GroovaActivity.control`. Disconnecting headphones or losing audio focus pauses playback. Removing the task, destroying the activity, canceling playback, a playback error, or reaching the end of the queue releases the session. Groova doesn't restore playback after process death.
+
+The local binding passes the decoder a `GroovaSource`, never a URL in an intent. It reads one 256 KiB block at a time and prefetches the next block. Signed URLs don't reach the system HTTP player, notification, or media session. Only track metadata and playback state are shown to the system.
 
 ## Build
 
@@ -27,7 +33,9 @@ cargo clippy --locked --manifest-path android-poc/Cargo.toml --all-targets -- -D
 cargo test --locked --manifest-path android-poc/Cargo.toml public_catalog_and_audio -- --ignored --nocapture
 ```
 
-The last test uses the live service and reads a short audio range. It does **not** exercise Android decoding. On a disposable ARM64 device or emulator, install the APK, search using the keyboard, open a playlist and an album, play and seek, and confirm the next song starts. Check Back, background pause, and that favorites survive a restart. Do not share logs containing signed media URLs or pairing codes.
+The last test uses the live service and reads ranges at both ends of a track. It does **not** exercise Android decoding. To check timed lyrics as well, run both live tests with `cargo test --locked --manifest-path android-poc/Cargo.toml -- --ignored`. Guest verification, network restrictions or catalog changes can prevent a live test from passing.
+
+On a disposable ARM64 device or emulator, install the APK, search using the keyboard, open an artist, playlist and album, and check Back. Try an M4A you own, longer than 1 MiB. Append a second song, save the queue, seek, and leave the app with Home. Check that the notification controls work, the next song starts with the screen off, and clearing the queue releases the media session. Check audio focus and headphone unplugging on a real device. Restart and check the saved playlist, favorites, history and theme. Remove the M4A copy and verify the original remains. Do not share logs containing signed media URLs or pairing codes.
 
 ## Local transfers
 

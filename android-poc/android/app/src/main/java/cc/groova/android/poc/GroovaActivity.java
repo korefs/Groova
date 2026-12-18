@@ -4,10 +4,6 @@ import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -21,24 +17,25 @@ import android.widget.EditText;
 
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Android owns the keyboard, audio decoder, buffering, and audio focus. */
+/** Bridge from the native UI and queue worker to Android. */
 public final class GroovaActivity extends NativeActivity {
     private final AtomicReference<String> query = new AtomicReference<>();
-    private volatile String snapshot = "idle";
+    private final AudioImport documents = new AudioImport();
+    private volatile PlaybackConnection playback;
     private volatile String safeArea;
     private NsdManager.RegistrationListener registration;
-    // NativeActivity stops drawing when hidden, so the import worker must be
-    // notified directly instead of waiting for another UI frame.
+    private boolean visible;
+
+    // NativeActivity stops drawing when hidden. Neither imports nor media
+    // controls can depend on the next UI frame.
     static { System.loadLibrary("groova_android_poc"); }
     private static native void cancelImport();
-    private MediaPlayer player;
-    private GroovaSource source;
-    private AudioFocusRequest focus;
-    private boolean prepared;
-    private boolean visible;
-    private final AudioAttributes attributes = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
+    static native void control(String action, long value);
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == AudioImport.REQUEST) documents.receive(this, resultCode, data);
+    }
 
     /** Called from the native thread. Never log the arguments: stream URLs are signed. */
     public String command(String action, String value, String extra) {
@@ -47,19 +44,13 @@ public final class GroovaActivity extends NativeActivity {
             case "advertise": runOnUiThread(() -> advertise(value)); break;
             case "background": runOnUiThread(() -> moveTaskToBack(true)); break;
             case "query": return query.getAndSet(null);
-            case "state":
-                runOnUiThread(this::publish);
-                return snapshot;
-            case "search": runOnUiThread(() -> search(value, extra)); break;
-            case "play":
-                snapshot = "loading";
-                runOnUiThread(() -> load(value, Long.parseLong(extra)));
-                break;
-            case "toggle": runOnUiThread(this::toggle); break;
-            case "stop": runOnUiThread(() -> release("idle")); break;
-            case "seek": runOnUiThread(() -> {
-                if (prepared) player.seekTo(Integer.parseInt(value), MediaPlayer.SEEK_CLOSEST);
-            }); break;
+            case "pick": runOnUiThread(() -> documents.pick(this, value.equals("playlist"))); break;
+            case "picked": return documents.take();
+            case "name":
+            case "search": runOnUiThread(() -> prompt(value, extra, action.equals("name"))); break;
+            case "stop": case "metadata": case "play": case "state":
+            case "toggle": case "seek": case "finish":
+                return playback.command(action, value, extra);
             case "open": runOnUiThread(() -> {
                 if (!value.matches("[a-zA-Z0-9_-]{11}")) return;
                 try {
@@ -103,22 +94,23 @@ public final class GroovaActivity extends NativeActivity {
         }
     }
 
-    private void search(String initial, String hint) {
+    private void prompt(String initial, String hint, boolean saving) {
         if (isFinishing() || isDestroyed()) return;
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setHint(hint);
         input.setText(initial);
         input.selectAll();
-        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        int submit = saving ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEARCH;
+        input.setImeOptions(submit);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(input)
-                .setPositiveButton(android.R.string.search_go, (d, which) -> query.set(input.getText().toString()))
+                .setPositiveButton(saving ? android.R.string.ok : android.R.string.search_go, (d, which) -> query.set(input.getText().toString()))
                 .setNegativeButton(android.R.string.cancel, (d, which) -> query.set(""))
                 .setOnCancelListener(d -> query.set(""))
                 .create();
         input.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            if (action != submit) return false;
             query.set(input.getText().toString());
             dialog.dismiss();
             return true;
@@ -128,85 +120,8 @@ public final class GroovaActivity extends NativeActivity {
         dialog.show();
     }
 
-    private void load(String url, long length) {
-        release("loading");
-        if (isDestroyed() || isFinishing()) return;
-        MediaPlayer current = new MediaPlayer();
-        player = current;
-        current.setAudioAttributes(attributes);
-        current.setOnPreparedListener(mp -> {
-            if (mp != player) return;
-            prepared = true;
-            if (visible) resumeAudio(); else publish();
-        });
-        current.setOnCompletionListener(mp -> {
-            if (mp == player) release("ended");
-        });
-        current.setOnErrorListener((mp, what, detail) -> {
-            if (mp == player) release("failed");
-            return true;
-        });
-        try {
-            source = new GroovaSource(url, length);
-            current.setDataSource(source);
-            current.prepareAsync();
-            getWindow().getDecorView().postDelayed(() -> {
-                if (player == current && !prepared) release("failed");
-            }, 30000);
-        } catch (RuntimeException e) {
-            release("failed");
-        }
-    }
-
-    private void resumeAudio() {
-        if (!prepared || !visible) return;
-        MediaPlayer current = player;
-        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes)
-                .setOnAudioFocusChangeListener(change -> {
-                    if (change < 0 && player == current) pauseAudio();
-                }).build();
-        if (getSystemService(AudioManager.class).requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            player.start();
-        } else {
-            focus = null;
-        }
-        publish();
-    }
-
-    private void abandonFocus() {
-        if (focus != null) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
-        focus = null;
-    }
-
-    private void pauseAudio() {
-        if (prepared && player.isPlaying()) player.pause();
-        abandonFocus();
-        publish();
-    }
-
-    private void toggle() {
-        if (!prepared) return;
-        if (player.isPlaying()) pauseAudio(); else resumeAudio();
-    }
-
-    private void publish() {
-        if (!prepared) return;
-        snapshot = (player.isPlaying() ? "playing" : "paused") + ":" +
-                Math.max(0, player.getCurrentPosition()) + ":" + Math.max(0, player.getDuration());
-    }
-
-    private void release(String state) {
-        prepared = false;
-        if (source != null) source.close();
-        source = null;
-        if (player != null) player.release();
-        player = null;
-        abandonFocus();
-        snapshot = state;
-    }
-
     @Override protected void onCreate(Bundle state) {
+        playback = new PlaybackConnection(getApplicationContext());
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 35) {
             View content = findViewById(android.R.id.content);
@@ -229,12 +144,11 @@ public final class GroovaActivity extends NativeActivity {
         visible = false;
         cancelImport();
         advertise("");
-        pauseAudio();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
-        release("idle");
+        playback.close();
         super.onDestroy();
     }
 }

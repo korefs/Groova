@@ -15,6 +15,16 @@ use serde::{Deserialize, Serialize};
 struct Data {
     saved: Vec<Item>,
     imports: Vec<Export>,
+    #[serde(default)]
+    playlists: Vec<Section>,
+    #[serde(default)]
+    offline: Vec<Item>,
+    #[serde(default)]
+    history: Vec<Item>,
+    #[serde(default)]
+    private: bool,
+    #[serde(default)]
+    theme: usize,
 }
 
 pub struct Library {
@@ -55,6 +65,113 @@ impl Library {
         Section { title, items: self.data.saved.iter().filter(|i| i.kind == kind).cloned().collect() }
     }
 
+    pub fn offline(&self) -> &[Item] { &self.data.offline }
+
+    pub fn add_audio(&mut self, result: &str) -> io::Result<()> {
+        let item = crate::offline::imported(result)?;
+        self.data.offline.insert(0, item);
+        self.save().inspect_err(|_| { let _ = crate::offline::remove(&self.data.offline.remove(0).id); })
+    }
+
+    pub fn delete_audio(&mut self, id: &str) -> io::Result<()> {
+        let index = self.data.offline.iter().position(|i| i.id == id).ok_or(io::ErrorKind::NotFound)?;
+        let item = self.data.offline.remove(index);
+        let saved = self.data.saved.clone();
+        let history = self.data.history.clone();
+        self.data.saved.retain(|i| i.id != id);
+        self.data.history.retain(|i| i.id != id);
+        let playlists = self.data.playlists.clone();
+        for list in &mut self.data.playlists { list.items.retain(|i| i.id != id); }
+        self.data.playlists.retain(|list| !list.items.is_empty());
+        self.save().inspect_err(|_| {
+            self.data.playlists = playlists;
+            self.data.offline.insert(index, item);
+            self.data.saved = saved;
+            self.data.history = history;
+        })?;
+        crate::offline::remove(id)
+    }
+
+    pub fn history(&self) -> &[Item] { &self.data.history }
+    pub fn private(&self) -> bool { self.data.private }
+    pub fn theme(&self) -> usize { self.data.theme }
+
+    pub fn set_theme(&mut self, theme: usize) -> io::Result<()> {
+        let old = std::mem::replace(&mut self.data.theme, theme);
+        self.save().inspect_err(|_| self.data.theme = old)
+    }
+
+    pub fn toggle_private(&mut self) -> io::Result<()> {
+        self.data.private = !self.data.private;
+        self.save().inspect_err(|_| self.data.private = !self.data.private)
+    }
+
+    pub fn remember(&mut self, song: Item) -> io::Result<()> {
+        if self.data.private || self.data.history.first() == Some(&song) { return Ok(()); }
+        // A start notification may already be queued when the user deletes a file.
+        if crate::offline::local(&song.id) && !self.data.offline.iter().any(|file| file.id == song.id) {
+            return Ok(());
+        }
+        let old = self.data.history.clone();
+        self.data.history.retain(|i| i.id != song.id);
+        self.data.history.insert(0, song);
+        self.data.history.truncate(100);
+        self.save().inspect_err(|_| self.data.history = old)
+    }
+
+    pub fn clear_history(&mut self) -> io::Result<()> {
+        let old = std::mem::take(&mut self.data.history);
+        self.save().inspect_err(|_| self.data.history = old)
+    }
+
+    pub fn playlists(&self) -> &[Section] { &self.data.playlists }
+
+    fn valid_song(&self, song: &Item) -> bool {
+        song.kind == Kind::Song && (valid_video_id(&song.id) || self.data.offline.iter().any(|file| file.id == song.id))
+    }
+
+    pub fn save_queue(&mut self, title: &str, items: &[Item]) -> io::Result<()> {
+        let title: String = title.trim().chars().filter(|c| !c.is_control()).take(120).collect();
+        if title.is_empty() || items.is_empty() || items.len() > 20000 || !items.iter().all(|i| self.valid_song(i)) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.data.playlists.insert(0, Section { title, items: items.to_vec() });
+        self.save().inspect_err(|_| { self.data.playlists.remove(0); })
+    }
+
+    pub fn add_to_playlist(&mut self, index: usize, song: Item) -> io::Result<()> {
+        if !self.valid_song(&song) { return Err(io::ErrorKind::InvalidInput.into()); }
+        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
+        if list.items.len() >= 20_000 { return Err(io::ErrorKind::InvalidInput.into()); }
+        list.items.push(song);
+        self.save().inspect_err(|_| { self.data.playlists[index].items.pop(); })
+    }
+
+    pub fn remove_song(&mut self, index: usize, position: usize) -> io::Result<()> {
+        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
+        if position >= list.items.len() || list.items.len() <= 1 { return Err(io::ErrorKind::InvalidInput.into()); }
+        let song = list.items.remove(position);
+        self.save().inspect_err(|_| self.data.playlists[index].items.insert(position, song))
+    }
+
+    pub fn update_titles(&mut self, index: usize, titles: &[Item]) -> io::Result<()> {
+        let list = self.data.playlists.get_mut(index).ok_or(io::ErrorKind::NotFound)?;
+        let mut previous = Vec::new();
+        for (i, song) in list.items.iter_mut().enumerate() {
+            if crate::list_file::untitled(song) && let Some(found) = titles.iter().find(|t| t.id == song.id) {
+                previous.push((i, std::mem::replace(song, found.clone())));
+            }
+        }
+        self.save().inspect_err(|_| {
+            for (i, song) in previous { self.data.playlists[index].items[i] = song; }
+        })
+    }
+
+    pub fn remove_playlist(&mut self, index: usize) -> io::Result<()> {
+        let removed = self.data.playlists.remove(index);
+        self.save().inspect_err(|_| self.data.playlists.insert(index, removed))
+    }
+
     pub fn lists(&self) -> &[Export] { &self.data.imports }
 
     pub fn remove(&mut self, index: usize) -> io::Result<()> {
@@ -79,11 +196,11 @@ pub fn songs(list: &Export) -> Section {
     }).collect() }
 }
 
-// onStop runs on Android's main thread even when the native UI is suspended.
+// Both platforms deliver a background notification even when drawing is suspended.
 // A new import must not revive the listener left behind by an earlier screen.
 static IMPORT_EPOCH: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub fn cancel_import() {
     IMPORT_EPOCH.fetch_add(1, Ordering::Relaxed);
 }
@@ -207,6 +324,66 @@ mod tests {
         library.remove(0).unwrap();
         library.toggle(favorite.clone()).unwrap();
         assert!(!library.saved(&favorite));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn personal_playlists_keep_duplicates_and_reject_unknown_files() {
+        let dir = std::env::temp_dir().join(format!("groova-playlists-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let song = Item { id: "_l3v7ZyJZUI".into(), ..Default::default() };
+        let items = [song.clone(), song];
+        assert!(library.save_queue(" ", &items).is_err());
+        assert!(library.save_queue("Test", &[Item::default()]).is_err());
+        library.save_queue(" My first mix ", &items).unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        assert_eq!(library.playlists()[0].title, "My first mix");
+        assert_eq!(library.playlists()[0].items, items);
+        let last = Item { id: "mZdfvOuRvFc".into(), ..Default::default() };
+        library.add_to_playlist(0, last.clone()).unwrap();
+        assert!(library.add_to_playlist(0, Item::default()).is_err());
+        library.remove_song(0, 1).unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        assert_eq!(library.playlists()[0].items, [items[0].clone(), last]);
+        library.remove_song(0, 0).unwrap();
+        assert!(library.remove_song(0, 0).is_err());
+        library.remove_playlist(0).unwrap();
+        assert!(Library::open(Some(dir.clone())).playlists().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resolved_titles_only_replace_missing_metadata_and_keep_duplicate_positions() {
+        let dir = std::env::temp_dir().join(format!("groova-titles-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let unknown = Item { id: "mZdfvOuRvFc".into(), title: "mZdfvOuRvFc".into(), ..Default::default() };
+        let original = Item { title: "My title".into(), ..unknown.clone() };
+        let found = Item { title: "Resolved".into(), ..unknown.clone() };
+        library.save_queue("Mix", &[unknown.clone(), original.clone(), unknown]).unwrap();
+        library.update_titles(0, std::slice::from_ref(&found)).unwrap();
+        let library = Library::open(Some(dir.clone()));
+        assert_eq!(library.playlists()[0].items, [found.clone(), original, found]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_upgrades_old_libraries_and_respects_pause_and_clear() {
+        let dir = std::env::temp_dir().join(format!("groova-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("library.json"), br#"{"saved":[],"imports":[]}"#).unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        let song = |id: &str| Item { id: id.into(), ..Default::default() };
+        for id in ["a", "b", "a"] { library.remember(song(id)).unwrap(); }
+        assert_eq!(library.theme(), 0);
+        library.set_theme(2).unwrap();
+        library.toggle_private().unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        assert_eq!(library.theme(), 2);
+        assert!(library.private());
+        library.remember(song("c")).unwrap();
+        assert_eq!(library.history(), &[song("a"), song("b")]);
+        library.clear_history().unwrap();
+        assert!(Library::open(Some(dir.clone())).history().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

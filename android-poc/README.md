@@ -1,29 +1,41 @@
-# Groova for Android
+# Groova Mobile
 
-This experimental ARM64 build runs on Android 8.0 or later. It starts as a guest. It uses a temporary `visitorData` session for browsing and resolving streams. It does not need Google Play services, a Google Cloud project, or the YouTube Data API.
+Groova Mobile is experimental. Android and iOS share a Rust app, catalog, playback queue, library, lyrics, and egui interface. The original `android-poc` directory, Cargo target, and Android package name are kept for compatibility. Neither build needs Google Play services, a Google Cloud project, or the YouTube Data API.
 
-- Browse Home, or use Search to find songs, playlists, and albums. You can paste a public playlist link into Search.
-- Tap a song to play it and queue the rest of the list. Use the list-plus button to append a song instead. Tap the player or Queue to jump to a track. The player supports pause, resume, seeking, previous, next, and automatic advance.
-- Tap the heart to save a song, playlist, or album in Library. Hearts and imported lists are local to this installation. They don't change your account.
+## Listen and save
+
+- Browse **Home** or use **Search** for songs, artists, albums, and playlists. Paste a public YouTube or YouTube Music link into Search to find a song or open a playlist, album, or artist. Only the ID is looked up, not the full URL. A song link doesn't start playback until you tap the result. Tap a heart to save an item in **Library**.
+- Tap a song to play it and queue the rest of the list. Use the list-plus button to append a song instead. Tap the player or **Queue** to see the list. Seek, pause, skip, or let the next song start automatically. Use × to remove a track, cycle through repeat modes, or shuffle the upcoming songs without interrupting the current song. Playback runs independently of the visible screen.
+- **Queue → Save queue** makes a named playlist of the songs currently loaded, in order, including repeats. Find it under **Library → My playlists**. It doesn't change your online account. Hold a song in a list to play it next, create a playlist, or add it to an existing one. Hold a track in a personal playlist to remove that occurrence. To remove the last track, delete the playlist from Library. Removing a playlist doesn't delete any files.
+- **Queue → Lyrics → Find lyrics** requests lyrics for a catalog song. With a known duration, Groova sends the title and artist to LRCLIB, preferring timed lyrics within three seconds of that duration. If needed, it checks YouTube Music. Tap a timed line to seek. Local filenames aren't sent to lyrics services.
+- **Library → Add M4A file** copies a file you select (up to 256 MiB) into private app storage for offline playback. Use × to delete the copy, not the original. This also removes the track from local lists and clears the active queue if it contains that track. Groova doesn't download audio from the catalog.
+- **Home → Settings** lets you change the accent color and pause or clear local history. History keeps the last 100 distinct songs that started playing. Favorites, copies, playlists, history, and preferences belong to this installation.
 
 ## Bring a list from your computer
 
 1. Connect your phone and computer to the same trusted Wi-Fi. Both need a Groova build with phone transfers. No QR code, website, or relay is involved.
-2. On Android, open **Library → Import from PC** and keep that screen open.
+2. On the phone, open **Library → Import from PC** and keep that screen open. Allow local network access if prompted.
 3. On the computer, open a fully loaded playlist or album and choose **Send to phone** from its menu. You can also send your liked or saved songs from Library.
 4. Enter the eight-digit code on your own computer and choose **Send to phone**. If discovery is blocked or multiple phones are waiting, enter the phone's displayed IPv4 address as well. If a connection failed or the code expired, start a new import.
 
-Only the selected list's name, song titles, artists, and video IDs are copied. The phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use the × next to an imported list to remove it. The computer can disconnect after the transfer.
+Only the selected list's name, song titles, artists, and video IDs are copied. The phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use × next to an imported list to remove it. The computer can disconnect after the transfer. See [protocol and limits](android/README.md#local-transfers).
 
-## Limitations
+## Bring a playlist file
 
-Playback requires internet access and a track available to guests. The phone does not sign in, sync account changes, download audio, or implement an ad player. Some tracks may require opening YouTube Music. Playback pauses when the app leaves the foreground. There is no background service or lock-screen player yet.
+In **Library → Import CSV or JSON**, choose a Groova desktop playlist export or an extracted Google Takeout **music library songs** or **playlist videos** CSV. Select a single file, not a ZIP or the index of playlists. Files must be UTF-8, up to 6 MiB and 20,000 songs. A local playlist is added under **My playlists**. Groova reads video IDs, titles and artist names; it ignores links and doesn't upload the file.
+
+Some playlist CSVs contain only IDs. Tap **Find song titles** to send up to 50 distinct missing IDs to YouTube Music at a time. Unavailable entries keep their IDs. Playing a song or loading online artwork also makes requests to the service.
+
+## Guest access
+
+Browsing and streaming use a temporary `visitorData` session. A song appearing in Search doesn't guarantee that the service will play it for a guest. If the service asks for verification or sign-in, **Open in YouTube Music** opens the official site or app; signing in there doesn't sign Groova in. There is no account login, cloud sync, or ad player. Streaming requires internet access and an available direct AAC stream.
 
 ## Install and test
 
-Download **groova-android-poc-arm64** from the separate **Android PoC APK** GitHub Actions run and extract `app-debug.apk`. Artifacts expire after seven days. The workflow does not publish releases. Different debug signing keys can require uninstalling an older build, which **deletes local favorites and imports**.
+- **Android 8.0+ (ARM64):** download **groova-android-poc-arm64** from the **Groova Mobile Android APK** GitHub Actions run and extract `app-debug.apk`. Different debug signing keys can require uninstalling an older build, which **deletes local data including imported audio**. See [build and device tests](android/README.md).
+- **iOS 16+ (ARM64):** see [build and simulator checks](ios/README.md). **Groova Mobile iOS** targets an Apple Silicon simulator and checks unsigned device linking. The simulator artifact isn't an installable iPhone IPA.
 
-See [Build and test the APK](android/README.md) for local builds and device checks. To preview the interface on a computer without native playback, use a disposable profile:
+These workflows are separate from desktop releases. Artifacts expire after seven days. To preview the shared interface on a computer without native playback or document picking, use a disposable profile:
 
 ```sh
 YTM_DATA_DIR="$(mktemp -d)" cargo run --locked --manifest-path android-poc/Cargo.toml --example preview

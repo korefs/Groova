@@ -1,4 +1,5 @@
-//! Groova for Android. The desktop entry point previews the same UI without a native player.
+//! Groova Mobile. Android and iOS run the same app; the desktop preview has no decoder.
+use std::sync::Arc;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -8,8 +9,13 @@ use fluent_templates::fluent_bundle::{FluentBundle, FluentResource};
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "ios")]
+mod ios;
 mod covers;
 mod library;
+mod list_file;
+mod lyrics;
+mod offline;
 #[path = "../../src/phone_link.rs"]
 mod phone_link;
 mod player;
@@ -22,7 +28,7 @@ use player::Player;
 use search::{Item, Kind, Page, Request, Section};
 use visitor::{Error, Visitor};
 
-type Platform = dyn Fn(&str, &str, &str) -> Result<Option<String>, ()>;
+type Platform = dyn Fn(&str, &str, &str) -> Result<Option<String>, ()> + Send + Sync;
 
 macro_rules! tr {
     ($id:literal, $app:expr) => { $app.text($id) };
@@ -93,42 +99,71 @@ impl Catalog {
     }
 }
 
+#[derive(Default)]
 struct Collection {
     item: Item,
     catalog: Catalog,
+    personal: Option<usize>,
+    titles: Option<Receiver<Vec<Item>>>,
+    lookup_offset: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Document { Audio, Playlist }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    Imported(usize),
+    Personal(usize),
 }
 
 struct App {
     messages: FluentBundle<FluentResource>,
-    platform: Box<Platform>,
+    platform: Arc<Platform>,
     api: Visitor,
     covers: covers::Covers,
     library: Library,
     player: Player,
+    lyrics: lyrics::Lyrics,
+    show_lyrics: bool,
+    settings: bool,
     tab: Tab,
     home: Catalog,
     query: String,
     kind: Kind,
     editing: bool,
+    picking: Option<Document>,
+    reading: Option<Receiver<Option<Section>>>,
+    delete_audio: Option<String>,
     results: Catalog,
     collection: Option<Collection>,
     import: Option<Import>,
     notice: Option<(String, Instant)>,
-    remove: Option<usize>,
+    remove: Option<List>,
+    song_menu: Option<(Item, Option<usize>)>,
+    saving: Option<Arc<Vec<Item>>>,
 }
 
 impl App {
-    fn new(ctx: &egui::Context, dir: Option<PathBuf>, platform: Box<Platform>) -> Self {
+    fn new(ctx: &egui::Context, dir: Option<PathBuf>, platform: Arc<Platform>) -> Self {
         ui::style(ctx);
         static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
         let mut messages = FluentBundle::new(vec!["en-US".parse().unwrap()]);
         for source in FILES.iter().find(|(lang, _)| *lang == "en-US").unwrap().1 {
             messages.add_resource(FluentResource::try_new((*source).to_owned()).expect("valid translations")).expect("unique translations");
         }
+        if let Some(dir) = &dir { offline::init(dir); }
+        let library = Library::open(dir);
+        ui::set_theme(ctx, library.theme());
+        let api = Visitor::new();
+        let ctx = ctx.clone();
+        let player = Player::new(api.clone(), platform.clone(), move || ctx.request_repaint());
         Self {
-            messages, platform, api: Visitor::new(), covers: Default::default(), library: Library::open(dir),
-            player: Default::default(), tab: Tab::Home, home: Default::default(), query: String::new(), kind: Kind::Song,
-            editing: false, results: Default::default(), collection: None, import: None, notice: None, remove: None,
+            messages, platform, api, covers: Default::default(), library,
+            lyrics: Default::default(), show_lyrics: false, settings: false,
+            player, tab: Tab::Home, home: Default::default(), query: String::new(), kind: Kind::Song,
+            editing: false, picking: None, reading: None, delete_audio: None, results: Default::default(), collection: None,
+            import: None, notice: None, remove: None, song_menu: None, saving: None,
         }
     }
 
@@ -149,17 +184,29 @@ impl App {
 
     fn navigate(&mut self, tab: Tab) {
         self.tab = tab;
+        self.settings = false;
+        self.show_lyrics = false;
         self.collection = None;
         self.stop_import();
         self.remove = None;
+        self.song_menu = None;
+        self.delete_audio = None;
     }
 
     fn search(&mut self, ctx: &egui::Context) {
         self.editing = false;
         self.navigate(Tab::Search);
         self.query = self.query.trim().chars().take(512).collect();
-        if let Some(item) = search::playlist_link(&self.query) {
-            self.open(item, ctx);
+        if let Some(item) = search::public_link(&self.query) {
+            self.query.clear();
+            self.results = Catalog::default();
+            if item.kind == Kind::Song {
+                self.kind = Kind::Song;
+                self.results = Catalog::start(Request::Song(item.id), &self.api, ctx);
+            } else { self.open(item, ctx); }
+        } else if self.query.contains("://") {
+            self.results = Catalog::default();
+            self.notify(tr!("mobile-invalid-link", self));
         } else if !self.query.is_empty() {
             self.results = Catalog::start(Request::Search(self.query.clone(), self.kind), &self.api, ctx);
         } else {
@@ -169,14 +216,61 @@ impl App {
 
     fn open(&mut self, item: Item, ctx: &egui::Context) {
         let catalog = Catalog::start(Request::Collection(item.id.clone()), &self.api, ctx);
-        self.collection = Some(Collection { item, catalog });
+        self.collection = Some(Collection { item, catalog, ..Default::default() });
     }
 
-    fn open_import(&mut self, index: usize) {
-        let section = library::songs(&self.library.lists()[index]);
-        let item = Item { kind: Kind::Playlist, id: format!("local:{index}"), title: section.title, ..Default::default() };
+    fn open_list(&mut self, list: List) {
+        let (id, section) = match list {
+            List::Imported(i) => (format!("import:{i}"), library::songs(&self.library.lists()[i])),
+            List::Personal(i) => (format!("playlist:{i}"), self.library.playlists()[i].clone()),
+        };
+        let item = Item { kind: Kind::Playlist, id, title: section.title, ..Default::default() };
         let catalog = Catalog { sections: vec![Section { title: String::new(), items: section.items }], ..Default::default() };
-        self.collection = Some(Collection { item, catalog });
+        let personal = if let List::Personal(i) = list { Some(i) } else { None };
+        self.collection = Some(Collection { item, catalog, personal, ..Default::default() });
+    }
+
+    fn poll_document(&mut self, ctx: &egui::Context) {
+        if let Some(kind) = self.picking {
+            let value = match (self.platform)("picked", "", "") {
+                Ok(None) => { ctx.request_repaint_after(Duration::from_millis(250)); return; }
+                Ok(Some(value)) => value,
+                Err(_) => "error".to_owned(),
+            };
+            self.picking = None;
+            if value.is_empty() { return; }
+            match kind {
+                Document::Audio => {
+                    if self.library.add_audio(&value).is_err() { self.notify(tr!("mobile-file-failed", self)); }
+                }
+                Document::Playlist => self.reading = Some(worker(ctx, &self.api, move |_| list_file::read(&value))),
+            }
+        }
+        let Some(rx) = &self.reading else { return };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            other => other.ok().flatten(),
+        };
+        self.reading = None;
+        if let Some(section) = result {
+            if self.library.save_queue(&section.title, &section.items).is_ok() {
+                self.navigate(Tab::Library);
+                self.open_list(List::Personal(0));
+            } else { self.notify(tr!("mobile-save-failed", self)); }
+        } else { self.notify(tr!("mobile-list-failed", self)); }
+    }
+
+    fn poll_titles(&mut self) {
+        let Some(c) = &mut self.collection else { return };
+        let (Some(index), Some(rx)) = (c.personal, &c.titles) else { return };
+        let titles = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            other => other.unwrap_or_default(),
+        };
+        c.titles = None;
+        if titles.is_empty() { self.notify(tr!("mobile-list-missing", self)); }
+        else if self.library.update_titles(index, &titles).is_err() { self.notify(tr!("mobile-save-failed", self)); }
+        else { c.catalog.sections[0].items.clone_from(&self.library.playlists()[index].items); }
     }
 
     fn poll_import(&mut self) {
@@ -198,7 +292,7 @@ impl App {
         let index = self.library.lists().iter().position(|l| *l == list).unwrap_or_default();
         if self.library.import(list).is_ok() {
             std::thread::spawn(move || { let _ = link.send(b"ok"); });
-            self.open_import(index);
+            self.open_list(List::Imported(index));
         } else {
             self.notify(tr!("mobile-save-failed", self));
         }
@@ -213,16 +307,38 @@ impl App {
             if let Some(title) = c.catalog.title.take() { c.item.title = title; }
         }
         self.covers.poll(ctx);
-        self.player.poll(&self.api, &*self.platform, ctx);
+        self.player.refresh();
+        if !self.lyrics.id.is_empty() && self.player.current().is_none_or(|track| track.id != self.lyrics.id) {
+            self.lyrics = Default::default();
+        }
+        while let Ok(song) = self.player.started.try_recv() {
+            if self.library.remember(song).is_err() { self.notify(tr!("mobile-save-failed", self)); }
+        }
         self.poll_import();
+        self.poll_document(ctx);
+        self.poll_titles();
         if self.editing {
             match (self.platform)("query", "", "") {
                 Ok(None) => ctx.request_repaint_after(Duration::from_millis(150)),
-                Ok(Some(query)) if !query.trim().is_empty() => {
-                    self.query = query;
-                    self.search(ctx);
+                result => {
+                    self.editing = false;
+                    let saving = self.saving.take();
+                    if let Ok(Some(query)) = result && !query.trim().is_empty() {
+                        if let Some(tracks) = saving {
+                            if self.library.save_queue(&query, &tracks).is_ok() {
+                                if self.collection.as_ref().is_some_and(|c| c.personal.is_some()) {
+                                    self.navigate(Tab::Library);
+                                    self.open_list(List::Personal(0));
+                                }
+                                self.notify(tr!("mobile-saved-queue", self));
+                            }
+                            else { self.notify(tr!("mobile-save-failed", self)); }
+                        } else {
+                            self.query = query;
+                            self.search(ctx);
+                        }
+                    }
                 }
-                _ => self.editing = false,
             }
         }
         if let Some((_, until)) = self.notice.as_ref() {
@@ -236,7 +352,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if ui.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
-            if self.collection.is_some() || self.import.is_some() || self.remove.is_some() {
+            if self.song_menu.is_some() {
+                self.song_menu = None;
+            } else if self.collection.is_some() || self.import.is_some() || self.remove.is_some()
+                || self.settings || self.show_lyrics || self.delete_audio.is_some() {
                 self.navigate(self.tab);
             } else if self.tab != Tab::Home {
                 self.navigate(Tab::Home);
@@ -255,18 +374,18 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let options = eframe::NativeOptions { android_app: Some(app.clone()), ..Default::default() };
     if let Err(error) = eframe::run_native("Groova", options, Box::new(move |cc| {
         let dir = app.internal_data_path();
-        let platform = Box::new(move |action: &str, value: &str, extra: &str| android::command(&app, action, value, extra));
+        let platform = Arc::new(move |action: &str, value: &str, extra: &str| android::command(&app, action, value, extra));
         Ok(Box::new(App::new(&cc.egui_ctx, dir, platform)))
     })) {
         eprintln!("Groova Android: {error}");
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn run_desktop() -> eframe::Result {
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([390., 780.]), ..Default::default() };
     eframe::run_native("Groova", options, Box::new(|cc| {
         let dir = std::env::var_os("YTM_DATA_DIR").map(PathBuf::from).map(|p| p.join("mobile-preview"));
-        Ok(Box::new(App::new(&cc.egui_ctx, dir, Box::new(|_, _, _| Err(())))))
+        Ok(Box::new(App::new(&cc.egui_ctx, dir, Arc::new(|_, _, _| Err(())))))
     }))
 }
