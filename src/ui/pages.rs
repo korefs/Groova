@@ -3859,10 +3859,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
-            let mut centered = app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty());
-            if toggle(ui, &mut centered, tr!("settings-centered-search-bar")).changed() {
-                app.centered_search_bar = Some(centered);
-            }
+            toggle(ui, app.centered_search.for_theme(app.look()), tr!("settings-centered-search-bar"));
         });
         if crate::backdrop::supported() {
             divider(ui);
