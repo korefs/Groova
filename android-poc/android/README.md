@@ -1,6 +1,6 @@
 # Build and test the Groova APK
 
-The Gradle project packages the Rust library and `GroovaActivity`. Rust owns browsing, local storage, and the queue. The activity owns native text input, audio focus, progressive HTTPS playback with `MediaPlayer`, and local service announcements. Use this Gradle project, not the standalone Rust library, to test on a device.
+The Gradle project packages the Rust library and `GroovaActivity`. Rust owns browsing, local storage, the queue, and HTTPS range requests. Android handles text input, audio focus, decoding with `MediaPlayer`, and local service announcements. `GroovaSource` passes the decoder one 256 KiB block at a time and prefetches the next block. It does not expose signed URLs to the system HTTP player. Use this Gradle project, not the standalone Rust library, to test on a device.
 
 ## Build
 

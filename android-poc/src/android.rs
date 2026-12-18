@@ -8,6 +8,18 @@ pub extern "system" fn Java_cc_groova_android_poc_GroovaActivity_cancelImport(_:
     crate::library::cancel_import();
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_cc_groova_android_poc_GroovaSource_readRange(
+    mut env: JNIEnv<'_>, _: JClass<'_>, url: JString<'_>, start: i64, size: i32,
+) -> jni::sys::jbyteArray {
+    let mut read = || {
+        let url: String = env.get_string(&url).ok()?.into();
+        let bytes = crate::resolve::read_range(&url, start.try_into().ok()?, size.try_into().ok()?).ok()?;
+        Some(env.byte_array_from_slice(&bytes).ok()?.into_raw())
+    };
+    read().unwrap_or(std::ptr::null_mut())
+}
+
 pub fn command(app: &AndroidApp, action: &str, value: &str, extra: &str) -> Result<Option<String>, ()> {
     with_activity(app, |env, activity| {
         let action = env.new_string(action)?;

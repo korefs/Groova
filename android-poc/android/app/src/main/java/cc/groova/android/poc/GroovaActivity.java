@@ -19,7 +19,6 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 
-import java.io.IOException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Android owns the keyboard, audio decoder, buffering, and audio focus. */
@@ -33,6 +32,7 @@ public final class GroovaActivity extends NativeActivity {
     static { System.loadLibrary("groova_android_poc"); }
     private static native void cancelImport();
     private MediaPlayer player;
+    private GroovaSource source;
     private AudioFocusRequest focus;
     private boolean prepared;
     private boolean visible;
@@ -53,7 +53,7 @@ public final class GroovaActivity extends NativeActivity {
             case "search": runOnUiThread(() -> search(value, extra)); break;
             case "play":
                 snapshot = "loading";
-                runOnUiThread(() -> load(value));
+                runOnUiThread(() -> load(value, Long.parseLong(extra)));
                 break;
             case "toggle": runOnUiThread(this::toggle); break;
             case "stop": runOnUiThread(() -> release("idle")); break;
@@ -128,7 +128,7 @@ public final class GroovaActivity extends NativeActivity {
         dialog.show();
     }
 
-    private void load(String url) {
+    private void load(String url, long length) {
         release("loading");
         if (isDestroyed() || isFinishing()) return;
         MediaPlayer current = new MediaPlayer();
@@ -147,14 +147,13 @@ public final class GroovaActivity extends NativeActivity {
             return true;
         });
         try {
-            // The Context/Uri overload first tries a content resolver, which can log
-            // the entire signed URL before it falls back to the network player.
-            current.setDataSource(url);
+            source = new GroovaSource(url, length);
+            current.setDataSource(source);
             current.prepareAsync();
             getWindow().getDecorView().postDelayed(() -> {
                 if (player == current && !prepared) release("failed");
             }, 30000);
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             release("failed");
         }
     }
@@ -199,6 +198,8 @@ public final class GroovaActivity extends NativeActivity {
 
     private void release(String state) {
         prepared = false;
+        if (source != null) source.close();
+        source = null;
         if (player != null) player.release();
         player = null;
         abandonFocus();

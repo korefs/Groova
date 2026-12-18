@@ -25,7 +25,7 @@ pub struct Player {
     pub state: State,
     pub position: u32,
     pub duration: u32,
-    resolving: Option<Receiver<Result<String, ResolveError>>>,
+    resolving: Option<Receiver<Result<resolve::Stream, ResolveError>>>,
     next_poll: Option<Instant>,
     continuation: Option<(Request, String)>,
     extending: Option<Receiver<Result<search::Page, crate::visitor::Error>>>,
@@ -127,7 +127,7 @@ impl Player {
                 Err(_) => Err(ResolveError::RequestFailed),
             };
             self.resolving = None;
-            if let Err(error) = result.and_then(|url| platform("play", &url, "").map_err(|_| ResolveError::RequestFailed)) {
+            if let Err(error) = result.and_then(|stream| platform("play", &stream.url, &stream.length.to_string()).map_err(|_| ResolveError::RequestFailed)) {
                 self.state = State::Failed(error);
                 return;
             }

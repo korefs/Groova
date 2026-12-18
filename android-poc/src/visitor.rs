@@ -1,7 +1,7 @@
 //! Anonymous music.youtube.com session, shared by catalog and player workers.
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
-use std::{io::Read, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{io::Read, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
 
 pub(crate) const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const ORIGIN: &str = "https://music.youtube.com";
@@ -28,6 +28,12 @@ fn parse(html: &str, cookie: Option<String>) -> Result<Web, Error> {
     Ok(Web { visitor, version, at: Instant::now() })
 }
 
+// The Android decoder pulls ranges on its own threads. Reuse the same HTTP
+// connection pool and user agent as the player request, not the system stack.
+pub static HTTP: LazyLock<Client> = LazyLock::new(|| {
+    Client::builder().user_agent(UA).timeout(Duration::from_secs(16)).build().expect("HTTP client")
+});
+
 #[derive(Clone)]
 pub struct Visitor {
     pub http: Client,
@@ -36,8 +42,7 @@ pub struct Visitor {
 
 impl Visitor {
     pub fn new() -> Self {
-        let http = Client::builder().user_agent(UA).timeout(Duration::from_secs(16)).build().expect("HTTP client");
-        Self { http, cache: Default::default() }
+        Self { http: HTTP.clone(), cache: Default::default() }
     }
 
     fn web(&self, refresh: bool) -> Result<Arc<Web>, Error> {

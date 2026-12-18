@@ -274,11 +274,11 @@ mod tests {
                 let page = load(&api, &Request::Collection(first.id.clone()), None).expect("collection");
                 assert!(page.sections.iter().flat_map(|s| &s.items).any(|i| i.kind == Kind::Song));
             } else {
-                let url = crate::resolve::resolve_audio(&api, &first.id).expect("resolve");
-                let response = api.http.get(url).header("Range", "bytes=0-65535").send().and_then(|r| r.error_for_status()).map_err(|_| "media request failed").unwrap();
-                let mut header = [0; 65536];
-                std::io::Read::read_exact(&mut {response}, &mut header).expect("audio bytes");
+                let stream = crate::resolve::resolve_audio(&api, &first.id).expect("resolve");
+                let header = crate::resolve::read_range(&stream.url, 0, 65536).expect("first block");
                 assert_eq!(&header[4..8], b"ftyp");
+                let tail = crate::resolve::read_range(&stream.url, stream.length - 4096, 4096).expect("seek to end");
+                assert_eq!(tail.len(), 4096);
             }
         }
     }
