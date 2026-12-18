@@ -42,3 +42,5 @@ discord-preview-paused = 一時停止中はカードが非表示です。「一�
 discord-preview-buttons = ボタンはほかの人にだけ表示されます。
 discord-listening-to = { $name } を聴いています
 discord-listen-on-youtube = YouTube Music で聴く
+
+discord-status-both-desc = メンバー一覧で名前の下に「1 行目 - 2 行目」の形式で両方の行を表示します。プロフィールカードの1行目にも両方が表示されます。
