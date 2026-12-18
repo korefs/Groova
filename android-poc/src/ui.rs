@@ -15,6 +15,41 @@ const THEMES: [Color32; 4] = [
     Color32::from_rgb(255, 164, 146), Color32::from_rgb(134, 211, 255),
 ];
 
+// UIKit supplies the safe rectangle and Metal layer origin in physical
+// pixels. Translate touches and layout together, including after rotation.
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn ios_viewport(input: &mut egui::RawInput, viewport: &str, scale: f32) {
+    let mut values = viewport.split(':').map(|s| s.parse::<f32>().unwrap_or_default() / scale);
+    let [x, y, width, height, left, top] = std::array::from_fn(|_| values.next().unwrap_or_default());
+    if width <= 0. || height <= 0. { return; }
+    let offset = vec2(left, top);
+    input.screen_rect = Some(Rect::from_min_size(pos2(x, y) - offset, vec2(width, height)));
+    input.safe_area_insets = Some(egui::SafeAreaInsets::default());
+    for event in &mut input.events {
+        match event {
+            egui::Event::PointerMoved(pos) | egui::Event::PointerButton { pos, .. } | egui::Event::Touch { pos, .. } => *pos -= offset,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn ios_layout_and_touch_share_the_same_safe_rect() {
+    for (geometry, tap, expected, size) in [
+        ("0:186:1206:2334:0:186", pos2(65., 810.), pos2(65., 748.), vec2(402., 778.)),
+        ("186:0:2250:1143:186:0", pos2(100., 351.), pos2(38., 351.), vec2(750., 381.)),
+        ("0:186:1206:2334:0:0", pos2(65., 810.), pos2(65., 810.), vec2(402., 778.)),
+    ] {
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::PointerMoved(tap));
+        ios_viewport(&mut input, geometry, 3.);
+        let rect = input.screen_rect.unwrap();
+        assert_eq!(rect.size(), size);
+        assert_eq!(input.events, [egui::Event::PointerMoved(expected)]);
+        assert_eq!(rect.bottom() - expected.y, 30.);
+    }
+}
+
 fn accent(ui: &Ui) -> Color32 { ui.visuals().selection.bg_fill }
 
 pub fn set_theme(ctx: &egui::Context, index: usize) {
@@ -654,13 +689,8 @@ impl App {
         action
     }
 
+    #[cfg(not(target_os = "ios"))]
     fn safe_area(&self, ctx: &egui::Context) -> egui::Margin {
-        // egui-winit already removes iOS scene insets from the root UI. Fall
-        // back to the key window only if that scene isn't available (winit 0.30).
-        #[cfg(target_os = "ios")]
-        if ctx.input(|i| i.safe_area_insets() != egui::SafeAreaInsets::default()) {
-            return egui::Margin::default();
-        }
         let Ok(Some(px)) = (self.platform)("insets", "", "") else { return egui::Margin::default() };
         let scale = ctx.pixels_per_point();
         let mut edges = px.split(':').map(|v| (v.parse::<f32>().unwrap_or_default() / scale).ceil() as i8);
@@ -671,7 +701,10 @@ impl App {
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "ios"))]
         let safe = self.safe_area(ui.ctx());
+        #[cfg(target_os = "ios")]
+        let safe = egui::Margin::default(); // Already applied in raw_input_hook.
         let controls = egui::Margin { top: 0, ..safe } + egui::Margin::symmetric(12, 4);
         let content = egui::Margin { bottom: 0, ..safe } + 14;
         egui::Panel::bottom("controls").resizable(false).show_separator_line(false)

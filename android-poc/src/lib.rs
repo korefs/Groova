@@ -350,6 +350,16 @@ impl App {
 }
 
 impl eframe::App for App {
+    #[cfg(target_os = "ios")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if let Ok(Some(viewport)) = (self.platform)("viewport", "", "") {
+            // Before the first frame and on screen changes, the context still
+            // holds the previous frame's scale. Use the incoming one for touches.
+            let scale = input.viewport().native_pixels_per_point.map_or_else(|| ctx.pixels_per_point(), |n| n * ctx.zoom_factor());
+            ui::ios_viewport(input, &viewport, scale);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if ui.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) {
             if self.song_menu.is_some() {

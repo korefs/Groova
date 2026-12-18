@@ -1,4 +1,5 @@
 import UIKit
+import QuartzCore
 import UniformTypeIdentifiers
 
 // Run UI work on the main queue, including calls from the Rust playback worker.
@@ -78,11 +79,28 @@ private final class Host: NSObject, UIDocumentPickerDelegate {
 
     func command(_ action: String, _ value: String, _ extra: String) -> String? {
         switch action {
-        case "insets":
-            guard let window = window else { return nil }
-            let edges = window.safeAreaInsets
-            return [edges.left, edges.top, edges.right, edges.bottom]
-                .map { String(Int(($0 * window.screen.scale).rounded(.up))) }.joined(separator: ":")
+        case "viewport":
+            guard let window = window, let view = window.rootViewController?.view else { return nil }
+            let scale = window.screen.scale
+            let safe = window.bounds.inset(by: window.safeAreaInsets)
+            // winit 0.30 reports the safe size to the Metal renderer but full
+            // window coordinates to egui and touch events. Place the drawable
+            // at its actual size instead of stretching it across the cutout.
+            var origin = CGPoint.zero
+            if let layer = view.layer.sublayers?.compactMap({ $0 as? CAMetalLayer }).first,
+               abs(layer.drawableSize.width - safe.width * scale) < 1,
+               abs(layer.drawableSize.height - safe.height * scale) < 1 {
+                let frame = view.convert(safe, from: window)
+                if layer.frame != frame {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.frame = frame
+                    CATransaction.commit()
+                }
+                origin = safe.origin
+            }
+            return [safe.minX, safe.minY, safe.width, safe.height, origin.x, origin.y]
+                .map { String(Int(($0 * scale).rounded())) }.joined(separator: ":")
         case "labels":
             searchLabel = value
             cancelLabel = extra
