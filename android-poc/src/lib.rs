@@ -32,7 +32,12 @@ use visitor::{Error, Visitor};
 type Platform = dyn Fn(&str, &str, &str) -> Result<Option<String>, ()> + Send + Sync;
 
 macro_rules! tr {
-    ($id:literal, $app:expr) => { $app.text($id) };
+    ($id:literal, $app:expr) => { $app.messages.text($id) };
+    ($id:literal, $app:expr, $($name:ident = $value:expr),+) => {{
+        let mut args = fluent_templates::fluent_bundle::FluentArgs::new();
+        $(args.set(stringify!($name), $value);)+
+        $app.messages.format($id, Some(&args))
+    }};
 }
 mod ui;
 
@@ -62,6 +67,7 @@ struct Catalog {
     next: Option<String>,
     pending: Option<Receiver<Result<Page, Error>>>,
     error: Option<Error>,
+    find: Option<search::Matches>,
 }
 
 impl Catalog {
@@ -76,6 +82,12 @@ impl Catalog {
         let next = self.next.clone();
         self.error = None;
         self.pending = Some(worker(ctx, api, move |api| search::load(api, &request, next.as_deref())));
+    }
+
+    fn refresh_find(&mut self) {
+        if let Some(find) = self.find.take() {
+            self.find = search::Matches::new(find.query, &self.sections);
+        }
     }
 
     fn poll(&mut self) {
@@ -94,6 +106,7 @@ impl Catalog {
                         self.sections.push(section);
                     }
                 }
+                self.refresh_find();
             }
         }
         self.pending = None;
@@ -107,6 +120,58 @@ struct Collection {
     personal: Option<usize>,
     titles: Option<Receiver<Vec<Item>>>,
     lookup_offset: usize,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    find_input: String,
+}
+
+impl Collection {
+    fn set_find(&mut self, query: &str) {
+        self.catalog.find = search::Matches::new(query.trim().chars().take(512).collect(), &self.catalog.sections);
+    }
+
+    fn refresh_personal(&mut self, library: &Library) {
+        if let Some(index) = self.personal {
+            self.catalog.sections[0].items.clone_from(&library.playlists()[index].items);
+            self.catalog.refresh_find();
+        }
+    }
+}
+
+#[test]
+fn find_tracks_new_pages_and_the_original_occurrence_after_an_edit() {
+    let song = Item { id: "mZdfvOuRvFc".into(), title: "Superheroes".into(), ..Default::default() };
+    let other = Item { id: "_l3v7ZyJZUI".into(), title: "Blinding Lights".into(), ..Default::default() };
+    let mut list = Collection::default();
+    let section = |items| Section { title: String::new(), items };
+    list.catalog.sections.push(section(vec![song.clone(), other.clone()]));
+    list.set_find("super");
+    let (tx, rx) = mpsc::channel();
+    list.catalog.pending = Some(rx);
+    let page = Page { sections: vec![section(vec![song, other])], ..Default::default() };
+    assert!(tx.send(Ok(page)).is_ok());
+    list.catalog.poll();
+    let matches = list.catalog.find.as_ref().unwrap();
+    assert_eq!(matches.rows, [vec![0, 2]]);
+
+    let dir = std::env::temp_dir().join(format!("groova-find-{}", std::process::id()));
+    let mut library = Library::open(Some(dir.clone()));
+    library.save_queue("Mix", &list.catalog.sections[0].items).unwrap();
+    list.personal = Some(0);
+    library.remove_song(0, matches.rows[0][1]).unwrap();
+    list.refresh_personal(&library);
+    let matches = list.catalog.find.as_ref().unwrap();
+    assert_eq!(matches.rows, [vec![0]]);
+    assert_eq!((matches.found, matches.total), (1, 3));
+    assert_eq!(list.catalog.sections[0].items[1].title, "Blinding Lights");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+enum Edit {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Search,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Find(String),
+    Name(Arc<Vec<Item>>),
 }
 
 #[derive(Clone, Copy)]
@@ -132,7 +197,7 @@ struct App {
     home: Catalog,
     query: String,
     kind: Kind,
-    editing: bool,
+    editing: Option<Edit>,
     picking: Option<Document>,
     reading: Option<Receiver<Option<Section>>>,
     delete_audio: Option<String>,
@@ -142,7 +207,6 @@ struct App {
     notice: Option<(String, Instant)>,
     remove: Option<List>,
     song_menu: Option<(Item, Option<usize>)>,
-    saving: Option<Arc<Vec<Item>>>,
 }
 
 impl App {
@@ -160,12 +224,10 @@ impl App {
             messages, platform, api, covers: Default::default(), library,
             lyrics: Default::default(), show_lyrics: false, settings: false,
             player, tab: Tab::Home, home: Default::default(), query: String::new(), kind: Kind::Song,
-            editing: false, picking: None, reading: None, delete_audio: None, results: Default::default(), collection: None,
-            import: None, notice: None, remove: None, song_menu: None, saving: None,
+            editing: None, picking: None, reading: None, delete_audio: None, results: Default::default(), collection: None,
+            import: None, notice: None, remove: None, song_menu: None,
         }
     }
-
-    fn text(&self, id: &str) -> String { self.messages.text(id) }
 
     fn change_language(&mut self, preference: Option<&str>, ctx: &egui::Context) {
         if self.library.set_language(preference).is_err() {
@@ -207,7 +269,6 @@ impl App {
     }
 
     fn search(&mut self, ctx: &egui::Context) {
-        self.editing = false;
         self.navigate(Tab::Search);
         self.query = self.query.trim().chars().take(512).collect();
         if let Some(item) = search::public_link(&self.query) {
@@ -283,7 +344,7 @@ impl App {
         c.titles = None;
         if titles.is_empty() { self.notify(tr!("mobile-list-missing", self)); }
         else if self.library.update_titles(index, &titles).is_err() { self.notify(tr!("mobile-save-failed", self)); }
-        else { c.catalog.sections[0].items.clone_from(&self.library.playlists()[index].items); }
+        else { c.refresh_personal(&self.library); }
     }
 
     fn poll_import(&mut self) {
@@ -331,28 +392,33 @@ impl App {
         self.poll_import();
         self.poll_document(ctx);
         self.poll_titles();
-        if self.editing {
+        if let Some(edit) = self.editing.take() {
             match (self.platform)("query", "", "") {
-                Ok(None) => ctx.request_repaint_after(Duration::from_millis(150)),
-                result => {
-                    self.editing = false;
-                    let saving = self.saving.take();
-                    if let Ok(Some(query)) = result && !query.trim().is_empty() {
-                        if let Some(tracks) = saving {
-                            if self.library.save_queue(&query, &tracks).is_ok() {
-                                if self.collection.as_ref().is_some_and(|c| c.personal.is_some()) {
-                                    self.navigate(Tab::Library);
-                                    self.open_list(List::Personal(0));
-                                }
-                                self.notify(tr!("mobile-saved-queue", self));
-                            }
-                            else { self.notify(tr!("mobile-save-failed", self)); }
-                        } else {
-                            self.query = query;
-                            self.search(ctx);
-                        }
-                    }
+                Ok(None) => {
+                    self.editing = Some(edit);
+                    ctx.request_repaint_after(Duration::from_millis(150));
                 }
+                Ok(Some(query)) if !query.trim().is_empty() => match edit {
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    Edit::Search => {
+                        self.query = query;
+                        self.search(ctx);
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    Edit::Find(id) => {
+                        if let Some(c) = &mut self.collection && c.item.id == id { c.set_find(&query); }
+                    }
+                    Edit::Name(tracks) => {
+                        if self.library.save_queue(&query, &tracks).is_ok() {
+                            if self.collection.as_ref().is_some_and(|c| c.personal.is_some()) {
+                                self.navigate(Tab::Library);
+                                self.open_list(List::Personal(0));
+                            }
+                            self.notify(tr!("mobile-saved-queue", self));
+                        } else { self.notify(tr!("mobile-save-failed", self)); }
+                    }
+                },
+                _ => (), // Canceled, including a dismissed native keyboard.
             }
         }
         if let Some((_, until)) = self.notice.as_ref() {

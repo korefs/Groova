@@ -39,6 +39,35 @@ pub struct Section {
     pub items: Vec<Item>,
 }
 
+/// Local find never sends the query to the catalog. Keep source indices, not
+/// cloned rows or video IDs: the same song may occur more than once in a list.
+pub struct Matches {
+    pub query: String,
+    pub rows: Vec<Vec<usize>>,
+    pub found: usize,
+    pub total: usize,
+}
+
+impl Matches {
+    pub fn new(query: String, sections: &[Section]) -> Option<Self> {
+        use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+        let fold = |s: &str| s.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect::<String>();
+        let folded = fold(&query);
+        let words: Vec<_> = folded.split_whitespace().collect();
+        if words.is_empty() { return None; }
+        let rows: Vec<Vec<usize>> = sections.iter().map(|section| {
+            section.items.iter().enumerate().filter_map(|(i, item)| {
+                let title = fold(&item.title);
+                let artist = fold(&item.subtitle);
+                words.iter().all(|word| title.contains(word) || artist.contains(word)).then_some(i)
+            }).collect()
+        }).collect();
+        let found = rows.iter().map(Vec::len).sum();
+        let total = sections.iter().map(|s| s.items.len()).sum();
+        Some(Self { query, rows, found, total })
+    }
+}
+
 #[derive(Default)]
 pub struct Page {
     pub title: Option<String>,
@@ -232,6 +261,17 @@ mod tests {
             "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Hello "},{"text":"World","navigationEndpoint":{"watchEndpoint":{"videoId":"_l3v7ZyJZUI"}}}]}}},
                 {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song • "},{"text":"Emily"},{"text":" & "},{"text":"Sandy"},{"text":" • Album"}]}}}]
         }})
+    }
+
+    #[test]
+    fn local_find_keeps_occurrences_and_matches_words_across_credits() {
+        let song = Item { title: "Canção do Verão".into(), subtitle: "João".into(), ..Default::default() };
+        let lists = [Section { title: String::new(), items: vec![Item::default(), song.clone(), Item::default(), song] }, Section::default()];
+        let matches = Matches::new("  JOAO  cancao ".into(), &lists).unwrap();
+        assert_eq!(matches.rows, [vec![1, 3], vec![]]);
+        assert_eq!((matches.found, matches.total), (2, 4));
+        assert_eq!(Matches::new("joao outra".into(), &lists).unwrap().found, 0);
+        assert!(Matches::new("  ".into(), &lists).is_none());
     }
 
     #[test]

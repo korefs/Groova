@@ -27,6 +27,8 @@ impl Imported {
     pub fn list(&self) -> &Export {
         match self { Self::Linked { list, .. } | Self::Snapshot(list) => list }
     }
+    pub fn linked(&self) -> bool { matches!(self, Self::Linked { .. }) }
+
     fn source(&self) -> Option<Digest32> {
         match self { Self::Linked { source, .. } => Some(*source), Self::Snapshot(_) => None }
     }
@@ -501,6 +503,7 @@ mod tests {
         assert_eq!(library.lists().len(), 2);
         assert_eq!(library.lists()[0].list(), &list);
         assert_eq!(library.lists()[1].list(), &changed);
+        assert!(!library.lists()[0].linked() && library.lists()[1].linked());
         library.forget(&platform).unwrap();
         assert!(platform("pairing", "get", "").unwrap().is_none());
         let mut library = Library::open(Some(dir.clone()));

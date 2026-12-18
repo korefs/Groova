@@ -5,6 +5,7 @@ Groova Mobile is experimental. Android and iOS share a Rust app, catalog, playba
 ## Listen and save
 
 - Browse **Home** or use **Search** for songs, artists, albums, and playlists. Paste a public YouTube or YouTube Music link into Search to find a song or open a playlist, album, or artist. Only the ID is looked up, not the full URL. A song link doesn't start playback until you tap the result. Tap a heart to save an item in **Library**.
+- Use **Find in this list** inside an album or playlist to narrow the loaded rows by title and artist. Matching ignores case and accents and stays on the device. Tap × to clear the filter. Playing a match starts at that occurrence in the original list, including repeats.
 - Tap a song to play it and queue the rest of the list. Use the list-plus button to append a song instead. Tap the player or **Queue** to see the list. Seek, pause, skip, or let the next song start automatically. Use × to remove a track, cycle through repeat modes, or shuffle the upcoming songs without interrupting the current song. Playback runs independently of the visible screen.
 - **Queue → Save queue** makes a named playlist of the songs currently loaded, in order, including repeats. Find it under **Library → My playlists**. It doesn't change your online account. Hold a song in a list to play it next, create a playlist, or add it to an existing one. Hold a track in a personal playlist to remove that occurrence. To remove the last track, delete the playlist from Library. Removing a playlist doesn't delete any files.
 - **Queue → Lyrics → Find lyrics** requests lyrics for a catalog song. With a known duration, Groova sends the title and artist to LRCLIB, preferring timed lyrics within three seconds of that duration. If needed, it checks YouTube Music. Tap a timed line to seek. Local filenames aren't sent to lyrics services.
@@ -18,7 +19,7 @@ Groova Mobile is experimental. Android and iOS share a Rust app, catalog, playba
 3. On the computer, open a fully loaded playlist or album and choose **Send to phone** from its menu. You can also send your liked or saved songs from Library.
 4. Enter the eight-digit code on your own computer and choose **Send to phone**. If discovery is blocked or multiple phones are waiting, enter the phone's displayed IPv4 address as well. If a connection failed or the code expired, start a new import.
 
-With **Send once**, the phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use × next to an imported list to remove it. The computer can disconnect after the transfer.
+Library shows each list's song count and marks PC lists as **Saved copy** or **Linked to PC**. With **Send once**, the phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use × next to an imported list to remove it. The computer can disconnect after the transfer.
 
 ### Update a list without another code
 

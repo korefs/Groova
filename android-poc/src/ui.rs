@@ -4,7 +4,7 @@ use crate::covers::Covers;
 use crate::library::Mode;
 use crate::player::{Repeat, State};
 use crate::resolve::ResolveError;
-use crate::{App, Catalog, Document, Import, Item, Kind, Library, List, Request, Tab, Visitor, egui, list_file, visitor};
+use crate::{App, Catalog, Document, Edit, Import, Item, Kind, Library, List, Request, Tab, Visitor, egui, list_file, visitor};
 use egui::{Align2, Color32, FontFamily, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 
 const BG: Color32 = Color32::from_rgb(12, 10, 14);
@@ -213,19 +213,23 @@ impl Rows<'_> {
         let home = matches!(catalog.request, Some(Request::Home));
         let mut action = None;
         for (index, section) in catalog.sections.iter().enumerate() {
+            if catalog.find.as_ref().is_some_and(|find| find.rows[index].is_empty()) { continue; }
             if !section.title.is_empty() { heading(ui, &section.title); }
             let items = &section.items;
             if home {
                 action = self.shelf(ui, items, index).or(action);
             } else {
                 // Skip off-screen rows as a block even for large desktop imports.
+                let matches = catalog.find.as_ref().map(|find| &find.rows[index]);
+                let count = matches.map_or(items.len(), Vec::len);
                 let height = 56. + ui.spacing().item_spacing.y;
                 let y = ui.cursor().top();
-                let first = (((ui.clip_rect().top() - y) / height).floor() as usize).min(items.len());
-                let last = (((ui.clip_rect().bottom() - y) / height).ceil() as usize).clamp(first, items.len());
+                let first = (((ui.clip_rect().top() - y) / height).floor() as usize).min(count);
+                let last = (((ui.clip_rect().bottom() - y) / height).ceil() as usize).clamp(first, count);
                 ui.add_space(height * first as f32);
-                for (offset, item) in items[first..last].iter().enumerate() {
-                    let i = first + offset;
+                for visible in first..last {
+                    let i = matches.map_or(visible, |indices| indices[visible]);
+                    let item = &items[i];
                     let active = self.current == Some(&item.id);
                     let click = ui.push_id((index, i), |ui| self.row(ui, item, active, None, || {
                         Action::Play(items.clone(), i, catalog.request.clone().zip(catalog.next.clone()))
@@ -237,7 +241,7 @@ impl Rows<'_> {
                         });
                     }
                 }
-                ui.add_space(height * (items.len() - last) as f32);
+                ui.add_space(height * (count - last) as f32);
             }
         }
         action
@@ -348,22 +352,55 @@ impl App {
         }
     }
 
-    fn search_header(&mut self, ui: &mut Ui) {
-        let hint = tr!("mobile-search", self);
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
-            ui.painter().rect_filled(rect, 24, PANEL);
-            symbol(ui, rect.left_center() + vec2(23., 0.), SEARCH, 20., accent(ui));
-            let value = if self.query.is_empty() { &hint } else { &self.query };
-            line(ui, rect.min + vec2(44., 14.), rect.width() - 56., value, 14., TEXT);
-            if response.clicked() && !self.editing {
-                #[cfg(target_os = "ios")]
-                let _ = (self.platform)("labels", &tr!("settings-search", self), &tr!("ui-cancel", self));
-                self.editing = (self.platform)("search", &self.query, &hint).is_ok();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn search_box(&mut self, ui: &mut Ui, hint: &str, local: bool) {
+        let collection = self.collection.as_ref().filter(|_| local);
+        let value = match collection {
+            Some(c) => c.catalog.find.as_ref().map_or("", |f| f.query.as_str()),
+            None => &self.query,
+        };
+        let width = if local && !value.is_empty() { ui.available_width() - 48. } else { ui.available_width() };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 48.), Sense::click());
+        ui.painter().rect_filled(rect, 24, PANEL);
+        symbol(ui, rect.left_center() + vec2(23., 0.), SEARCH, 20., accent(ui));
+        line(ui, rect.min + vec2(44., 14.), rect.width() - 56., if value.is_empty() { hint } else { value }, 14., TEXT);
+        if response.clicked() && self.editing.is_none() {
+            #[cfg(target_os = "ios")]
+            let _ = (self.platform)("labels", &tr!("settings-search", self), &tr!("ui-cancel", self));
+            if (self.platform)("search", value, hint).is_ok() {
+                self.editing = Some(collection.map_or(Edit::Search, |c| Edit::Find(c.item.id.clone())));
                 ui.ctx().request_repaint();
             }
         }
+    }
+
+    fn find_header(&mut self, ui: &mut Ui) {
+        let Some(c) = &self.collection else { return };
+        if !matches!(c.item.kind, Kind::Album | Kind::Playlist) || c.catalog.sections.is_empty() { return; }
+        let hint = tr!("ui-find-list", self);
+        ui.horizontal(|ui| {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.search_box(ui, &hint, true);
+            let c = self.collection.as_mut().unwrap();
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if ui.add(egui::TextEdit::singleline(&mut c.find_input).desired_width(ui.available_width() - 60.).hint_text(hint)).changed() {
+                c.set_find(&c.find_input.clone());
+            }
+            if c.catalog.find.is_some() && icon(ui, CLOSE, DIM) {
+                c.catalog.find = None;
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                c.find_input.clear();
+            }
+        });
+        if let Some(find) = self.collection.as_ref().and_then(|c| c.catalog.find.as_ref()) {
+            ui.label(RichText::new(tr!("ui-find-count", self, found = find.found, total = find.total)).color(DIM));
+        }
+    }
+
+    fn search_header(&mut self, ui: &mut Ui) {
+        let hint = tr!("mobile-search", self);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.search_box(ui, &hint, false);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         ui.horizontal(|ui| {
             let response = ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(ui.available_width() - 60.).hint_text(hint));
@@ -386,7 +423,7 @@ impl App {
         if let Some(collection) = &self.collection {
             let item = &collection.item;
             ui.horizontal(|ui| {
-                if let Some(section) = catalog.sections.first() && let Some(start) = section.items.iter().position(|i| i.kind == Kind::Song)
+                if catalog.find.is_none() && let Some(section) = catalog.sections.first() && let Some(start) = section.items.iter().position(|i| i.kind == Kind::Song)
                     && pill(ui, tr!("ui-play-all", self), true) {
                     action = Some(Action::Play(section.items.clone(), start, catalog.request.clone().zip(catalog.next.clone())));
                 }
@@ -409,7 +446,7 @@ impl App {
             if pill(ui, tr!("ui-try-again", self), true) { action = Some(Action::More); }
         } else if catalog.next.is_some() {
             if pill(ui, tr!("mobile-more", self), false) { action = Some(Action::More); }
-        } else if catalog.sections.is_empty() && catalog.request.is_some() {
+        } else if (catalog.sections.is_empty() && catalog.request.is_some()) || catalog.find.as_ref().is_some_and(|f| f.found == 0) {
             ui.label(tr!("nav-no-results", self));
         }
         action
@@ -499,20 +536,25 @@ impl App {
         let personal = (0..self.library.playlists().len()).map(List::Personal);
         let imported = (0..self.library.lists().len()).map(List::Imported);
         for list in personal.chain(imported) {
-            let title = match list {
+            let (title, detail) = match list {
                 List::Personal(i) => {
                     if i == 0 { heading(ui, &tr!("mobile-playlists", self)); }
-                    &self.library.playlists()[i].title
+                    let playlist = &self.library.playlists()[i];
+                    (&playlist.title, tr!("status-songs", self, count = playlist.items.len()))
                 }
                 List::Imported(i) => {
                     if i == 0 { heading(ui, &tr!("mobile-pc", self)); }
-                    &self.library.lists()[i].list().name
+                    let saved = &self.library.lists()[i];
+                    let mode = if saved.linked() { tr!("mobile-linked-list", self) } else { tr!("mobile-snapshot", self) };
+                    let count = tr!("status-songs", self, count = saved.list().tracks.len());
+                    (&saved.list().name, format!("{count} • {mode}"))
                 }
             };
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
             let close = Rect::from_min_size(rect.right_top() - vec2(44., 0.), vec2(44., 50.));
             symbol(ui, rect.left_center() + vec2(16., 0.), QUEUE, 21., accent(ui));
-            line(ui, rect.min + vec2(38., 14.), rect.width() - 88., title, 16., TEXT);
+            line(ui, rect.min + vec2(38., 4.), rect.width() - 88., title, 16., TEXT);
+            line(ui, rect.min + vec2(38., 26.), rect.width() - 88., &detail, 12.5, DIM);
             symbol(ui, close.center(), CLOSE, 18., DIM);
             if ui.interact(close, response.id.with("remove"), Sense::click()).clicked() { self.remove = Some(list); }
             if ui.interact(Rect::from_min_max(rect.min, close.left_bottom()), response.id.with("open"), Sense::click()).clicked() {
@@ -633,13 +675,12 @@ impl App {
     }
 
     fn name_playlist(&mut self, ui: &Ui, tracks: Arc<Vec<Item>>) {
-        if self.editing { return; }
+        if self.editing.is_some() { return; }
         if tracks.len() > 20000 { self.notify(tr!("mobile-queue-limit", self)); return; }
         #[cfg(target_os = "ios")]
         let _ = (self.platform)("labels", &tr!("settings-save", self), &tr!("ui-cancel", self));
         if (self.platform)("name", "", &tr!("dialog-playlist-name", self)).is_ok() {
-            self.saving = Some(tracks);
-            self.editing = true;
+            self.editing = Some(Edit::Name(tracks));
             ui.ctx().request_repaint();
         } else { self.notify(tr!("mobile-save-failed", self)); }
     }
@@ -659,7 +700,9 @@ impl App {
         }
         if let (Some(index), Some(i)) = (current, position) && self.library.playlists()[index].items.len() > 1
             && pill(ui, tr!("ui-remove-playlist", self), false) {
-            if self.library.remove_song(index, i).is_ok() { self.open_list(List::Personal(index)); }
+            if self.library.remove_song(index, i).is_ok() {
+                if let Some(c) = &mut self.collection { c.refresh_personal(&self.library); }
+            }
             else { self.notify(tr!("mobile-save-failed", self)); }
             self.song_menu = None;
             return;
@@ -677,7 +720,7 @@ impl App {
             if response.clicked() {
                 if list.items.len() >= 20_000 { self.notify(tr!("mobile-queue-limit", self)); }
                 else if self.library.add_to_playlist(index, song).is_ok() {
-                    if current == Some(index) { self.open_list(List::Personal(index)); }
+                    if current == Some(index) && let Some(c) = &mut self.collection { c.refresh_personal(&self.library); }
                     self.notify(tr!("status-playlist-added", self));
                 } else { self.notify(tr!("mobile-save-failed", self)); }
                 self.song_menu = None;
@@ -769,14 +812,16 @@ impl App {
                     });
                 }
             });
-            if self.tab == Tab::Search && self.collection.is_none() { self.search_header(ui); }
+            if self.collection.is_some() { self.find_header(ui); }
+            else if self.tab == Tab::Search { self.search_header(ui); }
             let action = if self.settings {
                 egui::ScrollArea::vertical().id_salt("settings").show(ui, |ui| self.preferences(ui));
                 None
             } else if self.tab == Tab::Queue {
                 self.queue(ui)
             } else {
-                let key = (self.tab, self.collection.as_ref().map(|c| &c.item.id), &self.query, self.kind as u8, self.import.is_some());
+                let list = self.collection.as_ref().map(|c| (&c.item.id, c.catalog.find.as_ref().map(|f| &f.query)));
+                let key = (self.tab, list, &self.query, self.kind as u8, self.import.is_some());
                 egui::ScrollArea::vertical().id_salt(key).auto_shrink(false).show(ui, |ui| {
                     if self.tab == Tab::Library && self.collection.is_none() { self.library(ui) } else { self.catalog(ui) }
                 }).inner
