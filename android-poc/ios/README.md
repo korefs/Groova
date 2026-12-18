@@ -22,6 +22,6 @@ The **Groova Mobile iOS** workflow builds the simulator app, launches it, captur
 - Inspect the top bar and bottom tabs in both orientations, including on an iPhone with a camera cutout. Check the keyboard and cancellation in Search and Save queue.
 - Import a local M4A in Library, append another track and test seeking, repeated skips, and automatic advance. Check the original file after removing Groova's copy.
 - On a signed device, check Control Center, locked-screen playback, headphone disconnection, phone-call interruptions, and resuming after backgrounding. Verify that clearing the queue releases the audio session.
-- Check [desktop import](../README.md#bring-a-list-from-your-computer) over trusted Wi-Fi. Test granting and denying Local Network access. Backgrounding must cancel an import even while audio keeps playing.
+- Check [desktop import](../README.md#bring-a-list-from-your-computer) over trusted Wi-Fi. Test granting and denying Local Network access. Backgrounding must cancel an import even while audio keeps playing. Pair with a disposable PC profile, restart and receive an update without a code, then forget the PC. The pairing key is stored in the device-only Keychain, not in the library.
 
 `cargo clippy --locked --manifest-path android-poc/Cargo.toml --target aarch64-apple-ios-sim --lib -- -D warnings` checks Rust only. It doesn't type-check Swift, link an app, or exercise UIKit or AVFoundation.

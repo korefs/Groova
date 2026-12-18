@@ -1,20 +1,43 @@
-//! Local bookmarks and one-shot playlist imports. No account session on disk.
+//! Local bookmarks, one-time snapshots and opt-in updates from a paired PC.
+//! No account session or pairing secret in the library.
 use std::io;
 use std::net::{IpAddr, Shutdown, TcpListener, UdpSocket};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use crate::phone_link::{Export, Link, PORT, Role};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use crate::phone_link::{Digest32, Export, Key, Link, PORT, Role};
 use crate::resolve::valid_video_id;
 use crate::search::{Item, Kind, Section};
 use serde::{Deserialize, Serialize};
 
+// Untagged snapshots preserve the existing library format. A source exists
+// only for a paired transfer, never for a one-time import or a selected file.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Imported {
+    Linked { source: Digest32, list: Arc<Export> },
+    Snapshot(Arc<Export>),
+}
+
+impl Imported {
+    pub fn list(&self) -> &Export {
+        match self { Self::Linked { list, .. } | Self::Snapshot(list) => list }
+    }
+    fn source(&self) -> Option<Digest32> {
+        match self { Self::Linked { source, .. } => Some(*source), Self::Snapshot(_) => None }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Data {
     saved: Vec<Item>,
-    imports: Vec<Export>,
+    imports: Vec<Imported>,
+    #[serde(default)]
+    paired: Option<Digest32>,
     #[serde(default)]
     playlists: Vec<Section>,
     #[serde(default)]
@@ -172,21 +195,64 @@ impl Library {
         self.save().inspect_err(|_| self.data.playlists.insert(index, removed))
     }
 
-    pub fn lists(&self) -> &[Export] { &self.data.imports }
+    pub fn lists(&self) -> &[Imported] { &self.data.imports }
+    pub fn paired(&self) -> bool { self.data.paired.is_some() }
+
+    pub fn forget(&mut self, platform: &crate::Platform) -> io::Result<()> {
+        // Clear the authorization marker even if the device store is unavailable.
+        let old = self.data.paired.take();
+        let previous = self.data.imports.clone();
+        for item in &mut self.data.imports {
+            if let Imported::Linked { list, .. } = item { *item = Imported::Snapshot(list.clone()); }
+        }
+        self.save().inspect_err(|_| {
+            self.data.paired = old;
+            self.data.imports = previous;
+        })?;
+        let _ = platform("pairing", "forget", "");
+        Ok(())
+    }
 
     pub fn remove(&mut self, index: usize) -> io::Result<()> {
         let removed = self.data.imports.remove(index);
         self.save().inspect_err(|_| self.data.imports.insert(index, removed))
     }
 
-    pub fn import(&mut self, list: Export) -> io::Result<()> {
+    pub fn import(&mut self, incoming: Incoming, platform: &crate::Platform) -> io::Result<usize> {
+        let Incoming { list, source, key } = incoming;
         if list.name.trim().is_empty() || list.name.len() > 1024 || list.tracks.is_empty() || list.tracks.len() > 20000 ||
             list.tracks.iter().any(|song| !valid_video_id(&song.id) || song.title.is_empty() || song.title.len() + song.artist.len() > 4096) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        if self.data.imports.contains(&list) { return Ok(()); }
-        self.data.imports.insert(0, list);
-        self.save().inspect_err(|_| { self.data.imports.remove(0); })
+        let old = self.data.paired;
+        if source.is_some() && key.is_none() && old.is_none() { return Err(io::ErrorKind::PermissionDenied.into()); }
+        if let Some(key) = &key {
+            if old.is_some() || source.is_none() || platform("pairing", "save", &STANDARD.encode(key.0)).ok().flatten().as_deref() != Some("ok") {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            self.data.paired = Some(key.fingerprint());
+        }
+        let previous = self.data.imports.clone();
+        let index = if let Some(source) = source {
+            let item = Imported::Linked { source, list: Arc::new(list) };
+            if let Some(i) = self.data.imports.iter().position(|saved| saved.source() == Some(source)) {
+                self.data.imports[i] = item;
+                i
+            } else {
+                self.data.imports.insert(0, item);
+                0
+            }
+        } else {
+            if let Some(i) = self.data.imports.iter().position(|saved| saved.source().is_none() && saved.list() == &list) { return Ok(i); }
+            self.data.imports.insert(0, Imported::Snapshot(Arc::new(list)));
+            0
+        };
+        self.save().inspect_err(|_| {
+            self.data.imports = previous;
+            self.data.paired = old;
+            if key.is_some() { let _ = platform("pairing", "forget", ""); }
+        })?;
+        Ok(index)
     }
 }
 
@@ -205,11 +271,55 @@ pub fn cancel_import() {
     IMPORT_EPOCH.fetch_add(1, Ordering::Relaxed);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode { Once, Pair, Update }
+
+pub struct Incoming {
+    list: Export,
+    source: Option<Digest32>,
+    key: Option<Key>,
+}
+
+impl Incoming {
+    fn snapshot(list: Export) -> Self { Self { list, source: None, key: None } }
+}
+
+enum Auth {
+    Once(String),
+    Pair(String),
+    Update(Key, Vec<Imported>),
+}
+
+impl Auth {
+    fn accept(self, socket: std::net::TcpStream) -> io::Result<(Incoming, Link)> {
+        match self {
+            Self::Once(code) => {
+                let mut link = Link::pair(socket, Role::Phone, &code)?;
+                let list = serde_json::from_slice(&link.receive(usize::MAX)?)?;
+                Ok((Incoming::snapshot(list), link))
+            }
+            Self::Pair(code) => {
+                let (mut link, key) = Link::remember(socket, Role::Phone, &code)?;
+                let (source, list) = link.receive_update(|_| None)?;
+                Ok((Incoming { list, source: Some(source), key: Some(key) }, link))
+            }
+            Self::Update(key, lists) => {
+                let mut link = Link::resume(socket, Role::Phone, &key)?;
+                let (source, list) = link.receive_update(|id| {
+                    lists.iter().find(|saved| saved.source() == Some(id)).map(Imported::list)
+                })?;
+                Ok((Incoming { list, source: Some(source), key: None }, link))
+            }
+        }
+    }
+}
+
 pub struct Import {
     epoch: usize,
+    pub mode: Mode,
     pub ip: IpAddr,
     pub code: String,
-    pub result: Receiver<io::Result<(Export, Link)>>,
+    pub result: Receiver<io::Result<(Incoming, Link)>>,
     // Dropping the screen closes this channel, terminating the listener.
     _cancel: mpsc::Sender<()>,
 }
@@ -217,8 +327,24 @@ pub struct Import {
 impl Import {
     pub fn canceled(&self) -> bool { self.epoch != IMPORT_EPOCH.load(Ordering::Relaxed) }
 
-    pub fn start(ctx: eframe::egui::Context) -> io::Result<Self> {
+    pub fn start(ctx: eframe::egui::Context, mode: Mode, library: &Library, platform: &crate::Platform) -> io::Result<Self> {
         let epoch = IMPORT_EPOCH.load(Ordering::Relaxed);
+        let mut code = String::new();
+        let auth = match mode {
+            Mode::Once | Mode::Pair => {
+                if mode == Mode::Pair && library.paired() { return Err(io::ErrorKind::AlreadyExists.into()); }
+                let mut bytes = [0; 4];
+                getrandom::fill(&mut bytes).map_err(|_| io::ErrorKind::Other)?;
+                code = format!("{:08}", u32::from_be_bytes(bytes) % 100_000_000);
+                if mode == Mode::Pair { Auth::Pair(code.clone()) } else { Auth::Once(code.clone()) }
+            }
+            Mode::Update => {
+                let key = platform("pairing", "get", "").ok().flatten()
+                    .and_then(|value| STANDARD.decode(value).ok()).and_then(|bytes| bytes.try_into().ok()).map(Key)
+                    .filter(|key| Some(key.fingerprint()) == library.data.paired).ok_or(io::ErrorKind::PermissionDenied)?;
+                Auth::Update(key, library.data.imports.clone())
+            }
+        };
         // UDP connect selects the outgoing local interface without sending a packet.
         let route = UdpSocket::bind("0.0.0.0:0")?;
         route.connect("192.0.2.1:80")?;
@@ -226,22 +352,18 @@ impl Import {
         if !matches!(ip, IpAddr::V4(ip) if ip.is_private()) { return Err(io::ErrorKind::AddrNotAvailable.into()); }
         let listener = TcpListener::bind((ip, PORT))?;
         listener.set_nonblocking(true)?;
-        let mut bytes = [0; 4];
-        getrandom::fill(&mut bytes).map_err(|_| io::ErrorKind::Other)?;
-        let code = format!("{:08}", u32::from_be_bytes(bytes) % 100_000_000);
-        let pass = code.clone();
         let (send, result) = mpsc::channel();
         let (cancel, stop) = mpsc::channel();
         std::thread::spawn(move || {
             let expires = Instant::now() + Duration::from_secs(120);
-            let _ = send.send(receive(listener, pass, epoch, expires, stop));
+            let _ = send.send(receive(listener, auth, epoch, expires, stop));
             ctx.request_repaint();
         });
-        Ok(Self { epoch, ip, code, result, _cancel: cancel })
+        Ok(Self { epoch, mode, ip, code, result, _cancel: cancel })
     }
 }
 
-fn receive(listener: TcpListener, pass: String, epoch: usize, expires: Instant, stop: Receiver<()>) -> io::Result<(Export, Link)> {
+fn receive(listener: TcpListener, auth: Auth, epoch: usize, expires: Instant, stop: Receiver<()>) -> io::Result<(Incoming, Link)> {
     let check = || -> io::Result<()> {
         if epoch != IMPORT_EPOCH.load(Ordering::Relaxed) || !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
             return Err(io::ErrorKind::Interrupted.into());
@@ -266,11 +388,7 @@ fn receive(listener: TcpListener, pass: String, epoch: usize, expires: Instant, 
     let interrupt = socket.try_clone()?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = Link::pair(socket, Role::Phone, &pass).and_then(|mut link| {
-            let list = serde_json::from_slice(&link.receive(usize::MAX)?)?;
-            Ok((list, link))
-        });
-        let _ = tx.send(result);
+        let _ = tx.send(auth.accept(socket));
     });
     loop {
         let result = rx.recv_timeout(tick);
@@ -300,7 +418,7 @@ mod tests {
             let epoch = IMPORT_EPOCH.load(Ordering::Relaxed);
             let (cancel, stop) = mpsc::channel();
             let worker = std::thread::spawn(move || {
-                receive(listener, String::new(), epoch, Instant::now() + Duration::from_secs(3), stop)
+                receive(listener, Auth::Once(String::new()), epoch, Instant::now() + Duration::from_secs(3), stop)
             });
             if background { cancel_import(); } else { drop(cancel); }
             assert_eq!(worker.join().unwrap().err().unwrap().kind(), io::ErrorKind::Interrupted);
@@ -316,14 +434,71 @@ mod tests {
         let list = Export { name: "My list".into(), tracks: vec![song.clone(), song] };
         let favorite = songs(&list).items.remove(0);
         library.toggle(favorite.clone()).unwrap();
-        library.import(list.clone()).unwrap();
-        library.import(list.clone()).unwrap();
+        for _ in 0..2 {
+            library.import(Incoming::snapshot(list.clone()), &|_, _, _| panic!("one-time import touched the key store")).unwrap();
+        }
         let mut library = Library::open(Some(dir.clone()));
         assert!(library.saved(&favorite));
-        assert_eq!(library.lists(), &[list]);
+        assert_eq!(library.lists().len(), 1);
+        assert_eq!(library.lists()[0].list(), &list);
+        assert!(!library.paired());
         library.remove(0).unwrap();
         library.toggle(favorite.clone()).unwrap();
         assert!(!library.saved(&favorite));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn paired_lists_survive_restart_and_update_only_the_matching_source() {
+        let dir = std::env::temp_dir().join(format!("groova-pair-test-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let key = Key([31; 32]);
+        let source = key.source("LM");
+        let song = Song { id: "mZdfvOuRvFc".into(), title: "A".into(), artist: "B".into() };
+        let list = Export { name: "My list".into(), tracks: vec![song.clone(), song] };
+        let vault = std::sync::Mutex::new(None);
+        let platform = move |action: &str, op: &str, value: &str| {
+            assert_eq!(action, "pairing");
+            let mut vault = vault.lock().unwrap();
+            match op {
+                "save" => *vault = Some(value.to_owned()),
+                "get" => return Ok(vault.clone()),
+                "forget" => *vault = None,
+                _ => panic!(),
+            }
+            Ok(Some("ok".to_owned()))
+        };
+        let pair = || Incoming { list: list.clone(), source: Some(source), key: Some(key.clone()) };
+        // A locked key store or failure to persist the list must not leave
+        // a usable pairing, even when the key itself had already been saved.
+        assert_eq!(library.import(pair(), &|_, _, _| Ok(None)).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(!library.paired() && library.lists().is_empty());
+        let mut unwritable = Library::open(None);
+        assert!(unwritable.import(pair(), &platform).is_err());
+        assert!(platform("pairing", "get", "").unwrap().is_none());
+        assert!(!unwritable.paired() && unwritable.lists().is_empty());
+        assert_eq!(library.import(pair(), &platform).unwrap(), 0);
+        let json = std::fs::read_to_string(dir.join("library.json")).unwrap();
+        assert!(!json.contains(&STANDARD.encode(key.0)));
+        let mut library = Library::open(Some(dir.clone()));
+        assert!(library.paired());
+        assert_eq!(library.import(Incoming::snapshot(list.clone()), &platform).unwrap(), 0);
+        let mut changed = list.clone();
+        changed.name = "Renamed".into();
+        changed.tracks.pop();
+        let update = || Incoming { list: changed.clone(), source: Some(source), key: None };
+        assert_eq!(library.import(update(), &platform).unwrap(), 1);
+        let mut library = Library::open(Some(dir.clone()));
+        assert_eq!(library.lists().len(), 2);
+        assert_eq!(library.lists()[0].list(), &list);
+        assert_eq!(library.lists()[1].list(), &changed);
+        library.forget(&platform).unwrap();
+        assert!(platform("pairing", "get", "").unwrap().is_none());
+        let mut library = Library::open(Some(dir.clone()));
+        assert!(!library.paired());
+        assert!(library.import(update(), &platform).is_err());
+        assert_eq!(library.lists().len(), 2);
+        assert!(library.lists().iter().all(|saved| saved.source().is_none()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -391,7 +566,9 @@ mod tests {
     fn rejects_imports_that_are_not_video_ids_and_rolls_back_failed_writes() {
         let mut library = Library::open(None);
         let song = Song { id: "https://bad".into(), title: "A".into(), artist: "B".into() };
-        assert!(library.import(Export { name: "A".into(), tracks: vec![song] }).is_err());
+        let list = Export { name: "A".into(), tracks: vec![song] };
+        let error = library.import(Incoming::snapshot(list), &|_, _, _| unreachable!()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(library.lists().is_empty());
         assert!(library.toggle(Item::default()).is_err());
         assert!(!library.saved(&Item::default()));

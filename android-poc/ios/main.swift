@@ -146,7 +146,9 @@ public func groovaCommand(_ action: UnsafePointer<CChar>, _ value: UnsafePointer
                           _ extra: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UInt8>,
                           _ capacity: Int32) -> Int32 {
     let perform = {
-        Host.shared.command(String(cString: action), String(cString: value), String(cString: extra))
+        let name = String(cString: action)
+        if name == "pairing" { return Pairing.command(String(cString: value), String(cString: extra)) }
+        return Host.shared.command(name, String(cString: value), String(cString: extra))
     }
     guard let result = Thread.isMainThread ? perform() : DispatchQueue.main.sync(execute: perform) else { return 0 }
     let bytes = Array(result.utf8)

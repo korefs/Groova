@@ -41,6 +41,7 @@ public final class GroovaActivity extends NativeActivity {
     public String command(String action, String value, String extra) {
         switch (action) {
             case "insets": return safeArea;
+            case "pairing": return Pairing.command(this, value, extra);
             case "advertise": runOnUiThread(() -> advertise(value)); break;
             case "background": runOnUiThread(() -> moveTaskToBack(true)); break;
             case "query": return query.getAndSet(null);

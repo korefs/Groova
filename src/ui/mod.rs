@@ -324,7 +324,7 @@ pub enum Action {
     /// Download an album or playlist (fetched whole when the songs are `None`), or a
     /// selection (no target), by its name.
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
-    SendToPhone(String, Vec<Track>),
+    SendToPhone { id: String, name: String, tracks: Vec<Track> },
     /// Save a playlist's songs to a file, picked in the Save dialog first.
     ExportPlaylist { id: String, title: String, format: crate::playlist_export::Format },
     /// Take a song's file out of the downloads folder.
@@ -528,6 +528,7 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     phone: Option<phone::Transfer>,
+    paired_phone: Option<phone::Paired>,
     remote_enabled: bool,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
@@ -1309,6 +1310,7 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let mut app = Self {
+            paired_phone: phone::Paired::load(backend.data_dir()),
             backend,
             audio,
             ch,

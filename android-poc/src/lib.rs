@@ -221,7 +221,7 @@ impl App {
 
     fn open_list(&mut self, list: List) {
         let (id, section) = match list {
-            List::Imported(i) => (format!("import:{i}"), library::songs(&self.library.lists()[i])),
+            List::Imported(i) => (format!("import:{i}"), library::songs(self.library.lists()[i].list())),
             List::Personal(i) => (format!("playlist:{i}"), self.library.playlists()[i].clone()),
         };
         let item = Item { kind: Kind::Playlist, id, title: section.title, ..Default::default() };
@@ -289,12 +289,13 @@ impl App {
             self.notify(tr!("mobile-import-failed", self));
             return;
         };
-        let index = self.library.lists().iter().position(|l| *l == list).unwrap_or_default();
-        if self.library.import(list).is_ok() {
-            std::thread::spawn(move || { let _ = link.send(b"ok"); });
-            self.open_list(List::Imported(index));
-        } else {
-            self.notify(tr!("mobile-save-failed", self));
+        match self.library.import(list, &*self.platform) {
+            Ok(index) => {
+                std::thread::spawn(move || { let _ = link.send(b"ok"); });
+                self.open_list(List::Imported(index));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self.notify(tr!("mobile-pair-failed", self)),
+            Err(_) => self.notify(tr!("mobile-save-failed", self)),
         }
     }
 

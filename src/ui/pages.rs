@@ -1725,7 +1725,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             }
                         }
                         if o.complete && !tracks.is_empty() && !c.is_show() && widgets::menu_plain(ui, tr!("phone-send")) {
-                            acts.push(Action::SendToPhone(c.title.clone(), tracks.clone()));
+                            acts.push(Action::SendToPhone { id: id.to_owned(), name: c.title.clone(), tracks: tracks.clone() });
                         }
                         if !is_album && !c.is_show() {
                             widgets::menu_submenu(ui, None, tr!("ui-export-playlist"), |ui| {
@@ -2250,7 +2250,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     }
                     select_pill(ui, &mut app.selection, &app.page);
                     if o.complete && pill(ui, tr!("phone-send"), None, false).clicked() {
-                        app.actions.push(Action::SendToPhone(tab.label().to_owned(), liked.clone()));
+                        app.actions.push(Action::SendToPhone { id: id.to_owned(), name: tab.label().to_owned(), tracks: liked.clone() });
                     }
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 });
@@ -2977,6 +2977,15 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    if app.paired_phone.is_some() {
+        settings_section(ui, tr!("phone-send"), None, None, |ui| {
+            setting_row(ui, tr!("phone-paired"), Some(tr!("phone-forget-help")), |ui| {
+                if pill(ui, tr!("phone-forget"), None, false).clicked() {
+                    super::phone::forget(app);
+                }
+            });
+        });
+    }
     if busy && !filtering() {
         ui.add_space(6.0);
         widgets::note(ui, tr!("settings-sign-in-finish"), theme::regular(12.5), theme::text_dim());

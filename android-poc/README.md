@@ -18,7 +18,15 @@ Groova Mobile is experimental. Android and iOS share a Rust app, catalog, playba
 3. On the computer, open a fully loaded playlist or album and choose **Send to phone** from its menu. You can also send your liked or saved songs from Library.
 4. Enter the eight-digit code on your own computer and choose **Send to phone**. If discovery is blocked or multiple phones are waiting, enter the phone's displayed IPv4 address as well. If a connection failed or the code expired, start a new import.
 
-Only the selected list's name, song titles, artists, and video IDs are copied. The phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use × next to an imported list to remove it. The computer can disconnect after the transfer. See [protocol and limits](android/README.md#local-transfers).
+With **Send once**, the phone saves a snapshot, not an account session. Repeating an identical import does not duplicate it. An edited list imports as a separate snapshot. Use × next to an imported list to remove it. The computer can disconnect after the transfer.
+
+### Update a list without another code
+
+1. Instead of a one-time import, choose **Library → Pair this PC** on the phone and **Send to phone → Pair and send** on the computer. Enter the phone’s eight-digit code on the computer and send your first list. Both ends must choose pairing.
+2. Next time, open **Library → Receive update** on the phone. On the same computer, choose **Send to phone → Update paired phone** on the list you want to send. No code is needed. A new list is added, or the matching copy is updated in place, including its name, order, repeats and removals. Personal playlists and one-time imports are separate.
+3. To stop updates, use **Home → Settings → Forget PC** on the phone or **Settings → Account → Forget phone** on the computer. Imported songs stay on the phone. Forget on both devices before pairing again, including if the last confirmation was lost.
+
+A phone remembers one PC and a desktop profile remembers one phone for the original sign-in and channel (or guest profile). This isn't Google sign-in or automatic background sync. The phone accepts a single connection for up to two minutes while that screen is open. Only selected list metadata is shared, never account credentials or audio. See [protocol and limits](android/README.md#local-transfers).
 
 ## Bring a playlist file
 

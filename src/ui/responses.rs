@@ -1277,6 +1277,7 @@ impl App {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
         self.phone = None;
+        self.paired_phone = super::phone::Paired::load(self.backend.data_dir());
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;

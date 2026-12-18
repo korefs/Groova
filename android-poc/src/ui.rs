@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::covers::Covers;
+use crate::library::Mode;
 use crate::player::{Repeat, State};
 use crate::resolve::ResolveError;
 use crate::{App, Catalog, Document, Import, Item, Kind, Library, List, Request, Tab, Visitor, egui, list_file, visitor};
@@ -416,10 +417,16 @@ impl App {
 
     fn library(&mut self, ui: &mut Ui) -> Option<Action> {
         if let Some(import) = &self.import {
-            ui.label(tr!("mobile-pair", self));
+            ui.label(match import.mode {
+                Mode::Once => tr!("mobile-pair", self),
+                Mode::Pair => tr!("mobile-pair-help", self),
+                Mode::Update => tr!("mobile-sync-help", self),
+            });
             ui.add_space(12.);
-            ui.label(RichText::new(tr!("phone-code", self)).color(DIM));
-            ui.label(RichText::new(&import.code).monospace().size(32.).color(accent(ui)));
+            if import.mode != Mode::Update {
+                ui.label(RichText::new(tr!("phone-code", self)).color(DIM));
+                ui.label(RichText::new(&import.code).monospace().size(32.).color(accent(ui)));
+            }
             ui.label(tr!("mobile-expiry", self));
             ui.add_space(12.);
             ui.label(RichText::new(tr!("mobile-manual", self)).color(DIM));
@@ -428,10 +435,14 @@ impl App {
             return None;
         }
         ui.label(RichText::new(tr!("mobile-library-help", self)).color(DIM));
-        let mut import_pc = false;
+        let mut import_pc = None;
         ui.horizontal_wrapped(|ui| {
             if self.picking.is_some() || self.reading.is_some() { ui.spinner(); return; }
-            import_pc = pill(ui, tr!("mobile-import", self), true);
+            let paired = self.library.paired();
+            if pill(ui, tr!("mobile-import", self), !paired) { import_pc = Some(Mode::Once); }
+            if paired {
+                if pill(ui, tr!("mobile-sync", self), true) { import_pc = Some(Mode::Update); }
+            } else if pill(ui, tr!("mobile-pair-pc", self), false) { import_pc = Some(Mode::Pair); }
             if pill(ui, tr!("mobile-file", self), false) {
                 if (self.platform)("pick", "audio", "").is_ok() { self.picking = Some(Document::Audio); }
                 else { self.notify(tr!("mobile-file-failed", self)); }
@@ -442,15 +453,17 @@ impl App {
             }
         });
         ui.label(RichText::new(tr!("mobile-list-help", self)).color(DIM));
-        if import_pc {
-            match Import::start(ui.ctx().clone()) {
+        if let Some(mode) = import_pc {
+            match Import::start(ui.ctx().clone(), mode, &self.library, &*self.platform) {
                 Ok(import) => {
                     let _ = (self.platform)("advertise", &crate::phone_link::PORT.to_string(), "");
                     self.import = Some(import);
                     self.remove = None;
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self.notify(tr!("mobile-pair-failed", self)),
                 Err(_) => self.notify(tr!("mobile-import-failed", self)),
             }
+            return None;
         }
         if !self.library.offline().is_empty() {
             heading(ui, &tr!("mobile-offline", self));
@@ -493,7 +506,7 @@ impl App {
                 }
                 List::Imported(i) => {
                     if i == 0 { heading(ui, &tr!("mobile-pc", self)); }
-                    &self.library.lists()[i].name
+                    &self.library.lists()[i].list().name
                 }
             };
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
@@ -561,6 +574,14 @@ impl App {
         });
         heading(ui, &tr!("nav-history", self));
         self.history_controls(ui);
+        if self.library.paired() {
+            heading(ui, &tr!("mobile-paired", self));
+            ui.label(RichText::new(tr!("mobile-forget-help", self)).color(DIM));
+            if pill(ui, tr!("mobile-forget", self), false) {
+                if self.library.forget(&*self.platform).is_ok() { self.notify(tr!("mobile-forgotten", self)); }
+                else { self.notify(tr!("mobile-save-failed", self)); }
+            }
+        }
     }
 
     fn lyrics(&mut self, ui: &mut Ui) {
@@ -723,7 +744,10 @@ impl App {
                 if (self.collection.is_some() || self.import.is_some() || self.settings) && icon(ui, '\u{e06e}', TEXT) { self.navigate(self.tab); }
                 let title = if self.settings { tr!("settings-title", self) }
                     else if let Some(c) = &self.collection { c.item.title.clone() }
-                    else if self.import.is_some() { tr!("mobile-import", self) }
+                    else if let Some(import) = &self.import { match import.mode {
+                        Mode::Once => tr!("mobile-import", self), Mode::Pair => tr!("mobile-pair-pc", self),
+                        Mode::Update => tr!("mobile-sync", self),
+                    }}
                     else { match self.tab {
                         Tab::Home => "Groova".to_owned(), Tab::Search => tr!("settings-search", self),
                         Tab::Library => tr!("nav-library", self), Tab::Queue => tr!("ui-queue", self),
