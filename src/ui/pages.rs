@@ -2696,7 +2696,7 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if cfg!(target_os = "linux") && super::titlebar::Choice::load(dir).own_here() != super::titlebar::custom() && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none() {
         why.push(tr!("settings-title-bar-restart-desc"));
     }
-    if app.wgpu_renderer != (renderer::active() == Renderer::Wgpu) {
+    if !renderer::active().is_software() && app.wgpu_renderer != (renderer::active() == Renderer::Wgpu) {
         why.push(tr!("settings-renderer-restart-desc"));
     }
     #[cfg(windows)]
@@ -4303,7 +4303,11 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
         }
         let api = crate::renderer::api_name();
         let title = tr!("settings-draw-with", api = api);
-        let desc = tr!("extra-renderer-desc", api = api);
+        let desc = if crate::renderer::active().is_software() {
+            tr!("extra-renderer-software").to_owned()
+        } else {
+            tr!("extra-renderer-desc", api = api)
+        };
         setting_row(ui, &title, Some(&desc), |ui| {
             if toggle(ui, &mut app.wgpu_renderer, &title).changed() {
                 use crate::renderer::Renderer;
