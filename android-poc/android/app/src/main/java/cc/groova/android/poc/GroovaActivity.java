@@ -25,6 +25,8 @@ public final class GroovaActivity extends NativeActivity {
     private volatile String safeArea;
     private NsdManager.RegistrationListener registration;
     private boolean visible;
+    private String submitLabel;
+    private String cancelLabel;
 
     // NativeActivity stops drawing when hidden. Neither imports nor media
     // controls can depend on the next UI frame.
@@ -48,6 +50,10 @@ public final class GroovaActivity extends NativeActivity {
             case "query": return query.getAndSet(null);
             case "pick": runOnUiThread(() -> documents.pick(this, value.equals("playlist"))); break;
             case "picked": return documents.take();
+            case "labels": runOnUiThread(() -> {
+                submitLabel = value;
+                cancelLabel = extra;
+            }); break;
             case "name":
             case "search": runOnUiThread(() -> prompt(value, extra, action.equals("name"))); break;
             case "stop": case "metadata": case "play": case "state":
@@ -107,8 +113,8 @@ public final class GroovaActivity extends NativeActivity {
         input.setImeOptions(submit);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(input)
-                .setPositiveButton(saving ? android.R.string.ok : android.R.string.search_go, (d, which) -> query.set(input.getText().toString()))
-                .setNegativeButton(android.R.string.cancel, (d, which) -> query.set(""))
+                .setPositiveButton(submitLabel, (d, which) -> query.set(input.getText().toString()))
+                .setNegativeButton(cancelLabel, (d, which) -> query.set(""))
                 .setOnCancelListener(d -> query.set(""))
                 .create();
         input.setOnEditorActionListener((view, action, event) -> {

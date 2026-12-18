@@ -365,7 +365,6 @@ impl App {
         symbol(ui, rect.left_center() + vec2(23., 0.), SEARCH, 20., accent(ui));
         line(ui, rect.min + vec2(44., 14.), rect.width() - 56., if value.is_empty() { hint } else { value }, 14., TEXT);
         if response.clicked() && self.editing.is_none() {
-            #[cfg(target_os = "ios")]
             let _ = (self.platform)("labels", &tr!("settings-search", self), &tr!("ui-cancel", self));
             if (self.platform)("search", value, hint).is_ok() {
                 self.editing = Some(collection.map_or(Edit::Search, |c| Edit::Find(c.item.id.clone())));
@@ -677,7 +676,7 @@ impl App {
     fn name_playlist(&mut self, ui: &Ui, tracks: Arc<Vec<Item>>) {
         if self.editing.is_some() { return; }
         if tracks.len() > 20000 { self.notify(tr!("mobile-queue-limit", self)); return; }
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let _ = (self.platform)("labels", &tr!("settings-save", self), &tr!("ui-cancel", self));
         if (self.platform)("name", "", &tr!("dialog-playlist-name", self)).is_ok() {
             self.editing = Some(Edit::Name(tracks));
