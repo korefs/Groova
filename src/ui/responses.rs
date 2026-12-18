@@ -51,6 +51,7 @@ impl App {
                         self.play_current();
                     } else {
                         self.auto_advance();
+                        self.park_if_stopped(generation);
                         // The last song ran out: radio's next songs carry on when they come.
                         self.ended = self.queue.at_end() && !self.buffering;
                         if self.ended {
@@ -1290,6 +1291,7 @@ impl App {
             // Skipping can't help when the account is the problem: the rest of
             // an album like this needs it too. Stop on the song instead.
             if let Some(block) = account_block(&msg, self.logged_in) {
+                self.park_if_stopped(generation);
                 self.skip_streak = 0;
                 self.toast(match block {
                     AccountBlock::Premium => crate::tr!("status-play-premium", title = title.as_str()),
@@ -1310,6 +1312,7 @@ impl App {
                 self.ended = !has_next;
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
+            self.park_if_stopped(generation);
         }
     }
 
