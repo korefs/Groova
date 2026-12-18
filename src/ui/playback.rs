@@ -505,13 +505,27 @@ impl App {
     /// starts it as a new play.
     fn hold_at_start(&mut self, track: &Track) {
         self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
-        self.audio.status.position_ms.store(0, Ordering::Relaxed);
-        self.resume_at = Some(Duration::ZERO);
-        self.resume_counts = true;
+        self.park_at_start();
         self.request_art();
         self.show_in_media(track);
         self.want_lyrics(track.clone());
         self.request_heatmap();
+    }
+
+    /// The player released this song. Play must load it again, and a seek first
+    /// moves the point to load from, just as for a restored session.
+    fn park_at_start(&mut self) {
+        self.audio.status.position_ms.store(0, Ordering::Relaxed);
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+    }
+
+    /// An automatic advance may find only hidden songs. Leave a new play
+    /// (even one still buffering) and playback controlled by a host alone.
+    pub(super) fn park_if_stopped(&mut self, finished: u64) {
+        if should_park(finished, self.generation, self.jam.guest(), self.buffering) && self.current().is_some() {
+            self.park_at_start();
+        }
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -1044,6 +1058,7 @@ impl App {
     fn stop_untracked_gapless(&mut self) {
         self.stop_pending_audio();
         if !self.jam.guest() {
+            self.park_if_stopped(self.generation);
             self.ended = self.queue.at_end();
             if self.ended {
                 self.top_up();
@@ -1354,8 +1369,7 @@ impl App {
             self.note_where_left();
             self.left_from = None;
             self.stop_pending_audio();
-            self.resume_at = Some(Duration::ZERO);
-            self.resume_counts = true;
+            self.park_at_start();
             self.ended = true;
             self.top_up();
         }
@@ -1460,10 +1474,25 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
+fn should_park(finished: u64, current: u64, guest: bool, buffering: bool) -> bool {
+    finished == current && !guest && !buffering
+}
+
 #[cfg(test)]
 mod tests {
     use super::{as_song_version, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    #[test]
+    fn only_a_stopped_local_play_can_wait_at_zero() {
+        use super::should_park;
+        assert!(should_park(7, 7, false, false));
+        // A successor, a repeat and a gapless handoff all get a new generation.
+        assert!(!should_park(7, 8, false, false));
+        assert!(!should_park(7, 8, false, true));
+        assert!(!should_park(7, 7, false, true));
+        assert!(!should_park(7, 7, true, false));
+    }
 
     #[test]
     fn stream_details_hide_on_cast_airplay_and_for_a_jam_guest() {
