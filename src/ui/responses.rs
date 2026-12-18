@@ -1276,6 +1276,7 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
+        self.phone = None;
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;

@@ -1724,6 +1724,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
                             }
                         }
+                        if o.complete && !tracks.is_empty() && !c.is_show() && widgets::menu_plain(ui, tr!("phone-send")) {
+                            acts.push(Action::SendToPhone(c.title.clone(), tracks.clone()));
+                        }
                         if !is_album && !c.is_show() {
                             widgets::menu_submenu(ui, None, tr!("ui-export-playlist"), |ui| {
                                 widgets::menu_body(ui, 170.0);
@@ -2246,6 +2249,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(liked.clone()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
+                    if o.complete && pill(ui, tr!("phone-send"), None, false).clicked() {
+                        app.actions.push(Action::SendToPhone(tab.label().to_owned(), liked.clone()));
+                    }
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 });
                 ui.add_space(10.0);

@@ -6,14 +6,15 @@
 use base64::Engine;
 use serde_json::{json, Value};
 use std::{fmt, time::Duration};
-
-const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+use crate::visitor::{Visitor, UA};
 const VERSION: &str = "1.02";
 
 /// Errors intentionally contain no request or stream URLs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveError {
     InvalidVideoId,
+    Guest,
+    Login,
     RequestFailed,
     InvalidResponse,
     Unplayable,
@@ -24,6 +25,8 @@ impl fmt::Display for ResolveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidVideoId => "Invalid video ID",
+            Self::Guest => "No guest session",
+            Self::Login => "Sign-in required",
             Self::RequestFailed => "Audio request failed",
             Self::InvalidResponse => "Invalid player response",
             Self::Unplayable => "Video is not playable",
@@ -34,40 +37,38 @@ impl fmt::Display for ResolveError {
 
 impl std::error::Error for ResolveError {}
 
-/// Resolve an 11-character video ID to a short-lived direct AAC URL.
-/// This blocks for up to eight seconds and must not run on the UI thread.
-pub fn resolve_audio(video_id: &str) -> Result<String, ResolveError> {
-    if !valid_video_id(video_id) {
-        return Err(ResolveError::InvalidVideoId);
+/// Resolve a short-lived HTTPS AAC stream. Never pass an arbitrary URL to Android.
+pub fn resolve_audio(api: &Visitor, video_id: &str) -> Result<String, ResolveError> {
+    if !valid_video_id(video_id) { return Err(ResolveError::InvalidVideoId); }
+    for refresh in [false, true] {
+        let visitor = api.id(refresh).map_err(|_| ResolveError::Guest)?;
+        let body = json!({
+            "context": {"client": {
+                "clientName": "VISIONOS", "clientVersion": VERSION,
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "userAgent": UA, "osName": "visionOS", "osVersion": "26.5.23O471",
+                "hl": "en", "gl": "US", "visitorData": visitor
+            }},
+            "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true
+        });
+        let response = api.http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("X-YouTube-Client-Name", "101").header("X-YouTube-Client-Version", VERSION)
+            .header("X-Goog-Visitor-Id", &visitor).header("Origin", "https://www.youtube.com")
+            .timeout(Duration::from_secs(10)).json(&body).send().map_err(|_| ResolveError::RequestFailed)?;
+        if !refresh && matches!(response.status().as_u16(), 400 | 403) { continue; }
+        let response = response.error_for_status().map_err(|_| ResolveError::RequestFailed)?;
+        let player: Value = response.json().map_err(|_| ResolveError::InvalidResponse)?;
+        let url = pick_aac(&player)?;
+        let parsed = reqwest::Url::parse(&url).map_err(|_| ResolveError::InvalidResponse)?;
+        if parsed.scheme() != "https" || !parsed.host_str().is_some_and(|host| host.ends_with(".googlevideo.com")) {
+            return Err(ResolveError::InvalidResponse);
+        }
+        return Ok(url);
     }
-    let body = json!({
-        "context": {"client": {
-            "clientName": "VISIONOS", "clientVersion": VERSION,
-            "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-            "userAgent": UA, "osName": "visionOS", "osVersion": "26.5.23O471",
-            "hl": "en", "gl": "US", "visitorData": ""
-        }},
-        "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true
-    });
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|_| ResolveError::RequestFailed)?;
-    let response = client
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("User-Agent", UA)
-        .header("X-YouTube-Client-Name", "101")
-        .header("X-YouTube-Client-Version", VERSION)
-        .header("Origin", "https://www.youtube.com")
-        .json(&body)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| ResolveError::RequestFailed)?;
-    let player: Value = response.json().map_err(|_| ResolveError::InvalidResponse)?;
-    pick_aac(&player)
+    Err(ResolveError::RequestFailed)
 }
 
-fn valid_video_id(id: &str) -> bool {
+pub fn valid_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
@@ -81,6 +82,7 @@ fn original(xtags: &str) -> bool {
 fn pick_aac(player: &Value) -> Result<String, ResolveError> {
     match player["playabilityStatus"]["status"].as_str() {
         Some("OK") => {}
+        Some("LOGIN_REQUIRED") => return Err(ResolveError::Login),
         Some(_) => return Err(ResolveError::Unplayable),
         None => return Err(ResolveError::InvalidResponse),
     }
@@ -109,7 +111,7 @@ mod tests {
         assert!(valid_video_id("seTbuUPzwFw"));
         assert!(valid_video_id("Abc_123-xyz"));
         for id in ["", "short", "seTbuUPzwFw/", "seTbuUPzwF!", "éééééa"] {
-            assert_eq!(resolve_audio(id), Err(ResolveError::InvalidVideoId));
+            assert_eq!(resolve_audio(&Visitor::new(), id), Err(ResolveError::InvalidVideoId));
         }
     }
 
@@ -129,7 +131,7 @@ mod tests {
         let response = |formats| json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": formats}});
         assert_eq!(pick_aac(&response(json!([{"itag": 140, "signatureCipher": "cipher"}, {"itag": 139, "url": "fallback"}]))).unwrap(), "fallback");
         assert_eq!(pick_aac(&response(json!([{"itag": 251, "url": "opus"}]))), Err(ResolveError::NoAudio));
-        assert_eq!(pick_aac(&json!({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "private"}})), Err(ResolveError::Unplayable));
+        assert_eq!(pick_aac(&json!({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "private"}})), Err(ResolveError::Login));
         assert_eq!(pick_aac(&json!({})), Err(ResolveError::InvalidResponse));
     }
 }

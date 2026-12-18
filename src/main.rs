@@ -52,6 +52,7 @@ mod occluded;
 mod open;
 mod opus;
 mod playlist_export;
+mod phone_link;
 mod preset;
 mod recognize;
 mod remote;

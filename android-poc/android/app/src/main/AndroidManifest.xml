@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Groova" android:allowBackup="false" android:hasCode="true">
+    <application android:label="Groova" android:icon="@drawable/groova" android:allowBackup="false" android:usesCleartextTraffic="false" android:hasCode="true">
         <activity android:name=".GroovaActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density">
             <meta-data android:name="android.app.lib_name" android:value="groova_android_poc" />
             <intent-filter>

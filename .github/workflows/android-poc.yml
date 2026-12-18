@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'android-poc/**'
+      - 'src/phone_link.rs'
+      - 'assets/fonts/**'
       - 'locales/**'
       - '.github/workflows/android-poc.yml'
   workflow_dispatch:
@@ -40,6 +42,8 @@ jobs:
       - name: Build native library
         working-directory: android-poc
         env:
+          # Keep the APK debuggable without packaging Rust debug info for every dependency.
+          CARGO_PROFILE_DEV_DEBUG: '0'
           ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
         run: |

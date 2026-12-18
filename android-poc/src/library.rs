@@ -1,323 +1,222 @@
-//! Blocking access to the official YouTube Data API. Call from a worker thread.
-//! OAuth acquisition and refresh are the caller's responsibility.
+//! Local bookmarks and one-shot playlist imports. No account session on disk.
+use std::io;
+use std::net::{IpAddr, Shutdown, TcpListener, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
-use crate::search::Track;
-use serde_json::Value;
-use std::{fmt, io::Read, time::Duration};
+use crate::phone_link::{Export, Link, PORT, Role};
+use crate::resolve::valid_video_id;
+use crate::search::{Item, Kind, Section};
+use serde::{Deserialize, Serialize};
 
-const API: &str = "https://www.googleapis.com/youtube/v3";
-const MAX_BODY: u64 = 2 * 1024 * 1024;
-const MAX_TOKEN: usize = 4096;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Playlist {
-    pub id: String,
-    pub title: String,
+#[derive(Default, Serialize, Deserialize)]
+struct Data {
+    saved: Vec<Item>,
+    imports: Vec<Export>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next_page_token: Option<String>,
+pub struct Library {
+    data: Data,
+    file: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LibraryError {
-    InvalidInput,
-    RequestFailed,
-    Unauthorized,
-    Forbidden,
-    InvalidResponse,
-}
-
-impl fmt::Display for LibraryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidInput => "Invalid library request",
-            Self::RequestFailed => "Library request failed",
-            Self::Unauthorized => "Library authorization expired or invalid",
-            Self::Forbidden => "Library access denied",
-            Self::InvalidResponse => "Invalid library response",
-        })
-    }
-}
-impl std::error::Error for LibraryError {}
-
-pub struct LibraryClient {
-    client: reqwest::blocking::Client,
-}
-
-impl LibraryClient {
-    pub fn new() -> Result<Self, LibraryError> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| LibraryError::RequestFailed)?;
-        Ok(Self { client })
+impl Library {
+    pub fn open(dir: Option<PathBuf>) -> Self {
+        let file = dir.map(|path| path.join("library.json"));
+        let data = file.as_ref().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        Self { data, file }
     }
 
-    /// One page of playlists created by the authenticated user. `page_size` is 1..=50.
-    pub fn playlists(
-        &self,
-        access_token: &str,
-        page_token: Option<&str>,
-        page_size: u8,
-    ) -> Result<Page<Playlist>, LibraryError> {
-        let value = self.get("playlists", access_token, page_token, page_size, None)?;
-        parse_playlists(&value)
+    fn save(&self) -> io::Result<()> {
+        let path = self.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let temp = path.with_extension("tmp");
+        std::fs::create_dir_all(path.parent().ok_or(io::ErrorKind::NotFound)?)?;
+        std::fs::write(&temp, serde_json::to_vec(&self.data)?)?;
+        std::fs::rename(temp, path)
     }
 
-    /// One page of videos from a playlist; inaccessible or malformed items are skipped.
-    pub fn playlist_items(
-        &self,
-        access_token: &str,
-        playlist_id: &str,
-        page_token: Option<&str>,
-        page_size: u8,
-    ) -> Result<Page<Track>, LibraryError> {
-        if !valid_id(playlist_id, 256) {
-            return Err(LibraryError::InvalidInput);
-        }
-        let value = self.get(
-            "playlistItems",
-            access_token,
-            page_token,
-            page_size,
-            Some(playlist_id),
-        )?;
-        parse_tracks(&value)
+    pub fn saved(&self, item: &Item) -> bool {
+        self.data.saved.iter().any(|i| i.id == item.id && i.kind == item.kind)
     }
 
-    fn get(
-        &self,
-        endpoint: &str,
-        access_token: &str,
-        page_token: Option<&str>,
-        page_size: u8,
-        playlist_id: Option<&str>,
-    ) -> Result<Value, LibraryError> {
-        if !valid_bearer(access_token)
-            || !(1..=50).contains(&page_size)
-            || page_token.is_some_and(|s| !valid_page_token(s))
-        {
-            return Err(LibraryError::InvalidInput);
-        }
-        let size = page_size.to_string();
-        let mut query = vec![("part", "snippet"), ("maxResults", size.as_str())];
-        if let Some(id) = playlist_id {
-            query.push(("playlistId", id));
+    pub fn toggle(&mut self, item: Item) -> io::Result<()> {
+        if let Some(index) = self.data.saved.iter().position(|i| i.id == item.id && i.kind == item.kind) {
+            let removed = self.data.saved.remove(index);
+            self.save().inspect_err(|_| self.data.saved.insert(index, removed))
         } else {
-            query.push(("mine", "true"));
+            self.data.saved.insert(0, item);
+            self.save().inspect_err(|_| { self.data.saved.remove(0); })
         }
-        if let Some(token) = page_token {
-            query.push(("pageToken", token));
+    }
+
+    pub fn section(&self, kind: Kind, title: String) -> Section {
+        Section { title, items: self.data.saved.iter().filter(|i| i.kind == kind).cloned().collect() }
+    }
+
+    pub fn lists(&self) -> &[Export] { &self.data.imports }
+
+    pub fn remove(&mut self, index: usize) -> io::Result<()> {
+        let removed = self.data.imports.remove(index);
+        self.save().inspect_err(|_| self.data.imports.insert(index, removed))
+    }
+
+    pub fn import(&mut self, list: Export) -> io::Result<()> {
+        if list.name.trim().is_empty() || list.name.len() > 1024 || list.tracks.is_empty() || list.tracks.len() > 20000 ||
+            list.tracks.iter().any(|song| !valid_video_id(&song.id) || song.title.is_empty() || song.title.len() + song.artist.len() > 4096) {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        let mut response = self
-            .client
-            .get(format!("{API}/{endpoint}"))
-            .bearer_auth(access_token)
-            .query(&query)
-            .send()
-            .map_err(|_| LibraryError::RequestFailed)?;
-        match response.status().as_u16() {
-            200..=299 => {}
-            401 => return Err(LibraryError::Unauthorized),
-            403 => return Err(LibraryError::Forbidden),
-            _ => return Err(LibraryError::RequestFailed),
-        }
-        let mut body = Vec::new();
-        response
-            .by_ref()
-            .take(MAX_BODY + 1)
-            .read_to_end(&mut body)
-            .map_err(|_| LibraryError::RequestFailed)?;
-        if body.len() as u64 > MAX_BODY {
-            return Err(LibraryError::InvalidResponse);
-        }
-        serde_json::from_slice(&body).map_err(|_| LibraryError::InvalidResponse)
+        if self.data.imports.contains(&list) { return Ok(()); }
+        self.data.imports.insert(0, list);
+        self.save().inspect_err(|_| { self.data.imports.remove(0); })
     }
 }
 
-fn valid_bearer(s: &str) -> bool {
-    if s.is_empty() || s.len() > MAX_TOKEN {
-        return false;
+pub fn songs(list: &Export) -> Section {
+    Section { title: list.name.clone(), items: list.tracks.iter().map(|song| Item {
+        id: song.id.clone(), title: song.title.clone(), subtitle: song.artist.clone(), ..Default::default()
+    }).collect() }
+}
+
+// onStop runs on Android's main thread even when the native UI is suspended.
+// A new import must not revive the listener left behind by an earlier screen.
+static IMPORT_EPOCH: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(any(target_os = "android", test))]
+pub fn cancel_import() {
+    IMPORT_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+pub struct Import {
+    epoch: usize,
+    pub ip: IpAddr,
+    pub code: String,
+    pub result: Receiver<io::Result<(Export, Link)>>,
+    // Dropping the screen closes this channel, terminating the listener.
+    _cancel: mpsc::Sender<()>,
+}
+
+impl Import {
+    pub fn canceled(&self) -> bool { self.epoch != IMPORT_EPOCH.load(Ordering::Relaxed) }
+
+    pub fn start(ctx: eframe::egui::Context) -> io::Result<Self> {
+        let epoch = IMPORT_EPOCH.load(Ordering::Relaxed);
+        // UDP connect selects the outgoing local interface without sending a packet.
+        let route = UdpSocket::bind("0.0.0.0:0")?;
+        route.connect("192.0.2.1:80")?;
+        let ip = route.local_addr()?.ip();
+        if !matches!(ip, IpAddr::V4(ip) if ip.is_private()) { return Err(io::ErrorKind::AddrNotAvailable.into()); }
+        let listener = TcpListener::bind((ip, PORT))?;
+        listener.set_nonblocking(true)?;
+        let mut bytes = [0; 4];
+        getrandom::fill(&mut bytes).map_err(|_| io::ErrorKind::Other)?;
+        let code = format!("{:08}", u32::from_be_bytes(bytes) % 100_000_000);
+        let pass = code.clone();
+        let (send, result) = mpsc::channel();
+        let (cancel, stop) = mpsc::channel();
+        std::thread::spawn(move || {
+            let expires = Instant::now() + Duration::from_secs(120);
+            let _ = send.send(receive(listener, pass, epoch, expires, stop));
+            ctx.request_repaint();
+        });
+        Ok(Self { epoch, ip, code, result, _cancel: cancel })
     }
-    let mut padding = false;
-    for b in s.bytes() {
-        if b == b'=' {
-            padding = true;
-        } else if padding
-            || !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/'))
-        {
-            return false;
+}
+
+fn receive(listener: TcpListener, pass: String, epoch: usize, expires: Instant, stop: Receiver<()>) -> io::Result<(Export, Link)> {
+    let check = || -> io::Result<()> {
+        if epoch != IMPORT_EPOCH.load(Ordering::Relaxed) || !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            return Err(io::ErrorKind::Interrupted.into());
         }
-    }
-    s.bytes().any(|b| b != b'=')
-}
-
-fn valid_id(s: &str, max: usize) -> bool {
-    !s.is_empty()
-        && s.len() <= max
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-fn valid_page_token(s: &str) -> bool {
-    !s.is_empty() && s.len() <= MAX_TOKEN && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
-}
-
-fn page_parts(value: &Value) -> Result<(&Vec<Value>, Option<String>), LibraryError> {
-    let items = value
-        .get("items")
-        .and_then(Value::as_array)
-        .ok_or(LibraryError::InvalidResponse)?;
-    let next = match value.get("nextPageToken") {
-        None => None,
-        Some(Value::String(s)) if valid_page_token(s) => Some(s.clone()),
-        _ => return Err(LibraryError::InvalidResponse),
+        if Instant::now() >= expires { return Err(io::ErrorKind::TimedOut.into()); }
+        Ok(())
     };
-    Ok((items, next))
-}
-
-fn parse_playlists(value: &Value) -> Result<Page<Playlist>, LibraryError> {
-    let (items, next_page_token) = page_parts(value)?;
-    let items = items
-        .iter()
-        .filter_map(|item| {
-            let id = item.get("id")?.as_str()?;
-            let title = item.pointer("/snippet/title")?.as_str()?.trim();
-            if !valid_id(id, 256) || title.is_empty() {
-                return None;
-            }
-            Some(Playlist {
-                id: id.into(),
-                title: title.into(),
-            })
-        })
-        .collect();
-    Ok(Page {
-        items,
-        next_page_token,
-    })
-}
-
-fn parse_tracks(value: &Value) -> Result<Page<Track>, LibraryError> {
-    let (items, next_page_token) = page_parts(value)?;
-    let items = items
-        .iter()
-        .filter_map(|item| {
-            let snippet = item.get("snippet")?;
-            let id = snippet.pointer("/resourceId/videoId")?.as_str()?;
-            let title = snippet.get("title")?.as_str()?.trim();
-            if !valid_id(id, 11)
-                || id.len() != 11
-                || title.is_empty()
-                || matches!(title, "Private video" | "Deleted video")
-            {
-                return None;
-            }
-            let artist = snippet
-                .get("videoOwnerChannelTitle")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim();
-            Some(Track {
-                id: id.into(),
-                title: title.into(),
-                artist: artist.into(),
-            })
-        })
-        .collect();
-    Ok(Page {
-        items,
-        next_page_token,
-    })
+    let tick = Duration::from_millis(100);
+    let (socket, peer) = loop {
+        check()?;
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => { let _ = stop.recv_timeout(tick); }
+            Err(e) => return Err(e),
+        }
+    };
+    drop(listener);
+    if !matches!(peer.ip(), IpAddr::V4(ip) if ip.is_private()) { return Err(io::ErrorKind::PermissionDenied.into()); }
+    socket.set_nonblocking(false)?;
+    // Interrupt blocking reads even when a peer trickles bytes to keep an
+    // individual socket timeout from expiring. Leave the link open for the ACK.
+    let interrupt = socket.try_clone()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = Link::pair(socket, Role::Phone, &pass).and_then(|mut link| {
+            let list = serde_json::from_slice(&link.receive(usize::MAX)?)?;
+            Ok((list, link))
+        });
+        let _ = tx.send(result);
+    });
+    loop {
+        let result = rx.recv_timeout(tick);
+        if let Err(e) = check() {
+            let _ = interrupt.shutdown(Shutdown::Both);
+            return Err(e);
+        }
+        match result {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => return Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::phone_link::Song;
 
     #[test]
-    fn parses_playlist_pages() {
-        let page = parse_playlists(&json!({"nextPageToken":"next+page=", "items":[
-            {"id":"PL_123", "snippet":{"title":" My playlist "}}, {"id":"bad!", "snippet":{"title":"x"}}
-        ]})).unwrap();
-        assert_eq!(
-            page.items,
-            vec![Playlist {
-                id: "PL_123".into(),
-                title: "My playlist".into()
-            }]
-        );
-        assert_eq!(page.next_page_token.as_deref(), Some("next+page="));
-        assert_eq!(
-            parse_playlists(&json!({"items":[]}))
-                .unwrap()
-                .next_page_token,
-            None
-        );
+    fn backgrounding_or_leaving_import_closes_the_listener() {
+        for background in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let epoch = IMPORT_EPOCH.load(Ordering::Relaxed);
+            let (cancel, stop) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                receive(listener, String::new(), epoch, Instant::now() + Duration::from_secs(3), stop)
+            });
+            if background { cancel_import(); } else { drop(cancel); }
+            assert_eq!(worker.join().unwrap().err().unwrap().kind(), io::ErrorKind::Interrupted);
+            TcpListener::bind(addr).unwrap();
+        }
     }
 
     #[test]
-    fn parses_tracks_and_skips_unavailable() {
-        let page = parse_tracks(&json!({"items":[
-            {"snippet":{"title":" Song ","videoOwnerChannelTitle":" Artist ","resourceId":{"videoId":"_l3v7ZyJZUI"}}},
-            {"snippet":{"title":"Private video","resourceId":{"videoId":"seTbuUPzwFw"}}},
-            {"snippet":{"title":"bad","resourceId":{"videoId":"short"}}},
-            {"snippet":{"title":"Other","resourceId":{"videoId":"seTbuUPzwFw"}}}
-        ]})).unwrap();
-        assert_eq!(
-            page.items,
-            vec![
-                Track {
-                    id: "_l3v7ZyJZUI".into(),
-                    title: "Song".into(),
-                    artist: "Artist".into()
-                },
-                Track {
-                    id: "seTbuUPzwFw".into(),
-                    title: "Other".into(),
-                    artist: String::new()
-                }
-            ]
-        );
+    fn favorites_and_imports_survive_restart_with_order_and_duplicates() {
+        let dir = std::env::temp_dir().join(format!("groova-library-test-{}", std::process::id()));
+        let mut library = Library::open(Some(dir.clone()));
+        let song = Song { id: "_l3v7ZyJZUI".into(), title: "A".into(), artist: "B".into() };
+        let list = Export { name: "My list".into(), tracks: vec![song.clone(), song] };
+        let favorite = songs(&list).items.remove(0);
+        library.toggle(favorite.clone()).unwrap();
+        library.import(list.clone()).unwrap();
+        library.import(list.clone()).unwrap();
+        let mut library = Library::open(Some(dir.clone()));
+        assert!(library.saved(&favorite));
+        assert_eq!(library.lists(), &[list]);
+        library.remove(0).unwrap();
+        library.toggle(favorite.clone()).unwrap();
+        assert!(!library.saved(&favorite));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn rejects_bad_envelopes_and_inputs_without_network() {
-        assert_eq!(parse_tracks(&json!({})), Err(LibraryError::InvalidResponse));
-        assert_eq!(
-            parse_tracks(&json!({"items":[],"nextPageToken":"\n"})),
-            Err(LibraryError::InvalidResponse)
-        );
-        let client = LibraryClient::new().unwrap();
-        assert_eq!(
-            client.playlists("bad\r\ntoken", None, 50),
-            Err(LibraryError::InvalidInput)
-        );
-        assert_eq!(
-            client.playlists("token", None, 0),
-            Err(LibraryError::InvalidInput)
-        );
-        assert_eq!(
-            client.playlists("token", None, 51),
-            Err(LibraryError::InvalidInput)
-        );
-        assert_eq!(
-            client.playlists("token", Some(""), 1),
-            Err(LibraryError::InvalidInput)
-        );
-        assert_eq!(
-            client.playlist_items("token", "../bad", None, 1),
-            Err(LibraryError::InvalidInput)
-        );
-        assert!(!valid_bearer(&"a".repeat(MAX_TOKEN + 1)));
-        assert!(!valid_page_token(&"a".repeat(MAX_TOKEN + 1)));
-        assert!(!valid_bearer("ab=c"));
-        assert!(valid_bearer("a-b_./+~=="));
-        assert!(!LibraryError::RequestFailed.to_string().contains("token"));
+    fn rejects_imports_that_are_not_video_ids_and_rolls_back_failed_writes() {
+        let mut library = Library::open(None);
+        let song = Song { id: "https://bad".into(), title: "A".into(), artist: "B".into() };
+        assert!(library.import(Export { name: "A".into(), tracks: vec![song] }).is_err());
+        assert!(library.lists().is_empty());
+        assert!(library.toggle(Item::default()).is_err());
+        assert!(!library.saved(&Item::default()));
     }
 }

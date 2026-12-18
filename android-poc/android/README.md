@@ -1,27 +1,36 @@
-# Android Gradle packaging and Google authorization bridge
+# Build and test the Groova APK
 
-This experimental Gradle build packages the NativeActivity Rust library with Google Play services. The app requests read-only authorization and uses its in-memory OAuth token with the YouTube Data API to list the first 50 owned playlists and first 50 videos in a selected playlist. It does not collect cookies. The token does not authorize the desktop's undocumented YouTube Music endpoints. This flow has not been tested on a device.
+The Gradle project packages the Rust library and `GroovaActivity`. Rust owns browsing, local storage, and the queue. The activity owns native text input, audio focus, progressive HTTPS playback with `MediaPlayer`, and local service announcements. Use this Gradle project, not the standalone Rust library, to test on a device.
 
-## Prerequisites and build
+## Build
 
-Install JDK 17, Gradle 8.9, Android SDK Platform 35, an Android NDK, the Rust `aarch64-linux-android` target, and `cargo-ndk`. Set `ANDROID_HOME` and `ANDROID_NDK_ROOT` to the SDK and NDK paths. From the repository root:
+Use JDK 17, Gradle 8.9, Android SDK Platform 35, the Android SDK build tools, and NDK 29.0.14206865. Set `ANDROID_HOME` to the SDK and `ANDROID_NDK_ROOT` and `ANDROID_NDK_HOME` to the NDK. There is no Gradle wrapper. From the repository root:
 
 ```sh
 rustup target add aarch64-linux-android
+cargo install --locked cargo-ndk --version 3.5.4
 cd android-poc
-cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --locked
+CARGO_PROFILE_DEV_DEBUG=0 cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --locked
 cd android
 gradle assembleDebug
 ```
 
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. The packaging task does not build Rust automatically; rebuild the shared library after Rust changes. Only arm64 is configured. Do not commit the generated native library, SDK paths, debug keystore, or tokens. This project intentionally does not include a Gradle wrapper; use the stated Gradle version.
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. Gradle does not rebuild Rust: rerun the native build after changing Rust, fonts, or translations. Do not commit generated libraries, SDK paths, debug keystores, or APKs.
 
-## OAuth setup
+## Verify
 
-Configure a Google Cloud project, enable YouTube Data API v3, configure its OAuth consent screen and test users as needed, and create an **Android** OAuth client for package `cc.groova.android.poc` and the SHA-1 fingerprint of the certificate actually signing the APK. For a standard debug build, obtain the fingerprint from your local debug keystore or Gradle's `signingReport`; a release key or another machine has a different fingerprint. The device needs Google Play services and an eligible Google account. No client secret, web client ID, or `google-services.json` is required for this client-side access-token flow. Authorization and API access remain subject to Google's consent and verification requirements.
+From the repository root, run:
 
-## JNI contract
+```sh
+cargo test --locked --manifest-path android-poc/Cargo.toml
+cargo clippy --locked --manifest-path android-poc/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path android-poc/Cargo.toml public_catalog_and_audio -- --ignored --nocapture
+```
 
-The manifest launches `GroovaActivity`, a subclass of `NativeActivity`, preserving the existing `android_main` entry point. From Rust, call the activity instance's `requestYoutubeAuthorization()Z` only after a user action. A `false` return means a request is pending or its result was not consumed. Poll `takeYoutubeAuthorizationResult()Ljava/lang/String;` on the activity: `null` means no result yet; a returned `ok:` prefix is followed by the sensitive access token, while `error:` is followed by a fixed error code. Taking a result clears the Java reference. The native side must never log or persist the token and should discard it when no longer needed. Reauthorization is needed when access expires; this flow has no refresh token. State is process-local, not persisted across process death. The token can only be used with APIs and scopes that accept it; authorization is not proof that any particular endpoint will work.
+The last test uses the live service and reads a short audio range. It does **not** exercise Android decoding. On a disposable ARM64 device or emulator, install the APK, search using the keyboard, open a playlist and an album, play and seek, and confirm the next song starts. Check Back, background pause, and that favorites survive a restart. Do not share logs containing signed media URLs or pairing codes.
 
-Neither this Gradle path nor the bridge has been device-verified. Existing `cargo apk` builds use their own manifest and do not package this activity or dependency.
+## Local transfers
+
+Use the [transfer instructions](../README.md#bring-a-list-from-your-computer) on a trusted network. The phone listens on its private IPv4 address, TCP port 26542, while importing. A generic `_groova-link._tcp` service helps the desktop find the phone. Discovery is optional and is not authentication. Guest Wi-Fi isolation, VPNs, or firewalls can block local connections.
+
+The code is valid for one connection and expires after two minutes. Both endpoints confirm a fresh SPAKE2 exchange before sending ChaCha20-Poly1305 encrypted metadata. No credentials, account tokens, stream URLs, or audio are part of the transfer. The app accepts at most 6 MiB and 20,000 tracks per list. The desktop waits for confirmation after the phone saves the list. Check a wrong code, cancellation, and a new code after a failed connection. This is an experimental protocol, not an independently audited security boundary.
