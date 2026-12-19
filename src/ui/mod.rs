@@ -3300,11 +3300,14 @@ impl eframe::App for App {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
         }
+        // A settings import is applied on restart. Don't install an update prepared
+        // under the old channel or an automatic-update preference being switched off.
+        let install_update = imported_update_allowed(self.imported.as_ref(), self.update_nightly);
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).
-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+        let update_ready = install_update && self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
         if let Some(u) = &self.updater
-            && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
+            && install_update && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
         {
             u.install(self.restart_for_update || self.restart_app);
         }
@@ -3312,6 +3315,10 @@ impl eframe::App for App {
             relaunch();
         }
     }
+}
+
+fn imported_update_allowed(settings: Option<&std::collections::BTreeMap<String, String>>, nightly: bool) -> bool {
+    settings.is_none_or(|s| s.get("update_channel").is_none_or(|v| (v == "nightly") == nightly) && s.get("auto_update").is_none_or(|v| v != "0"))
 }
 
 /// How often what the app keeps is saved.
@@ -3998,6 +4005,23 @@ mod home_due_tests {
         // Nothing to show: asked for.
         assert!(home_due(false, false, None));
         assert!(home_due(false, false, Some(0)));
+    }
+}
+
+#[cfg(test)]
+mod imported_update_tests {
+    use super::imported_update_allowed;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn settings_import_never_installs_a_staged_update_from_the_wrong_channel() {
+        let values = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>();
+        assert!(imported_update_allowed(None, true));
+        assert!(imported_update_allowed(Some(&values(&[("update_channel", "nightly")])), true));
+        assert!(!imported_update_allowed(Some(&values(&[("update_channel", "stable")])), true));
+        assert!(!imported_update_allowed(Some(&values(&[("update_channel", "nightly")])), false));
+        assert!(!imported_update_allowed(Some(&values(&[("auto_update", "0")])), true));
+        assert!(imported_update_allowed(Some(&values(&[("theme", "groova")])), false));
     }
 }
 

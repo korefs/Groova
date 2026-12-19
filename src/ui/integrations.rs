@@ -520,6 +520,11 @@ impl App {
             return;
         }
         self.update_nightly = nightly;
+        // A ready update on the previous channel no longer owns its notification.
+        self.update_announced = false;
+        if self.notes_dialog.as_ref().is_some_and(|d| d.ready) {
+            self.notes_dialog = None;
+        }
         log::info!("update channel: {}", if nightly { "nightly" } else { "stable" });
         if let Some(u) = &self.updater {
             u.set_nightly(nightly);
