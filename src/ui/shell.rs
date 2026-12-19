@@ -1278,7 +1278,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             reserve,
             (narrowest, sl.max_px),
             tb.capsule_px,
-            app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty()),
+            *app.centered_search.for_theme(app.look()),
         );
         if lead > 0.0 {
             ui.add_space(lead);
@@ -2452,7 +2452,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // The thumbnail as a little record. Frames for it come from the player's own
             // pace; paused, it holds still.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
+            widgets::paint_disc(ui, art.center(), art.width() / 2.0, t, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
             ui.painter().circle_stroke(art.center(), art.width() / 2.0, egui::Stroke::new(1.0, theme::glass(0.2)));
         } else {

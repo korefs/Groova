@@ -215,7 +215,7 @@ impl App {
     pub(super) fn start_load(&self, s: Start) {
         self.backend.request(match s.album {
             true => Req::Album { id: s.id, load: s.load },
-            false => Req::Playlist { id: s.id, load: s.load, stream: s.stream },
+            false => Req::Playlist { id: s.id, load: s.load, stream: s.stream, background: false },
         });
     }
 
@@ -451,8 +451,28 @@ impl App {
         if !self.logged_in {
             return;
         }
-        for id in self.kept_downloaded.clone() {
-            self.load_list(&id, false, false);
+        self.kept_sync = self.kept_downloaded.iter().filter(|id| id.as_str() != LIKED_MUSIC).cloned().collect();
+    }
+
+    /// Only one automatic list at a time. Opening any list directly still loads it
+    /// immediately. A direct load that overtook this queue needs no second copy.
+    pub(super) fn poll_kept_sync(&mut self, ctx: &egui::Context) {
+        if self.kept_sync.is_empty() || self.syncing.as_ref().is_some_and(|id| self.lists.loading(id)) { return; }
+        if !crate::downloads::ready() || self.offline_loading.is_some() { return; }
+        let busy = self.loading || (self.page == super::Page::Home && self.home_loading) || self.buffering || self.backend.foreground_busy();
+        if busy && self.sync_wait.get_or_insert_with(std::time::Instant::now).elapsed() < std::time::Duration::from_secs(5) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        self.sync_wait = None;
+        while let Some(id) = self.kept_sync.pop_front() {
+            if self.keeps_downloaded(&id) && self.lists.get(&id).is_none()
+                && let Some(s) = self.lists.load(&id, false, false)
+            {
+                self.backend.request(Req::Playlist { id: s.id, load: s.load, stream: s.stream, background: true });
+                self.syncing = Some(id);
+                break;
+            }
         }
     }
 
@@ -507,6 +527,11 @@ impl App {
             && !self.download_confirmations.contains_kept(id)
         {
             self.kept_pending.remove(id);
+            if crate::downloads::failed() {
+                self.kept_asking.remove(id);
+                self.kept_followup.remove(id);
+                return;
+            }
             self.kept_now(id);
             if let Some(tracks) = self.kept_followup.remove(id) {
                 self.download_kept(id, &tracks);

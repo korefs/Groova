@@ -21,3 +21,6 @@ extra-shortcut-app-conflict = 別のアプリが使用している可能性が�
 extra-reset = リセット
 extra-shortcut-clear = 未設定にする
 extra-shortcuts-on = グローバル ショートカットを使う
+
+extra-shortcuts-focused = このウィンドウがアクティブなときのみ
+extra-shortcuts-focused-desc = 別のアプリがアクティブな場合、キー入力はそのアプリに送られます。ウィンドウの表示・非表示を切り替えるショートカットは引き続き使えます。

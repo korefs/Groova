@@ -76,11 +76,26 @@ pub struct Opened {
     pub c: Collection,
     /// The load it came from; only that load's next pages are added.
     pub load: u64,
+    /// Edits within this load, including moves that leave the storage and row count alone.
+    edits: u64,
     /// When that load came in; `None` once it's outdated (Settings › Song info changed).
     at: Option<Instant>,
     /// All of it came. A load that failed partway keeps what came, which isn't the whole
     /// playlist: "the end" of it isn't the playlist's.
     pub complete: bool,
+}
+
+impl Opened {
+    /// A reload gets a fresh load number, even after an account switch.
+    pub fn revision(&self) -> (u64, u64) {
+        (self.load, self.edits)
+    }
+
+    /// All changes to the kept tracks go through here, including in-place reorders.
+    fn edit(&mut self) -> &mut Collection {
+        self.edits += 1;
+        &mut self.c
+    }
 }
 
 /// Songs of a playlist dragged to new places, not answered yet. A load now could answer
@@ -167,7 +182,7 @@ impl Lists {
     }
 
     pub fn collection_mut(&mut self, id: &str) -> Option<&mut Collection> {
-        self.opened.iter_mut().find(|o| o.c.id == id).map(|o| &mut o.c)
+        self.opened.iter_mut().find(|o| o.c.id == id).map(Opened::edit)
     }
 
     /// A load of it is under way.
@@ -274,9 +289,10 @@ impl Lists {
         log::debug!("list {id}: load {load} in, {sent} songs sent, {} after local edits, more={more}", c.tracks.len());
         let at = Some(Instant::now());
         let complete = !more;
+        let opened = Opened { c, load, edits: 0, at, complete };
         match self.opened.iter_mut().find(|o| o.c.id == id) {
-            Some(o) => *o = Opened { c, load, at, complete },
-            None => self.opened.insert(0, Opened { c, load, at, complete }),
+            Some(o) => *o = opened,
+            None => self.opened.insert(0, opened),
         }
         self.trim(keep);
         if more {
@@ -302,12 +318,13 @@ impl Lists {
                     let have: HashSet<&str> = o.c.tracks.iter().map(|x| x.id.as_str()).collect();
                     (tracks, set_ids) = tracks.into_iter().zip(set_ids).filter(|(t, _)| !have.contains(t.id.as_str())).unzip();
                 }
-                o.c.tracks.extend(tracks.iter().cloned());
-                o.c.set_ids.extend(set_ids.iter().cloned());
                 o.complete = !more;
+                let c = o.edit();
+                c.tracks.extend(tracks.iter().cloned());
+                c.set_ids.extend(set_ids.iter().cloned());
                 if !more {
                     // They go to a queue filling from this load too.
-                    tracks.extend(edits.complete_load(&mut o.c));
+                    tracks.extend(edits.complete_load(c));
                     set_ids.resize(tracks.len(), None);
                 }
                 log::debug!("list {id}: load {load} page, {sent} sent, {} added, {} total, more={more}", tracks.len(), o.c.tracks.len());
@@ -431,7 +448,7 @@ impl Lists {
     pub fn added(&mut self, playlist: &str, tracks: &[Track]) {
         self.edits.add(playlist, tracks);
         if let Some(o) = self.opened.iter_mut().find(|o| o.c.id == playlist && o.complete) {
-            self.edits.complete(&mut o.c);
+            self.edits.complete(o.edit());
         }
     }
 
@@ -441,7 +458,7 @@ impl Lists {
         if let Some(o) = self.opened.iter_mut().find(|o| o.c.id == playlist) {
             // Its rows that YouTube Music didn't list (no setVideoId).
             let rows: Vec<usize> = (0..o.c.tracks.len()).filter(|&i| !o.c.set_ids.get(i).is_some_and(Option::is_some) && gone.contains(&o.c.tracks[i].id)).collect();
-            o.c.remove_rows(&rows);
+            o.edit().remove_rows(&rows);
         }
     }
 
@@ -1152,6 +1169,29 @@ pub(super) mod tests {
 
     fn page_of(songs: &[&str]) -> (Vec<Track>, Vec<Option<String>>) {
         (songs.iter().map(|s| track(s)).collect(), songs.iter().map(|s| Some(format!("set-{s}"))).collect())
+    }
+
+    #[test]
+    fn a_kept_lists_revision_follows_pages_moves_additions_and_reloads() {
+        let mut lists = Lists::default();
+        let revision = |lists: &Lists| lists.get("PL1").unwrap().revision();
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a"]), true, &[]).unwrap();
+        let first = revision(&lists);
+        let (tracks, set_ids) = page_of(&["b"]);
+        lists.page("PL1", load, tracks, set_ids, false, &[]).unwrap();
+        let full = revision(&lists);
+        assert_ne!(first, full);
+        lists.collection_mut("PL1").unwrap().move_row(0, 2).unwrap();
+        let moved = revision(&lists);
+        assert_ne!(full, moved);
+        lists.added("PL1", &[track("c")]);
+        let added = revision(&lists);
+        assert_ne!(moved, added);
+        lists.add_failed("PL1", &["c".into()]);
+        assert_ne!(added, revision(&lists));
+        load_whole(&mut lists, "PL1", &["b", "a"], &[]);
+        assert_ne!(first, revision(&lists));
     }
 
     #[test]

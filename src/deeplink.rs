@@ -1,6 +1,6 @@
 //! Links the app is launched with: jam links (`groova://jam/CODE`,
-//! `https://jam.groova.cc/join#CODE`) and YouTube Music or YouTube
-//! links (`link::parse`).
+//! `https://jam.groova.cc/join#CODE`), shared songs (`groova://watch?v=ID`,
+//! `https://music.groova.cc/watch?v=ID`) and YouTube Music or YouTube links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
 //! instance is already running, the new one hands the link over a named pipe (a Unix
@@ -570,6 +570,7 @@ mod tests {
     fn messages_from_later_launches() {
         // A jam's bare code, as every version sends it.
         assert_eq!(received("abc234\n"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(received("groova://watch?v=JUra-NLMIjg\n"), Some(Link::Song { id: "JUra-NLMIjg".into(), list: None, start: None }));
         // A song as it was linked, with its playlist and start time (#615).
         assert_eq!(
             received("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL0123456789&t=90&si=xyz\n"),

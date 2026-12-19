@@ -3,14 +3,14 @@
 //! removing. Explicit songs, when hidden, are left out here too.
 
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::lists::Opened;
 use super::widgets::{icon_at, named};
 use super::{LibTab, Page};
-use crate::model::{Card, Track};
+use crate::model::{Card, Target, Track};
 use crate::theme::{self, icon};
 
 /// Lists shorter than this are easy enough to look through: no box.
@@ -49,63 +49,109 @@ pub struct ListFind {
     pub sorts: Vec<(String, Sort)>,
     /// A list whose sort waits until all of it is in.
     held: Option<Page>,
-    /// The last answer: looking through thousands of songs every frame shows.
-    memo: RefCell<Option<Memo>>,
-    /// The Library grid's last order, the same way: its sort, its cards and their order.
-    card_memo: RefCell<Option<(Sort, ListKey, Vec<usize>)>>,
+    /// A kept list can change without moving in memory or changing length.
+    opened: Option<(u64, u64)>,
+    memo: RefCell<Memo>,
+    card_memo: CardMemo,
 }
 
+#[derive(Default)]
 struct Memo {
+    page: Option<Page>,
+    list: (usize, usize),
+    clean: usize,
     query: String,
     hide_explicit: bool,
     sort: Sort,
-    list: ListKey,
+    view: View,
+}
+
+/// The header, rows and selection bar share the same order. `None` means the list's own.
+#[derive(Clone, Default)]
+pub(super) struct View {
+    pub rows: Option<Arc<[usize]>>,
+    /// Play takes the whole list in this order, even while searching.
+    pub sorted: Option<Arc<[usize]>>,
+    pub plays_col: bool,
+    pub seconds: u64,
+    total: usize,
+    /// A drag or a held Unlike button mustn't carry over to a different set of rows.
+    pub revision: u64,
+}
+
+#[derive(Default)]
+struct CardMemo {
+    sort: Sort,
+    titles: Vec<String>,
+    pinned: Vec<String>,
+    playlists: Vec<Option<String>>,
     rows: Vec<usize>,
 }
 
-/// Which songs, in which order: where they're kept, how many, and their ids (a row moved
-/// in place keeps the first two, and rows go by number).
-type ListKey = (usize, usize, u64);
-
-fn list_key(tracks: &[Track]) -> ListKey {
-    let mut ids = DefaultHasher::new();
-    for t in tracks {
-        t.id.hash(&mut ids);
-    }
-    (tracks.as_ptr() as usize, tracks.len(), ids.finish())
-}
-
 impl ListFind {
-    /// The rows of `tracks` to show on `page`, in the order shown; `None` when it's
-    /// neither narrowed nor sorted.
-    pub fn rows(&self, page: &Page, tracks: &[Track]) -> Option<Vec<usize>> {
-        let asked = if self.page.as_ref() == Some(page) { self.query.as_str() } else { "" };
-        let sort = self.sort(page);
-        if asked.trim().is_empty() && sort == Sort::Default && !(self.hide_explicit && tracks.iter().any(|t| t.explicit)) {
-            return None;
+    /// Called before drawing a kept list. A new load or an edit invalidates even a
+    /// same-size reorder, or a rename that keeps all the song IDs.
+    pub fn opened(&mut self, page: &Page, opened: &Opened) {
+        self.hold(page, !opened.complete);
+        if self.opened != Some(opened.revision()) {
+            self.opened = Some(opened.revision());
+            self.invalidate_tracks();
         }
-        let list = list_key(tracks);
-        let mut memo = self.memo.borrow_mut();
-        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && m.sort == sort && m.list == list) {
-            return Some(m.rows.clone());
-        }
-        let query = fold(asked);
-        let words: Vec<&str> = query.split_whitespace().collect();
-        let mut rows: Vec<usize> = tracks.iter().enumerate().filter(|(_, t)| !(self.hide_explicit && t.explicit) && matches(t, &words)).map(|(i, _)| i).collect();
-        sort_rows(&mut rows, tracks, sort);
-        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, sort, list, rows: rows.clone() });
-        Some(rows)
     }
 
-    /// All of `tracks` in the order `page` sorts them, for its Play button; `None` when
-    /// it isn't sorted.
-    pub fn sorted(&self, page: &Page, tracks: &[Track]) -> Option<Vec<usize>> {
+    /// History, Uploads and Downloads don't have `Opened` revisions. Invalidate when
+    /// replacing those lists; removing rows alone also changes the length checked below.
+    pub fn invalidate_tracks(&mut self) {
+        self.memo.get_mut().page = None;
+    }
+
+    pub(super) fn view(&self, page: &Page, tracks: &[Track]) -> View {
+        let asked = if self.page.as_ref() == Some(page) { self.query.trim() } else { "" };
         let sort = self.sort(page);
-        (sort != Sort::Default).then(|| {
-            let mut rows: Vec<usize> = (0..tracks.len()).collect();
-            sort_rows(&mut rows, tracks, sort);
-            rows
-        })
+        let list = (tracks.as_ptr() as usize, tracks.len());
+        let mut m = self.memo.borrow_mut();
+        let changed = m.page.as_ref() != Some(page) || m.list != list;
+        if !changed && m.query == asked && m.hide_explicit == self.hide_explicit && m.sort == sort {
+            return m.view.clone();
+        }
+        if changed {
+            m.page = Some(page.clone());
+            m.list = list;
+            m.clean = 0;
+            m.view.plays_col = false;
+            m.view.seconds = 0;
+            for t in tracks {
+                m.clean += usize::from(!t.explicit);
+                m.view.plays_col |= t.plays.is_some();
+                m.view.seconds += u64::from(t.duration.unwrap_or_default());
+            }
+        }
+        if changed || m.sort != sort {
+            m.sort = sort;
+            m.view.sorted = (sort != Sort::Default).then(|| {
+                let mut order: Vec<usize> = (0..tracks.len()).collect();
+                sort_rows(&mut order, tracks, sort);
+                Arc::from(order)
+            });
+        }
+        asked.clone_into(&mut m.query);
+        m.hide_explicit = self.hide_explicit;
+        m.view.revision += 1;
+        m.view.total = if self.hide_explicit { m.clean } else { tracks.len() };
+        m.view.rows = if asked.is_empty() && m.view.total == tracks.len() {
+            m.view.sorted.clone()
+        } else {
+            // Filtering the full order keeps ties stable without sorting on each keystroke.
+            let query = fold(asked);
+            let words: Vec<&str> = query.split_whitespace().collect();
+            let keep = |&i: &usize| !(self.hide_explicit && tracks[i].explicit) && matches(&tracks[i], &words);
+            let rows: Vec<_> = match &m.view.sorted {
+                Some(order) => order.iter().copied().filter(keep).collect(),
+                None => (0..tracks.len()).filter(keep).collect(),
+            };
+            Some(Arc::from(rows))
+        };
+        m.view.clone()
     }
 
     /// Something is looked for in `page`'s list.
@@ -123,26 +169,24 @@ impl ListFind {
         if self.held.as_ref() == Some(page) {
             return Sort::Default;
         }
-        list_id(page).and_then(|id| self.sorts.iter().find(|(k, _)| *k == id)).map_or(Sort::Default, |(_, s)| *s)
+        list_id(page).and_then(|id| self.sorts.iter().find(|(k, _)| k == id)).map_or(Sort::Default, |(_, s)| *s)
     }
 
     /// Sort `page`'s list, remembered for next time.
     pub fn set_sort(&mut self, page: &Page, sort: Sort) {
         let Some(id) = list_id(page) else { return };
-        self.sorts.retain(|(k, _)| *k != id);
+        self.sorts.retain(|(k, _)| k != id);
         if sort != Sort::Default {
-            self.sorts.insert(0, (id, sort));
+            self.sorts.insert(0, (id.to_owned(), sort));
             self.sorts.truncate(KEEP_SORTS);
         }
     }
 
     /// `held`: `page`'s list is still coming in, so it keeps its own order for now (and
     /// plays as it arrives).
-    pub fn hold(&mut self, page: &Page, held: bool) {
-        if held {
-            self.held = Some(page.clone());
-        } else if self.held.as_ref() == Some(page) {
-            self.held = None;
+    fn hold(&mut self, page: &Page, held: bool) {
+        if held != self.holding(page) {
+            self.held = held.then(|| page.clone());
         }
     }
 
@@ -151,39 +195,53 @@ impl ListFind {
         self.held.as_ref() == Some(page)
     }
 
-    /// The Library grid on `page` in its sorted order, as indices into `cards`.
-    pub fn cards(&self, page: &Page, cards: &[Card]) -> Vec<usize> {
-        let mut rows: Vec<usize> = (0..cards.len()).collect();
+    /// The Library grid, including pinned playlists. Cards have no load number: compare
+    /// just the fields the order depends on, including in-place renames.
+    pub fn cards(&mut self, page: &Page, cards: &[Card], pinned: &[String]) -> &[usize] {
         let sort = self.sort(page);
-        if !matches!(sort, Sort::Title | Sort::TitleDesc) {
-            return rows;
+        let by_title = matches!(sort, Sort::Title | Sort::TitleDesc);
+        fn playlist(c: &Card) -> Option<&str> {
+            match &c.target {
+                Target::Playlist(id) => Some(id),
+                _ => None,
+            }
         }
-        let mut titles = DefaultHasher::new();
-        for c in cards {
-            c.title.hash(&mut titles);
+        let m = &mut self.card_memo;
+        if m.sort != sort || m.rows.len() != cards.len() || m.pinned != pinned
+            || (by_title && !m.titles.iter().eq(cards.iter().map(|c| &c.title)))
+            || (!pinned.is_empty() && !m.playlists.iter().map(Option::as_deref).eq(cards.iter().map(playlist)))
+        {
+            m.sort = sort;
+            pinned.clone_into(&mut m.pinned);
+            m.titles.clear();
+            if by_title {
+                m.titles.extend(cards.iter().map(|c| c.title.clone()));
+            }
+            m.rows.clear();
+            m.rows.extend(0..cards.len());
+            match sort {
+                Sort::Title => m.rows.sort_by_cached_key(|&i| fold(&cards[i].title)),
+                Sort::TitleDesc => m.rows.sort_by_cached_key(|&i| std::cmp::Reverse(fold(&cards[i].title))),
+                _ => {}
+            }
+            m.playlists.clear();
+            if !pinned.is_empty() {
+                m.playlists.extend(cards.iter().map(|c| playlist(c).map(str::to_owned)));
+                m.rows = super::collections::pinned_first(pinned, cards, std::mem::take(&mut m.rows));
+            }
         }
-        let list = (cards.as_ptr() as usize, cards.len(), titles.finish());
-        let mut memo = self.card_memo.borrow_mut();
-        if let Some((_, _, rows)) = memo.as_ref().filter(|(s, l, _)| *s == sort && *l == list) {
-            return rows.clone();
-        }
-        match sort {
-            Sort::Title => rows.sort_by_cached_key(|&i| fold(&cards[i].title)),
-            _ => rows.sort_by_cached_key(|&i| std::cmp::Reverse(fold(&cards[i].title))),
-        }
-        *memo = Some((sort, list, rows.clone()));
-        rows
+        &m.rows
     }
 
     /// The box, for a list of `tracks`, with how many match inside it: true when what's
     /// looked for changed.
     pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
-        let total = tracks.iter().filter(|t| !(self.hide_explicit && t.explicit)).count();
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
             self.query.clear();
         }
-        if total < MIN_SONGS && self.query.is_empty() {
+        let view = self.view(page, tracks);
+        if view.total < MIN_SONGS && self.query.is_empty() {
             return false;
         }
         let w = ui.available_width().min(BOX_W);
@@ -193,7 +251,7 @@ impl ListFind {
         icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), icon::SEARCH, 15.0, theme::text_dim());
         let clearable = !self.query.is_empty();
         let end = rect.right() - if clearable { 36.0 } else { 12.0 };
-        let count = self.searching(page).then(|| self.rows(page, tracks)).flatten().map(|s| ui.painter().layout_no_wrap(crate::tr!("ui-find-count", found = s.len(), total = total), theme::regular(12.5), theme::text_faint()));
+        let count = view.rows.filter(|_| self.searching(page)).map(|s| ui.painter().layout_no_wrap(crate::tr!("ui-find-count", found = s.len(), total = view.total), theme::regular(12.5), theme::text_faint()));
         let count_w = count.as_ref().map_or(0.0, |g| g.size().x + 8.0);
         let inner = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2((end - count_w).max(rect.left() + 60.0), rect.bottom() - 3.0));
         if let Some(g) = count {
@@ -233,9 +291,9 @@ impl ListFind {
 
 /// Where a list's sort is remembered: a playlist by its id (Liked Music is "LM"), a
 /// Library tab by its name. Albums keep their track order and aren't sorted.
-fn list_id(page: &Page) -> Option<String> {
+fn list_id(page: &Page) -> Option<&str> {
     let tab = match page {
-        Page::Playlist(id) => return Some(id.clone()),
+        Page::Playlist(id) => return Some(id),
         Page::Library(LibTab::Songs) => super::LIKED_MUSIC,
         Page::Library(LibTab::Saved) => "library-songs",
         Page::Library(LibTab::History) => "history",
@@ -247,7 +305,7 @@ fn list_id(page: &Page) -> Option<String> {
         Page::Library(LibTab::Podcasts) => "podcasts",
         _ => return None,
     };
-    Some(tab.to_owned())
+    Some(tab)
 }
 
 /// Put `rows` of `tracks` in `sort`'s order. Each song's key is made once, and songs
@@ -307,7 +365,7 @@ fn matches(t: &Track, words: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
+    use super::{Arc, KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
     use crate::model::{Card, Link, Target};
 
     /// The playlist picker's search: each word anywhere in the name, case and accents aside.
@@ -333,7 +391,7 @@ mod tests {
 
     fn find(query: &str) -> Option<Vec<usize>> {
         let f = ListFind { page: Some(Page::Playlist("a".into())), query: query.into(), ..Default::default() };
-        f.rows(&Page::Playlist("a".into()), &songs())
+        f.view(&Page::Playlist("a".into()), &songs()).rows.map(|s| s.to_vec())
     }
 
     #[test]
@@ -375,16 +433,80 @@ mod tests {
                 "angele ete" => vec![3],
                 _ => vec![0, 3, 1],
             };
-            assert_eq!(f.rows(&page, &tracks), Some(expected));
+            assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(expected.as_slice()));
         }
         f.hide_explicit = false;
-        assert_eq!(f.rows(&page, &tracks), Some(vec![0, 3, 1, 2]));
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[0, 3, 1, 2][..]));
+    }
+
+    #[test]
+    fn the_box_rows_and_play_share_results_even_as_the_query_changes() {
+        let page = Page::Playlist("a".into());
+        let mut tracks = songs();
+        tracks[1].explicit = true;
+        let mut f = ListFind { page: Some(page.clone()), ..Default::default() };
+        f.set_sort(&page, Sort::TitleDesc);
+        let whole = f.view(&page, &tracks);
+        let order = whole.sorted.unwrap();
+        assert!(Arc::ptr_eq(&order, &whole.rows.unwrap()));
+        f.query = "daft".into();
+        f.hide_explicit = true;
+        let found = f.view(&page, &tracks);
+        let again = f.view(&page, &tracks);
+        assert_eq!(found.revision, again.revision);
+        assert_ne!(found.revision, whole.revision);
+        assert_eq!((found.total, whole.total), (3, 4));
+        assert_eq!(found.rows.as_deref(), Some(&[2, 0][..]));
+        assert!(Arc::ptr_eq(&found.rows.unwrap(), &again.rows.unwrap()));
+        assert!(Arc::ptr_eq(&order, &again.sorted.unwrap()));
+    }
+
+    #[test]
+    fn edits_to_kept_songs_invalidate_even_with_the_same_ids_and_storage() {
+        use crate::ui::lists::{LIBRARY_SONGS, tests::library_songs};
+
+        let mut lists = library_songs(&["z", "a"]);
+        let page = Page::Library(LibTab::Saved);
+        let mut f = ListFind { page: Some(page.clone()), query: "a".into(), hide_explicit: true, ..Default::default() };
+        f.set_sort(&page, Sort::Title);
+        let mut view = |lists: &crate::ui::lists::Lists| {
+            let o = lists.get(LIBRARY_SONGS).unwrap();
+            f.opened(&page, o);
+            f.view(&page, &o.c.tracks)
+        };
+        let before = view(&lists);
+        assert_eq!(before.revision, view(&lists).revision);
+        assert_eq!(before.rows.as_deref(), Some(&[1][..]));
+        lists.collection_mut(LIBRARY_SONGS).unwrap().tracks.swap(0, 1);
+        assert_eq!(view(&lists).rows.as_deref(), Some(&[0][..]));
+        let c = lists.collection_mut(LIBRARY_SONGS).unwrap();
+        c.tracks[0].explicit = true;
+        c.tracks[1].title = "aardvark".into();
+        c.tracks[1].duration = Some(42);
+        c.tracks[1].plays = Some(3);
+        let after = view(&lists);
+        assert_eq!(after.rows.as_deref(), Some(&[1][..]));
+        assert_eq!((after.total, after.seconds, after.plays_col), (1, 42, true));
+    }
+
+    #[test]
+    fn replacing_or_shortening_a_library_listing_updates_the_order() {
+        let page = Page::Library(LibTab::Downloads);
+        let mut tracks = songs();
+        let mut f = ListFind::default();
+        f.set_sort(&page, Sort::Title);
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[0, 3, 1, 2][..]));
+        tracks[0].title = "Z".into();
+        f.invalidate_tracks();
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[3, 1, 2, 0][..]));
+        tracks.truncate(2);
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[1, 0][..]));
     }
 
     #[test]
     fn it_belongs_to_one_list() {
         let f = ListFind { page: Some(Page::Playlist("a".into())), query: "daft".into(), ..Default::default() };
-        assert_eq!(f.rows(&Page::Playlist("b".into()), &songs()), None);
+        assert_eq!(f.view(&Page::Playlist("b".into()), &songs()).rows, None);
     }
 
     #[test]
@@ -393,19 +515,19 @@ mod tests {
         tracks[2].explicit = true;
         let page = Page::Playlist("a".into());
         let mut f = ListFind { page: Some(page.clone()), query: String::new(), hide_explicit: true, ..Default::default() };
-        assert_eq!(f.rows(&page, &tracks), Some(vec![0, 1, 3]));
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[0, 1, 3][..]));
         f.query = "daft".into();
-        assert_eq!(f.rows(&page, &tracks), Some(vec![0]));
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[0][..]));
         // Another list's search doesn't apply, but hiding still does.
-        assert_eq!(f.rows(&Page::Playlist("b".into()), &tracks), Some(vec![0, 1, 3]));
-        assert_eq!(f.rows(&page, &songs()[..2]), Some(vec![0]));
+        assert_eq!(f.view(&Page::Playlist("b".into()), &tracks).rows.as_deref(), Some(&[0, 1, 3][..]));
+        assert_eq!(f.view(&page, &songs()[..2]).rows.as_deref(), Some(&[0][..]));
     }
 
     fn sorted(sort: Sort, query: &str, tracks: &[Track]) -> Option<Vec<usize>> {
         let page = Page::Playlist("a".into());
         let mut f = ListFind { page: Some(page.clone()), query: query.into(), ..Default::default() };
         f.set_sort(&page, sort);
-        f.rows(&page, tracks)
+        f.view(&page, tracks).rows.map(|s| s.to_vec())
     }
 
     #[test]
@@ -470,19 +592,21 @@ mod tests {
         let mut f = ListFind::default();
         f.set_sort(&page, Sort::Title);
         f.hold(&page, true);
-        assert_eq!(f.rows(&page, &songs()), None);
+        let tracks = songs();
+        assert_eq!(f.view(&page, &tracks).rows, None);
         assert!(!f.reordered(&page));
         f.hold(&page, false);
-        assert_eq!(f.rows(&page, &songs()), Some(vec![0, 3, 1, 2]));
+        assert_eq!(f.view(&page, &tracks).rows.as_deref(), Some(&[0, 3, 1, 2][..]));
     }
 
     #[test]
     fn play_takes_the_whole_list_sorted() {
         let page = Page::Playlist("a".into());
         let mut f = ListFind { page: Some(page.clone()), query: "daft".into(), ..Default::default() };
-        assert_eq!(f.sorted(&page, &songs()), None);
+        let tracks = songs();
+        assert_eq!(f.view(&page, &tracks).sorted, None);
         f.set_sort(&page, Sort::TitleDesc);
-        assert_eq!(f.sorted(&page, &songs()), Some(vec![2, 1, 3, 0]));
+        assert_eq!(f.view(&page, &tracks).sorted.as_deref(), Some(&[2, 1, 3, 0][..]));
     }
 
     #[test]
@@ -506,14 +630,29 @@ mod tests {
         let page = Page::Library(LibTab::Playlists);
         let mut f = ListFind::default();
         let mut cards = vec![card("chill"), card("Été"), card("bangers")];
-        assert_eq!(f.cards(&page, &cards), vec![0, 1, 2]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[0, 1, 2]);
         f.set_sort(&page, Sort::Title);
-        assert_eq!(f.cards(&page, &cards), vec![2, 0, 1]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[2, 0, 1]);
         f.set_sort(&page, Sort::TitleDesc);
-        assert_eq!(f.cards(&page, &cards), vec![1, 0, 2]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[1, 0, 2]);
         // A renamed playlist isn't left in its old place.
         cards[1].title = "Aardvark".into();
-        assert_eq!(f.cards(&page, &cards), vec![0, 2, 1]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[0, 2, 1]);
+    }
+
+    #[test]
+    fn the_grid_tracks_pin_order_and_targets_even_when_the_titles_match() {
+        let page = Page::Library(LibTab::Playlists);
+        let mut f = ListFind::default();
+        let mut cards = vec![card("a"), card("b"), card("c")];
+        cards[1].title = "a".into();
+        let mut pins = ["b".into(), "c".into()];
+        assert_eq!(f.cards(&page, &cards, &pins), &[1, 2, 0]);
+        pins.reverse();
+        assert_eq!(f.cards(&page, &cards, &pins), &[2, 1, 0]);
+        cards.swap(0, 1);
+        assert_eq!(f.cards(&page, &cards, &pins), &[2, 0, 1]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[0, 1, 2]);
     }
 
     #[test]
@@ -523,6 +662,6 @@ mod tests {
         let cards = vec![card("Radiohead"), card("ABBA"), card("Zappa")];
         f.set_sort(&page, Sort::Title);
         assert_eq!(f.sort(&page), Sort::Title);
-        assert_eq!(f.cards(&page, &cards), vec![1, 0, 2]);
+        assert_eq!(f.cards(&page, &cards, &[]), &[1, 0, 2]);
     }
 }

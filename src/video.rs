@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use openh264::OpenH264API;
@@ -18,8 +18,61 @@ use openh264::formats::YUVSource;
 use crate::audio::AudioStatus;
 use crate::innertube::VideoStream;
 
-/// Frames kept ready: under half a second, about 30 MB at 720p.
-const READY: usize = 12;
+/// Budget the actual decoded size, including a picture handed off for texture upload.
+/// At 1080p that's five waiting and one uploading; at 720p all twelve can still wait.
+const READY_BYTES: usize = 48 * 1024 * 1024;
+const MAX_READY: usize = 12;
+
+fn ready_frames((w, h): (usize, usize), pressure: bool) -> usize {
+    let budget = if pressure { 32 * 1024 * 1024 } else { READY_BYTES };
+    let pictures = budget / size_of::<egui::Color32>() / w.max(1) / h.max(1);
+    pictures.saturating_sub(1).clamp(1, MAX_READY)
+}
+
+/// Time only decode and color conversion, not the network or a full queue. Once
+/// the decoder is comfortably ahead, a shorter queue can absorb the same jitter.
+/// A slower decoder keeps all the headroom the pixel budget allows.
+#[derive(Default)]
+struct FrameBudget {
+    checked: Option<std::time::Instant>,
+    pressure: bool,
+    last_pts: Option<f64>,
+    samples: u32,
+    interval: f64,
+    cost: f64,
+}
+
+impl FrameBudget {
+    fn ready(&mut self, size: (usize, usize)) -> usize {
+        if self.checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            self.pressure = crate::trim::memory_pressure();
+            self.checked = Some(std::time::Instant::now());
+        }
+        let cap = ready_frames(size, self.pressure);
+        if self.samples >= 8 && self.cost < self.interval * 0.4 {
+            cap.min(((0.2 / self.interval).ceil() as usize).max(4))
+        } else {
+            cap
+        }
+    }
+
+    fn record(&mut self, pts: f64, work: Duration) {
+        let Some(last) = self.last_pts.replace(pts) else { return };
+        let gap = pts - last;
+        if !(0.005..=0.1).contains(&gap) { return; }
+        let weight = if self.samples == 0 { 1.0 } else { 0.125 };
+        self.interval += weight * (gap - self.interval);
+        self.cost += weight * (work.as_secs_f64() - self.cost);
+        self.samples = self.samples.saturating_add(1);
+    }
+}
+
+/// About 0.4 s at ordinary frame rates. Even a slow or uneven stream gets a few
+/// pictures ahead, but it needn't decode seconds of them while paused.
+fn video_full(frames: &VecDeque<Frame>, ready: usize) -> bool {
+    frames.len() >= ready || (frames.len() >= 3 && frames[frames.len() - 1].pts - frames[0].pts >= 0.35)
+}
+
 /// Decoded this far behind the clock, a frame isn't worth converting: it would never show.
 const LATE: f64 = 0.05;
 /// The clock this far before what's waiting to show is a seek back.
@@ -102,11 +155,21 @@ impl Colors {
 
 impl ToRgb {
     #[inline]
-    fn rgb(&self, y: i32, u: u8, v: u8) -> egui::Color32 {
-        let l = (y - self.black) * self.y + 32768;
+    fn chroma(&self, u: u8, v: u8) -> [i32; 3] {
         let (u, v) = (u as i32 - 128, v as i32 - 128);
-        let c = |x: i32| (x >> 16).clamp(0, 255) as u8;
-        egui::Color32::from_rgb(c(l + self.rv * v), c(l - self.gu * u - self.gv * v), c(l + self.bu * u))
+        [self.rv * v, -self.gu * u - self.gv * v, self.bu * u]
+    }
+
+    #[inline]
+    fn pixel(&self, y: i32, [r, g, b]: [i32; 3]) -> egui::Color32 {
+        let l = (y - self.black) * self.y + 32768;
+        let c = |x: i32| ((l + x) >> 16).clamp(0, 255) as u8;
+        egui::Color32::from_rgb(c(r), c(g), c(b))
+    }
+
+    #[inline]
+    fn rgb(&self, y: i32, u: u8, v: u8) -> egui::Color32 {
+        self.pixel(y, self.chroma(u, v))
     }
 }
 
@@ -398,7 +461,14 @@ fn parse_moof(moof: &[u8], moof_at: usize, track: &Track, out: &mut Vec<Sample>)
 
 /// A sample's length-prefixed NAL units with start codes, as the decoder takes them.
 fn annex_b(sample: &[u8], nal_len: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(sample.len() + 16);
+    let mut out = Vec::new();
+    write_annex_b(sample, nal_len, &mut out);
+    out
+}
+
+fn write_annex_b(sample: &[u8], nal_len: usize, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(sample.len() + 16);
     let mut i = 0;
     while i + nal_len <= sample.len() {
         let len = sample[i..i + nal_len].iter().fold(0usize, |n, b| n << 8 | *b as usize);
@@ -408,25 +478,26 @@ fn annex_b(sample: &[u8], nal_len: usize) -> Vec<u8> {
         out.extend_from_slice(nal);
         i += len;
     }
-    out
 }
 
 // ---------------------------------------------------------------------------- player
 
 pub struct Frame {
     pub pts: f64,
-    pub image: egui::ColorImage,
+    pub image: Arc<egui::ColorImage>,
 }
 
 /// The glow's size: stretched across the window it's soft on its own.
 pub const GLOW_SIZE: [usize; 2] = [32, 18];
 
 /// The frame's colours at [`GLOW_SIZE`], as averages of a few pixels from each block.
-pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
+pub fn glow_colors(frame: &egui::ColorImage, out: &mut Vec<[f32; 3]>) {
     let ([w, h], [gw, gh]) = (frame.size, GLOW_SIZE);
-    let mut out = Vec::with_capacity(gw * gh);
+    out.clear();
+    out.reserve(gw * gh);
     if w == 0 || h == 0 {
-        return vec![[0.0; 3]; gw * gh];
+        out.resize(gw * gh, [0.0; 3]);
+        return;
     }
     for gy in 0..gh {
         for gx in 0..gw {
@@ -441,7 +512,6 @@ pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
             out.push(sum);
         }
     }
-    out
 }
 
 /// The part of a frame inside black bars that came with the video (a 4:3 video sent as 16:9,
@@ -480,8 +550,9 @@ pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
 #[derive(Default)]
 struct Shared {
     frames: Mutex<VecDeque<Frame>>,
-    /// Told when the UI takes frames (it looks every frame it draws), and when it stops:
-    /// the decoding thread waits on it instead of looking every few milliseconds.
+    /// The video wakes its view on the first picture after a start, a seek or a stall.
+    view: OnceLock<egui::Context>,
+    /// The decoder waits here while the queue is full.
     taken: Condvar,
     stop: AtomicBool,
     failed: AtomicBool,
@@ -508,6 +579,22 @@ impl Shared {
     /// The UI looked for a frame: the thread sees to the room, or to a jumped clock.
     fn took(&self) {
         self.taken.notify_all();
+    }
+
+    fn push_video(&self, frame: Frame) {
+        let mut frames = self.frames.lock().unwrap();
+        let first = frames.is_empty();
+        frames.push_back(frame);
+        let queued = crate::perf::enabled().then(|| frames.iter().map(|f| f.image.pixels.len() * size_of::<egui::Color32>()).sum::<usize>());
+        drop(frames);
+        if let Some(bytes) = queued {
+            log::info!(target: "groova::perf", "perf: video_bytes={bytes}");
+        }
+        // No deadline was available to the UI with an empty queue. A paused seek
+        // needs this too, even if the previous picture is still up.
+        if first && !self.stop.load(Ordering::Relaxed) && let Some(view) = self.view.get() {
+            view.request_repaint();
+        }
     }
 
     fn stop(&self) {
@@ -547,18 +634,24 @@ impl Player {
         self.height
     }
 
-    /// The frame to show now, if a newer one than the last is due.
-    pub fn take_due(&self) -> Option<Frame> {
+    /// The newest picture due and the seconds on the song's clock until the next one.
+    /// Register the view before checking the queue, so an arrival can't go unnoticed.
+    pub fn take_due(&self, ctx: &egui::Context) -> (Option<Frame>, Option<f64>) {
+        self.shared.view.get_or_init(|| ctx.clone());
         let now = self.status.position_smooth().as_secs_f64();
         let mut frames = self.shared.frames.lock().unwrap();
         let mut due = None;
         while frames.front().is_some_and(|f| f.pts <= now) {
             due = frames.pop_front();
         }
+        let next = frames.front().map(|f| f.pts - now);
         drop(frames);
-        // Taken or not: a frame drawn is also when a seek or a resume shows.
-        self.shared.took();
-        due
+        // Pointer motion and lyrics can redraw much faster than the video. Only wake
+        // the decoder for room, a possible seek back, or a seek from the end.
+        if due.is_some() || next.is_none_or(|wait| wait > SEEK_BACK) {
+            self.shared.took();
+        }
+        (due, next)
     }
 
     /// It can't play: the picture stays.
@@ -600,19 +693,68 @@ impl Ord for Pts {
     }
 }
 
-/// The picture in `colors`. Not openh264's own `write_rgba8`, which takes every stream for
-/// full range and BT.601: on YouTube's that lifts black to grey.
-fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorImage {
+/// The decoder keeps a reference to each buffer. Only when both the queue and the
+/// renderer have let go can we write another picture into it, without a copy.
+struct Pictures {
+    colors: ToRgb,
+    buffers: Vec<Arc<egui::ColorImage>>,
+}
+
+impl Pictures {
+    fn new(colors: Colors) -> Self {
+        Self { colors: colors.to_rgb(), buffers: Vec::new() }
+    }
+
+    fn image(&mut self, yuv: &impl YUVSource, step: usize, ready: usize) -> Arc<egui::ColorImage> {
+        let (w, h) = yuv.dimensions();
+        let size = [w / step, h / step];
+        if self.buffers.first().is_some_and(|b| b.size != size) {
+            self.buffers.clear();
+        }
+        // A smaller budget releases unused pictures; the renderer keeps its own Arc.
+        self.buffers.truncate(ready + 1);
+        for buffer in &mut self.buffers {
+            if let Some(image) = Arc::get_mut(buffer) {
+                to_image(yuv, step, &self.colors, &mut image.pixels);
+                return buffer.clone();
+            }
+        }
+        let mut image = egui::ColorImage::filled(size, egui::Color32::TRANSPARENT);
+        to_image(yuv, step, &self.colors, &mut image.pixels);
+        let image = Arc::new(image);
+        // If more than one upload is still in flight, don't retain the extra buffer.
+        if self.buffers.len() < ready + 1 {
+            self.buffers.push(image.clone());
+        }
+        image
+    }
+}
+
+/// Not openh264's own `write_rgba8`, which takes every stream for full range and
+/// BT.601: on YouTube's that lifts black to grey.
+fn to_image(yuv: &impl YUVSource, step: usize, m: &ToRgb, pixels: &mut [egui::Color32]) {
     let (w, h) = yuv.dimensions();
+    if step != 1 || !w.is_multiple_of(2) || !h.is_multiple_of(2) {
+        return scaled_image(yuv, step, m, pixels);
+    }
     let (ys, us, vs) = yuv.strides();
     let (y, u, v) = (yuv.y(), yuv.u(), yuv.v());
-    let m = colors.to_rgb();
-    let mut pixels = Vec::with_capacity(w * h);
-    for row in 0..h {
-        let (yr, ur, vr) = (&y[row * ys..], &u[row / 2 * us..], &v[row / 2 * vs..]);
-        pixels.extend((0..w).map(|x| m.rgb(yr[x] as i32, ur[x / 2], vr[x / 2])));
+    // In 4:2:0 each 2×2 block has one pair of colour samples, even on a padded row.
+    let luma = |row: usize| y[row * ys..][..w].as_chunks::<2>().0;
+    for row in (0..h).step_by(2) {
+        let (a, b) = (luma(row), luma(row + 1));
+        let (ur, vr) = (&u[row / 2 * us..][..w / 2], &v[row / 2 * vs..][..w / 2]);
+        let (top, bottom) = pixels[row * w..][..2 * w].split_at_mut(w);
+        let (top, bottom) = (top.as_chunks_mut::<2>().0, bottom.as_chunks_mut::<2>().0);
+        for x in 0..w / 2 {
+            let chroma = m.chroma(ur[x], vr[x]);
+            let rgb = |l: u8| m.pixel(l as i32, chroma);
+            // Keep the four pixels explicit. Array::map here can leave two iterator
+            // calls per block in the innermost loop instead of vectorizing the math.
+            top[x] = [rgb(a[x][0]), rgb(a[x][1])];
+            bottom[x] = [rgb(b[x][0]), rgb(b[x][1])];
+        }
     }
-    egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
 fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
@@ -629,6 +771,10 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
     log::info!("video: {}x{}, {} fragments", stream.width, stream.height, fragments.len());
 
     let mut decoder = new_decoder(&track)?;
+    let mut pictures = Pictures::new(track.colors);
+    let mut budget = FrameBudget::default();
+    let mut ready = MAX_READY;
+    let mut nal = Vec::new();
     let mut next = fragment_at(&fragments, status.position_smooth().as_secs_f64());
     let mut pending: BinaryHeap<Pts> = BinaryHeap::new();
     // The last frame out of the decoder: with none waiting to show, where the picture is.
@@ -654,8 +800,8 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
             shared.nap(|_| true, LOOK_EVERY);
             continue;
         }
-        if shared.frames.lock().unwrap().len() >= READY {
-            shared.nap(|f| f.len() >= READY, LOOK_EVERY);
+        if video_full(&shared.frames.lock().unwrap(), ready) {
+            shared.nap(|f| video_full(f, ready), LOOK_EVERY);
             continue;
         }
         let f = fragments[next];
@@ -681,14 +827,18 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
                     continue;
                 }
                 pending.push(Pts(sample.pts));
-                let Ok(Some(yuv)) = decoder.decode(&annex_b(data, track.nal_len)) else { continue };
+                write_annex_b(data, track.nal_len, &mut nal);
+                let decoding = std::time::Instant::now();
+                let Ok(Some(yuv)) = decoder.decode(&nal) else { continue };
+                let decode_time = decoding.elapsed();
                 let Some(Pts(pts)) = pending.pop() else { continue };
                 last_out = pts;
                 if pts < clock - LATE {
                     continue;
                 }
-                let frame = Frame { pts, image: to_image(&yuv, track.colors) };
-                // Paused, or decoding ahead: wait with this frame for room.
+                ready = budget.ready(yuv.dimensions());
+                // Wait before converting: the decoder already owns the YUV picture.
+                // On a seek or a stall it may never need an RGBA buffer at all.
                 loop {
                     if shared.stop.load(Ordering::Relaxed) {
                         break 'play;
@@ -698,12 +848,18 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
                         restart = Some(at);
                         continue 'play;
                     }
-                    if shared.frames.lock().unwrap().len() < READY {
+                    if pts < now - LATE || !video_full(&shared.frames.lock().unwrap(), ready) {
                         break;
                     }
-                    shared.nap(|f| f.len() >= READY, LOOK_EVERY);
+                    shared.nap(|f| video_full(f, ready), LOOK_EVERY);
                 }
-                shared.frames.lock().unwrap().push_back(frame);
+                if pts < status.position_smooth().as_secs_f64() - LATE {
+                    continue;
+                }
+                let converting = std::time::Instant::now();
+                let image = pictures.image(&yuv, 1, ready);
+                budget.record(pts, decode_time + converting.elapsed());
+                shared.push_video(Frame { pts, image });
                 if let Some((since, from)) = waiting_since.take() {
                     log::info!("video: picture {:.0} ms after starting at {from:.1} s", since.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -819,14 +975,11 @@ const LOOP_READY: usize = 3;
 /// `yuv` at 1/`step` of its size, as [`to_image`] has its colours. Smaller in the
 /// conversion itself: it costs as much as decoding at full size, and the cover shows no
 /// more than its own size. Each pixel's light is the average of the 2×2 it starts.
-fn scaled_image(yuv: &openh264::decoder::DecodedYUV, step: usize, colors: Colors) -> egui::ColorImage {
+fn scaled_image(yuv: &impl YUVSource, step: usize, m: &ToRgb, pixels: &mut [egui::Color32]) {
     let (w, h) = yuv.dimensions();
-    let step = step.max(1);
-    let m = colors.to_rgb();
     let (ow, oh) = (w / step, h / step);
     let (ys, us, vs) = yuv.strides();
     let (y, u, v) = (yuv.y(), yuv.u(), yuv.v());
-    let mut pixels = Vec::with_capacity(ow * oh);
     for oy in 0..oh {
         let sy = oy * step;
         let (row, below) = (&y[sy * ys..], &y[(sy + (step > 1) as usize) * ys..]);
@@ -834,10 +987,9 @@ fn scaled_image(yuv: &openh264::decoder::DecodedYUV, step: usize, colors: Colors
         for ox in 0..ow {
             let sx = ox * step;
             let l = if step > 1 { (row[sx] as i32 + row[sx + 1] as i32 + below[sx] as i32 + below[sx + 1] as i32 + 2) >> 2 } else { row[sx] as i32 };
-            pixels.push(m.rgb(l, ur[sx / 2], vr[sx / 2]));
+            pixels[oy * ow + ox] = m.rgb(l, ur[sx / 2], vr[sx / 2]);
         }
     }
-    egui::ColorImage { size: [ow, oh], source_size: egui::vec2(ow as f32, oh as f32), pixels }
 }
 
 /// An animated cover: a clip looping on its own clock, which only runs while the music
@@ -955,7 +1107,18 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
     let (times, length) = loop_times(&samples.iter().map(|s| s.1).collect::<Vec<_>>());
     let samples: Vec<(Vec<u8>, f64)> = samples.into_iter().zip(times).map(|((data, _), t)| (data, t)).collect();
     log::info!("animated cover: {} frames, {length:.1} s", samples.len());
-    let room = || room(shared, LOOP_READY, LOOP_LOOK_EVERY);
+    let mut pictures = Pictures::new(track.colors);
+    let mut enqueue = |yuv: &openh264::decoder::DecodedYUV, pts| {
+        let (w, h) = yuv.dimensions();
+        let step = (w / side as usize).max(1);
+        let ready = LOOP_READY.min(ready_frames((w / step, h / step), false));
+        if !room(shared, ready, LOOP_LOOK_EVERY) {
+            return false;
+        }
+        let image = pictures.image(yuv, step, ready);
+        shared.frames.lock().unwrap().push_back(Frame { pts, image });
+        true
+    };
     for lap in 0u64.. {
         // A fresh decoder each lap: the clip starts on a key frame, with nothing held over.
         let mut decoder = new_decoder(&track)?;
@@ -965,20 +1128,16 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
             pending.push(Pts(*pts));
             let Ok(Some(yuv)) = decoder.decode(data) else { continue };
             let Some(Pts(pts)) = pending.pop() else { continue };
-            let image = scaled_image(&yuv, (yuv.dimensions().0 / side as usize).max(1), track.colors);
-            if !room() {
+            if !enqueue(&yuv, at(pts)) {
                 return Ok(());
             }
-            shared.frames.lock().unwrap().push_back(Frame { pts: at(pts), image });
         }
         // The last few, which the decoder holds back for reordering.
-        let rest: Vec<egui::ColorImage> = decoder.flush_remaining().unwrap_or_default().iter().map(|yuv| scaled_image(yuv, (yuv.dimensions().0 / side as usize).max(1), track.colors)).collect();
-        for image in rest {
+        for yuv in decoder.flush_remaining().unwrap_or_default() {
             let Some(Pts(pts)) = pending.pop() else { break };
-            if !room() {
+            if !enqueue(&yuv, at(pts)) {
                 return Ok(());
             }
-            shared.frames.lock().unwrap().push_back(Frame { pts: at(pts), image });
         }
     }
     Ok(())
@@ -1000,7 +1159,7 @@ mod tests {
     }
 
     fn blank(pts: f64) -> Frame {
-        Frame { pts, image: egui::ColorImage::filled([1, 1], egui::Color32::BLACK) }
+        Frame { pts, image: Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::BLACK)) }
     }
 
     /// A thread waiting for room with a long timeout, as the decoder does, reporting each
@@ -1047,7 +1206,7 @@ mod tests {
         let status = Arc::new(AudioStatus::default());
         let player = Player { shared: shared.clone(), status, height: 0 };
         // Nothing due yet (the clock is at 0), but the thread is told to look again.
-        assert!(player.take_due().is_none());
+        assert!(player.take_due(&egui::Context::default()).0.is_none());
         drop(player);
         assert!(!rx.recv_timeout(Duration::from_secs(5)).unwrap());
         assert!(shared.stop.load(Ordering::Relaxed));
@@ -1090,7 +1249,8 @@ mod tests {
     fn the_glow_follows_the_colours_where_they_are() {
         let (w, h) = (64, 36);
         let pixels = (0..w * h).map(|i| if i % w < w / 2 { egui::Color32::from_rgb(200, 0, 0) } else { egui::Color32::from_rgb(0, 0, 200) }).collect();
-        let glow = glow_colors(&egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels });
+        let mut glow = Vec::new();
+        glow_colors(&egui::ColorImage::new([w, h], pixels), &mut glow);
         assert_eq!(glow.len(), GLOW_SIZE[0] * GLOW_SIZE[1]);
         assert_eq!(glow[0], [200.0, 0.0, 0.0]);
         assert_eq!(glow[GLOW_SIZE[0] - 1], [0.0, 0.0, 200.0]);
@@ -1225,6 +1385,74 @@ mod tests {
     }
 
     #[test]
+    fn video_queue_respects_pixels_pressure_time_and_measured_work() {
+        let hd = (1280, 720);
+        assert_eq!(ready_frames(hd, false), 12);
+        assert_eq!(ready_frames((1920, 1080), false), 5);
+        assert_eq!(ready_frames((1920, 1080), true), 3);
+        assert_eq!(ready_frames((3840, 2160), true), 1);
+        let mut budget = FrameBudget { checked: Some(std::time::Instant::now()), ..Default::default() };
+        for n in 0..10 { budget.record(n as f64 / 25.0, Duration::from_millis(5)); }
+        assert_eq!(budget.ready(hd), 5);
+        for n in 10..30 { budget.record(n as f64 / 25.0, Duration::from_millis(35)); }
+        assert_eq!(budget.ready(hd), 12);
+        budget.pressure = true;
+        assert_eq!(budget.ready(hd), 8);
+        let mut queue = VecDeque::from([blank(0.0), blank(0.2)]);
+        assert!(!video_full(&queue, 5));
+        assert!(video_full(&queue, 2));
+        queue.push_back(blank(0.4));
+        assert!(video_full(&queue, 5));
+    }
+
+    #[test]
+    fn conversion_matches_each_matrix_and_recycles_only_unshared_pixels() {
+        let size = (64, 32);
+        let data: Vec<u8> = (0..size.0 * size.1 * 3).map(|i| (i * 43) as u8).collect();
+        let yuv = openh264::formats::YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&data, size));
+        for full_range in [false, true] {
+            for bt601 in [false, true] {
+                let mut pics = Pictures::new(Colors { full_range, bt601 });
+                let mut expected = vec![egui::Color32::BLACK; size.0 * size.1];
+                scaled_image(&yuv, 1, &pics.colors, &mut expected);
+                let first = pics.image(&yuv, 1, 5);
+                assert_eq!(first.pixels, expected);
+                let second = pics.image(&yuv, 1, 5);
+                assert!(!Arc::ptr_eq(&first, &second));
+                let ptr = first.pixels.as_ptr();
+                drop(first);
+                let reused = pics.image(&yuv, 1, 5);
+                assert_eq!(reused.pixels.as_ptr(), ptr);
+                let third = pics.image(&yuv, 1, 5);
+                assert_eq!(pics.buffers.len(), 3);
+                drop(third);
+                let _ = pics.image(&yuv, 1, 1);
+                assert_eq!(pics.buffers.len(), 2);
+                assert_eq!(second.pixels, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn full_size_conversion_ignores_padding_in_each_plane() {
+        let (w, h) = (70, 10);
+        let (ys, us, vs) = (96, 48, 40);
+        let plane = |len, k| (0..len).map(|i: usize| (i * k + i / 3) as u8).collect::<Vec<_>>();
+        let (y, u, v) = (plane(ys * h, 37), plane(us * h / 2, 91), plane(vs * h / 2, 19));
+        let frame = openh264::formats::YUVSlices::new((&y, &u, &v), (w, h), (ys, us, vs));
+        for full_range in [false, true] {
+            for bt601 in [false, true] {
+                let m = Colors { full_range, bt601 }.to_rgb();
+                let mut expected = vec![egui::Color32::BLACK; w * h];
+                let mut got = vec![egui::Color32::TRANSPARENT; w * h];
+                scaled_image(&frame, 1, &m, &mut expected);
+                to_image(&frame, 1, &m, &mut got);
+                assert_eq!(got, expected);
+            }
+        }
+    }
+
+    #[test]
     fn a_clip_frame_shrinks_with_the_colours_of_the_full_one() {
         // A 4×4 frame through the real decoder would need a whole H.264 stream; the
         // conversion is checked on its own against the full-size one instead.
@@ -1235,10 +1463,11 @@ mod tests {
         let stream = enc.encode(&yuv).unwrap().to_vec();
         let mut dec = Decoder::new().unwrap();
         let frame = dec.decode(&stream).unwrap().expect("a frame");
-        let full = to_image(&frame, Colors::default());
-        let half = scaled_image(&frame, 2, Colors::default());
+        let mut pictures = Pictures::new(Colors::default());
+        let full = pictures.image(&frame, 1, LOOP_READY);
+        let half = pictures.image(&frame, 2, LOOP_READY);
         assert_eq!(half.size, [w / 2, h / 2]);
-        assert_eq!(scaled_image(&frame, 1, Colors::default()).size, [w, h]);
+        assert_eq!(pictures.image(&frame, 1, LOOP_READY).size, [w, h]);
         let near = |a: egui::Color32, b: egui::Color32| a.to_array().iter().zip(b.to_array()).all(|(x, y)| (*x as i32 - y as i32).abs() <= 4);
         for (x, y) in [(4, 4), (28, 10), (40, 12), (60, 28)] {
             assert!(near(half.pixels[(y / 2) * (w / 2) + x / 2], full.pixels[y * w + x]), "at {x},{y}");

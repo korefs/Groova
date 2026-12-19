@@ -1,6 +1,7 @@
 ### Options and descriptions used in Settings.
 
 extra-renderer-desc = Usa { $api } (wgpu) no lugar de OpenGL. Usa cerca de três vezes mais memória. Experimente se houver problemas na imagem com OpenGL. Se { $api } não iniciar, o aplicativo volta para OpenGL.
+extra-renderer-software = O Groova está usando a CPU para desenhar a interface nesta sessão. Instale ou atualize o driver de vídeo e reabra o Groova para tentar usar a aceleração gráfica novamente. Esta opção vale para a próxima inicialização.
 extra-channel-release-desc = Versões estáveis estão prontas para uso diário. Compilações noturnas são experimentais e podem falhar.
 extra-theme-accessible-name = Tema: { $name }
 extra-built-in = Integrado

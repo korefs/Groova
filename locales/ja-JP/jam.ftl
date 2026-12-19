@@ -62,3 +62,7 @@ jam-queue-limit = キューは上限の { $count } 曲です。1 曲再生され
 jam-explicit-skipped = { $name } が追加した E マーク付きの曲をスキップしました
 jam-guest-added = { $name } が「{ $title }」を追加しました
 jam-guest-queued-next = { $name } が「{ $title }」を次の曲に追加しました
+
+jam-guest-waiting = ゲスト1人あたりの曲数上限
+jam-guest-waiting-desc = 各ゲストが同時に再生待ちにできる曲数の上限です。
+jam-guest-waiting-unlimited = 無制限

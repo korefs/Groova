@@ -4,30 +4,55 @@
 //! Reusing the backend's reqwest client avoids a second HTTP/TLS stack in the binary.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImagePoll, LoadError, SizeHint, SizedTexture, TextureLoadResult, TextureLoader, TexturePoll};
 use egui::{TextureHandle, TextureOptions, Vec2};
+use tokio::sync::{Semaphore, oneshot};
 
 use crate::backend::Backend;
 
 /// A failed download is tried again when it's next needed after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Give a cover scrolled out of view a little time to come back before canceling it.
+const PENDING_UNUSED: Duration = Duration::from_secs(5);
+/// Run age-based cleanup about once a second during animation, not on every pass.
+const SWEEP_PASSES: u64 = 60;
 /// Thumbnails up to this size are also kept on disk, so the next launch shows them at
 /// once (the account picture, playlist covers, the home feed).
 const DISK_MAX_FILE: usize = 256 * 1024;
 /// The disk cache is trimmed to this, oldest first, at launch.
 const DISK_BUDGET: u64 = 64 * 1024 * 1024;
-/// A page full of covers doesn't ask for them all at once.
-const MAX_DOWNLOADS: usize = 8;
+/// A page full of covers doesn't ask for them all at once. Slow downloads shouldn't
+/// hold up the pictures already on disk, including those in downloaded songs.
+static DOWNLOADS: Semaphore = Semaphore::const_new(8);
+const MAX_DISK_JOBS: usize = 4;
+static DISK_JOBS: Semaphore = Semaphore::const_new(MAX_DISK_JOBS);
+/// Limit each response while it's coming in, before it counts against the cache.
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// Downloaded pictures not made into textures yet, kept in memory.
 const BYTES_BUDGET: usize = 32 * 1024 * 1024;
 
+struct Picture {
+    bytes: Arc<[u8]>,
+    mime: Option<String>,
+}
+
 enum Entry {
-    Pending,
-    Ready(Arc<[u8]>, Option<String>),
+    /// Dropping this receiver tells just this request to stop, even if the same URI
+    /// is requested again before the old task runs.
+    Pending { seen: Instant, _keep: oneshot::Receiver<()> },
+    Ready(Picture),
     Failed(String, Instant),
+}
+
+#[derive(Default)]
+struct ByteCache {
+    entries: HashMap<String, Entry>,
+    total_bytes: usize,
+    pending: usize,
 }
 
 fn is_http(uri: &str) -> bool {
@@ -38,71 +63,175 @@ fn is_http(uri: &str) -> bool {
 pub const FILE_COVER: &str = "song-cover://";
 
 pub struct HttpImages {
-    backend: Backend,
-    cache: Arc<Mutex<HashMap<String, Entry>>>,
-    dir: std::path::PathBuf,
-    /// Downloads wait for one of these.
-    turns: Arc<tokio::sync::Semaphore>,
+    backend: Arc<Backend>,
+    cache: Arc<Mutex<ByteCache>>,
+    dir: Arc<Path>,
 }
 
 impl HttpImages {
     pub fn new(backend: Backend) -> Self {
         let dir = backend.data_dir().join("thumbs");
-        let _ = std::fs::create_dir_all(&dir);
-        trim(&dir);
-        Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
+        backend.spawn(trim_thumbnails(dir.clone(), DISK_BUDGET));
+        Self { backend: Arc::new(backend), cache: Default::default(), dir: dir.into() }
     }
 }
 
-/// A download's outcome, unless `uri` was forgotten while in flight. Pictures that never
-/// become a texture (one that can't be decoded) would otherwise stay: past the budget,
-/// others go. One still wanted just comes again, mostly from the disk.
-fn store(cache: &Mutex<HashMap<String, Entry>>, uri: &str, entry: Entry) {
-    let mut cache = cache.lock().unwrap();
-    let Some(slot) = cache.get_mut(uri) else { return };
-    *slot = entry;
-    let mut total: usize = cache.values().map(|e| if let Entry::Ready(b, _) = e { b.len() } else { 0 }).sum();
-    if total <= BYTES_BUDGET {
-        return;
+impl ByteCache {
+    fn get(&mut self, uri: &str) -> Option<BytesLoadResult> {
+        Some(match self.entries.get_mut(uri)? {
+            Entry::Ready(picture) => Ok(BytesPoll::Ready {
+                size: None,
+                bytes: Bytes::Shared(picture.bytes.clone()),
+                mime: picture.mime.clone(),
+            }),
+            Entry::Pending { seen, .. } => {
+                *seen = Instant::now();
+                Ok(BytesPoll::Pending { size: None })
+            }
+            Entry::Failed(e, at) if at.elapsed() < RETRY_AFTER => Err(LoadError::Loading(e.clone())),
+            Entry::Failed(..) => return None,
+        })
     }
-    cache.retain(|k, e| {
-        let Entry::Ready(b, _) = e else { return true };
-        if total <= BYTES_BUDGET || k == uri {
-            return true;
+
+    /// Start a miss or retry an expired failure, under the same lock as `get`.
+    fn start(&mut self, uri: &str) -> oneshot::Sender<()> {
+        let (request, keep) = oneshot::channel();
+        let old = self.entries.insert(uri.to_owned(), Entry::Pending { seen: Instant::now(), _keep: keep });
+        debug_assert!(matches!(old, None | Some(Entry::Failed(..))));
+        self.pending += 1;
+        request
+    }
+
+    fn store(&mut self, uri: &str, request: &oneshot::Sender<()>, result: anyhow::Result<Picture>) -> bool {
+        // Forget can race the last await. Check under the lock so an old result
+        // can't replace a new request for the same URI.
+        if request.is_closed() {
+            return false;
         }
-        total -= b.len();
-        false
-    });
+        let Some(slot) = self.entries.get_mut(uri) else { return false };
+        debug_assert!(matches!(slot, Entry::Pending { .. }));
+        self.pending -= 1;
+        *slot = match result {
+            Ok(picture) => {
+                self.total_bytes += picture.bytes.len();
+                Entry::Ready(picture)
+            }
+            Err(e) => Entry::Failed(e.to_string(), Instant::now()),
+        };
+        self.trim(uri, BYTES_BUDGET);
+        true
+    }
+
+    /// Pictures never made into textures (e.g. one that can't be decoded) would
+    /// otherwise stay. Keep the one just loaded; the others can be read again.
+    fn trim(&mut self, keep: &str, budget: usize) {
+        if self.total_bytes <= budget {
+            return;
+        }
+        let evicted = self.entries.extract_if(|uri, entry| uri != keep && matches!(entry, Entry::Ready(_)));
+        for (_, entry) in evicted {
+            if let Entry::Ready(picture) = entry {
+                self.total_bytes -= picture.bytes.len();
+            }
+            if self.total_bytes <= budget {
+                break;
+            }
+        }
+    }
+
+    fn forget(&mut self, uri: &str) {
+        match self.entries.remove(uri) {
+            Some(Entry::Ready(picture)) => self.total_bytes -= picture.bytes.len(),
+            Some(Entry::Pending { .. }) => self.pending -= 1,
+            Some(Entry::Failed(..)) | None => {}
+        }
+    }
+
+    fn sweep(&mut self, now: Instant) {
+        self.entries.retain(|_, entry| match entry {
+            Entry::Failed(_, at) => now.duration_since(*at) < RETRY_AFTER,
+            Entry::Pending { seen, .. } if now.duration_since(*seen) >= PENDING_UNUSED => {
+                self.pending -= 1;
+                false
+            }
+            _ => true,
+        });
+    }
 }
 
 /// Where `uri` is kept on disk. Thumbnail URLs change when the picture does.
-fn disk_path(dir: &std::path::Path, uri: &str) -> std::path::PathBuf {
+fn disk_path(dir: &Path, uri: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     uri.hash(&mut h);
     dir.join(format!("{:016x}", h.finish()))
 }
 
-/// Keep the disk cache under its budget, dropping the least recently used files.
-fn trim(dir: &std::path::Path) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut files: Vec<_> = rd
-        .flatten()
-        .filter_map(|f| {
-            let m = f.metadata().ok()?;
-            Some((m.modified().ok()?, m.len(), f.path()))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
-    files.sort();
-    for (_, len, path) in files {
-        if total <= DISK_BUDGET {
-            break;
-        }
-        if std::fs::remove_file(path).is_ok() {
-            total -= len;
-        }
+/// Wait before spawning, not on a blocking thread. Once started, even a canceled
+/// cover read holds its turn until the file's tags have actually been read.
+async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> anyhow::Result<T> {
+    let turn = DISK_JOBS.acquire().await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    }).await?)
+}
+
+async fn trim_thumbnails(dir: PathBuf, budget: u64) {
+    // Names are plain URL hashes. The shared trim sorts only over budget;
+    // write_atomic creates the folder on the first write if it isn't there.
+    let _ = on_disk(move || crate::cache::trim(&dir, "", budget, |_, _| false)).await;
+}
+
+fn read_thumbnail(path: &Path) -> Option<Picture> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(DISK_MAX_FILE as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() || bytes.len() > DISK_MAX_FILE {
+        return None;
     }
+    crate::cache::touch(path);
+    Some(Picture { bytes: bytes.into(), mime: None })
+}
+
+async fn download(http: &reqwest::Client, uri: &str, limit: usize) -> anyhow::Result<Picture> {
+    let mut resp = http.get(uri).send().await?.error_for_status()?;
+    let len = resp.content_length().unwrap_or(0);
+    anyhow::ensure!(len <= limit as u64, "image too large");
+    let mime = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    // Compressed and chunked responses need not advertise a length.
+    let mut bytes = Vec::with_capacity((len as usize).min(DISK_MAX_FILE));
+    while let Some(chunk) = resp.chunk().await? {
+        anyhow::ensure!(chunk.len() <= limit - bytes.len(), "image too large");
+        bytes.extend_from_slice(&chunk);
+    }
+    anyhow::ensure!(!bytes.is_empty(), "empty image");
+    Ok(Picture { bytes: bytes.into(), mime })
+}
+
+async fn load_picture(backend: &Backend, dir: &Path, uri: &str) -> anyhow::Result<Picture> {
+    // The song's own file stays available offline and needs no second copy on disk.
+    if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
+        return on_disk(move || {
+            let bytes = crate::downloads::cover(&id).filter(|b| !b.is_empty()).ok_or_else(|| anyhow::anyhow!("no cover in the file"))?;
+            anyhow::ensure!(bytes.len() <= BYTES_BUDGET, "image too large");
+            Ok(Picture { bytes: bytes.into(), mime: None })
+        }).await?;
+    }
+    let file = disk_path(dir, uri);
+    let path = file.clone();
+    if let Ok(Some(picture)) = on_disk(move || read_thumbnail(&path)).await {
+        return Ok(picture);
+    }
+    // A slow disk must not leave an unbounded queue of completed downloads in memory.
+    let _turn = DOWNLOADS.acquire().await?;
+    let picture = download(&backend.http(), uri, MAX_RESPONSE_BYTES).await?;
+    if picture.bytes.len() <= DISK_MAX_FILE {
+        let bytes = picture.bytes.clone();
+        let _ = on_disk(move || crate::cache::write_atomic(&file, &bytes)).await;
+    }
+    Ok(picture)
 }
 
 impl BytesLoader for HttpImages {
@@ -114,92 +243,197 @@ impl BytesLoader for HttpImages {
         if !is_http(uri) && !uri.starts_with(FILE_COVER) {
             return Err(LoadError::NotSupported);
         }
-        let mut cache = self.cache.lock().unwrap();
-        match cache.get(uri) {
-            Some(Entry::Ready(bytes, mime)) => {
-                return Ok(BytesPoll::Ready {
-                    size: None,
-                    bytes: Bytes::Shared(bytes.clone()),
-                    mime: mime.clone(),
-                });
+        let mut request = {
+            let mut cache = self.cache.lock().unwrap();
+            if let Some(result) = cache.get(uri) {
+                return result;
             }
-            Some(Entry::Pending) => return Ok(BytesPoll::Pending { size: None }),
-            Some(Entry::Failed(e, at)) if at.elapsed() < RETRY_AFTER => return Err(LoadError::Loading(e.clone())),
-            Some(Entry::Failed(..)) | None => {}
-        }
-        cache.insert(uri.to_owned(), Entry::Pending);
-        drop(cache);
-
-        let (http, cache, uri, backend) =
-            (self.backend.http(), self.cache.clone(), uri.to_owned(), self.backend.clone());
-        let turns = self.turns.clone();
-        let file = disk_path(&self.dir, &uri);
+            cache.start(uri)
+        };
+        let cache = Arc::downgrade(&self.cache);
+        let (backend, dir, uri) = (self.backend.clone(), self.dir.clone(), uri.to_owned());
         self.backend.spawn(async move {
-            // From the song's file, which is kept anyway: not copied to the disk cache.
-            if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
-                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
-                    Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
-                    _ => Entry::Failed("no cover in the file".into(), Instant::now()),
-                };
-                store(&cache, &uri, entry);
-                backend.wake();
-                return;
-            }
-            if let Ok(bytes) = std::fs::read(&file) {
-                // Touch it, so trimming drops pictures that aren't used any more.
-                let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
-                backend.wake();
-                return;
-            }
-            let res = async {
-                let _turn = turns.acquire().await;
-                let resp = http.get(&uri).send().await?.error_for_status()?;
-                let mime = resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
-                Ok::<_, reqwest::Error>((resp.bytes().await?, mime))
-            }
-            .await;
-            let entry = match res {
-                Ok((bytes, mime)) => {
-                    if bytes.len() <= DISK_MAX_FILE {
-                        let _ = std::fs::write(&file, &bytes);
-                    }
-                    Entry::Ready(Arc::from(&bytes[..]), mime)
-                }
-                Err(e) => Entry::Failed(e.to_string(), Instant::now()),
+            let result = tokio::select! {
+                biased;
+                _ = request.closed() => return,
+                result = load_picture(&backend, &dir, &uri) => result,
             };
-            store(&cache, &uri, entry);
-            backend.wake();
+            let Some(cache) = cache.upgrade() else { return };
+            let stored = cache.lock().unwrap().store(&uri, &request, result);
+            if stored {
+                backend.wake();
+            }
         });
         Ok(BytesPoll::Pending { size: None })
     }
 
     fn forget(&self, uri: &str) {
-        self.cache.lock().unwrap().remove(uri);
+        self.cache.lock().unwrap().forget(uri);
     }
 
     fn forget_all(&self) {
-        self.cache.lock().unwrap().clear();
+        *self.cache.lock().unwrap() = ByteCache::default();
+    }
+
+    fn end_pass(&self, pass_index: u64) {
+        if pass_index.is_multiple_of(SWEEP_PASSES) {
+            self.cache.lock().unwrap().sweep(Instant::now());
+        }
     }
 
     fn byte_size(&self) -> usize {
-        self.cache
-            .lock()
-            .unwrap()
-            .values()
-            .map(|e| match e {
-                Entry::Ready(b, _) => b.len(),
-                _ => 0,
-            })
-            .sum()
+        self.cache.lock().unwrap().total_bytes
     }
 
     fn has_pending(&self) -> bool {
-        self.cache.lock().unwrap().values().any(|e| matches!(e, Entry::Pending))
+        self.cache.lock().unwrap().pending != 0
+    }
+}
+
+#[cfg(test)]
+mod byte_cache_tests {
+    use super::*;
+
+    fn picture(size: usize) -> Picture {
+        Picture { bytes: vec![0; size].into(), mime: None }
+    }
+
+    #[test]
+    fn byte_and_pending_counts_follow_completions_eviction_and_forget() {
+        let mut cache = ByteCache::default();
+        let first = cache.start("first");
+        let second = cache.start("second");
+        let _waiting = cache.start("waiting");
+        let failed = cache.start("failed");
+        assert_eq!(cache.pending, 4);
+        assert!(cache.store("first", &first, Ok(picture(7))));
+        assert!(cache.store("second", &second, Ok(picture(5))));
+        assert!(cache.store("failed", &failed, Err(anyhow::anyhow!("offline"))));
+        assert_eq!((cache.total_bytes, cache.pending), (12, 1));
+
+        cache.trim("second", 10);
+        assert_eq!((cache.total_bytes, cache.pending), (5, 1));
+        assert!(cache.get("first").is_none());
+        assert!(matches!(cache.get("second"), Some(Ok(BytesPoll::Ready { .. }))));
+        assert!(matches!(cache.get("waiting"), Some(Ok(BytesPoll::Pending { .. }))));
+        assert!(matches!(cache.get("failed"), Some(Err(LoadError::Loading(_)))));
+        cache.forget("second");
+        cache.forget("second");
+        cache.forget("waiting");
+        assert_eq!((cache.total_bytes, cache.pending), (0, 0));
+    }
+
+    #[test]
+    fn a_forgotten_request_cannot_complete_its_replacement() {
+        let mut cache = ByteCache::default();
+        let old = cache.start("same");
+        cache.forget("same");
+        let new = cache.start("same");
+        assert!(old.is_closed());
+        assert!(!cache.store("same", &old, Ok(picture(9))));
+        assert_eq!((cache.total_bytes, cache.pending), (0, 1));
+        assert!(cache.store("same", &new, Ok(picture(3))));
+        assert_eq!((cache.total_bytes, cache.pending), (3, 0));
+    }
+
+    #[test]
+    fn sweep_expires_failures_and_only_cancels_unseen_requests() {
+        let mut cache = ByteCache::default();
+        let gone = cache.start("gone");
+        let visible = cache.start("visible");
+        let now = Instant::now();
+        for entry in cache.entries.values_mut() {
+            if let Entry::Pending { seen, .. } = entry {
+                *seen = now - PENDING_UNUSED;
+            }
+        }
+        cache.entries.insert("old".into(), Entry::Failed("offline".into(), now - RETRY_AFTER));
+        cache.entries.insert("recent".into(), Entry::Failed("offline".into(), now));
+        assert!(cache.get("old").is_none(), "a retry doesn't wait for a sweep");
+        assert!(cache.get("visible").is_some());
+        cache.sweep(Instant::now());
+        assert!(gone.is_closed() && !visible.is_closed());
+        assert_eq!(cache.pending, 1);
+        assert!(!cache.entries.contains_key("old"));
+        assert!(cache.entries.contains_key("recent"));
+    }
+
+    #[test]
+    fn disk_hits_are_touched_and_oversized_files_are_misses() {
+        use std::time::SystemTime;
+        let dir = std::env::temp_dir().join(format!("groova-thumb-test-{}", std::process::id()));
+        let path = disk_path(&dir, "https://example.test/cover");
+        crate::cache::write_atomic(&path, b"cover").unwrap();
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        assert_eq!(&*read_thumbnail(&path).unwrap().bytes, b"cover");
+        assert!(std::fs::metadata(&path).unwrap().modified().unwrap() > old);
+        std::fs::write(&path, vec![0; DISK_MAX_FILE + 1]).unwrap();
+        assert!(read_thumbnail(&path).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn disk_trim_keeps_the_budget_and_drops_the_oldest_first() {
+        let dir = std::env::temp_dir().join(format!("groova-thumb-trim-test-{}", std::process::id()));
+        let first = disk_path(&dir, "https://example.test/first");
+        let second = disk_path(&dir, "https://example.test/second");
+        crate::cache::write_atomic(&first, b"ab").unwrap();
+        crate::cache::write_atomic(&second, b"cd").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        std::fs::File::options().write(true).open(&first).unwrap().set_modified(old).unwrap();
+        trim_thumbnails(dir.clone(), 4).await;
+        assert!(first.exists() && second.exists());
+        trim_thumbnails(dir.clone(), 3).await;
+        assert!(!first.exists() && second.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_canceled_disk_job_keeps_its_permit_until_the_read_finishes() {
+        let _others = DISK_JOBS.acquire_many((MAX_DISK_JOBS - 1) as u32).await.unwrap();
+        let (started, waiting) = oneshot::channel();
+        let (finish, release) = std::sync::mpsc::channel();
+        let job = tokio::spawn(on_disk(move || {
+            started.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).unwrap();
+        }));
+        waiting.await.unwrap();
+        job.abort();
+        assert!(job.await.is_err());
+        assert_eq!(DISK_JOBS.available_permits(), 0);
+        finish.send(()).unwrap();
+        let _last = tokio::time::timeout(Duration::from_secs(5), DISK_JOBS.acquire()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn declared_and_chunked_downloads_obey_the_same_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/thumb", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // Neither oversized response finishes. Refuse them without waiting for EOF.
+            let mut sockets = Vec::new();
+            for response in [
+                "Content-Length: 5\r\n\r\n",
+                "Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n",
+                "Content-Length: 4\r\nContent-Type: image/png\r\n\r\nabcd",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 4096]).await.unwrap();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\n{response}").as_bytes()).await.unwrap();
+                sockets.push(socket);
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+        for _ in 0..2 {
+            let Err(e) = download(&http, &url, 4).await else { panic!("oversized image accepted") };
+            assert_eq!(e.to_string(), "image too large");
+        }
+        let image = download(&http, &url, 4).await.unwrap();
+        assert_eq!(&*image.bytes, b"abcd");
+        assert_eq!(image.mime.as_deref(), Some("image/png"));
+        server.await.unwrap();
     }
 }
 
@@ -241,9 +475,6 @@ struct TextureState {
     total_bytes: usize,
     cache: HashMap<TextureKey, Texture>,
 }
-
-/// Run age-based cleanup once a second; ordinary passes only check the cached byte total.
-const TEXTURE_SWEEP_PASSES: u64 = 60;
 
 /// Texture loader for `https://` images (and bundled previews). Unlike egui's default one it drops the
 /// downloaded and decoded copies once the texture exists (only the GPU copy is
@@ -331,7 +562,7 @@ impl TextureLoader for Textures {
     fn end_pass(&self, pass_index: u64) {
         let mut state = self.state.lock().unwrap();
         state.pass = pass_index;
-        if pass_index.is_multiple_of(TEXTURE_SWEEP_PASSES) {
+        if pass_index.is_multiple_of(SWEEP_PASSES) {
             let mut removed = 0usize;
             state.cache.retain(|_, t| {
                 let unused_for = t.drawn.elapsed();
@@ -412,7 +643,7 @@ mod cache_tests {
         let expected = 2 * 32 * 32 * 4;
         assert_eq!(TextureLoader::byte_size(&textures), expected);
 
-        TextureLoader::end_pass(&textures, super::TEXTURE_SWEEP_PASSES);
+        TextureLoader::end_pass(&textures, super::SWEEP_PASSES);
 
         assert!(!textures.state.lock().unwrap().cache.contains_key(&key("stale-small")));
         assert!(textures.state.lock().unwrap().cache.contains_key(&key("recent-small")));

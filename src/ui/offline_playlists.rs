@@ -2,8 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use crossbeam_channel::{Receiver, TryRecvError};
 use egui::{Rect, Response, Sense, Ui, Vec2, pos2, vec2};
@@ -21,7 +20,23 @@ const FILE: &str = "offline-playlists.json";
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Snapshots {
     login: String,
-    channels: BTreeMap<String, BTreeMap<String, Playlist>>,
+    channels: BTreeMap<String, BTreeMap<String, Arc<Playlist>>>,
+    /// A failed read must never let a partial refresh overwrite the other channels.
+    #[serde(skip)]
+    read_failed: bool,
+}
+
+// A fast network response or an edit may beat the initial disk read. Overlay
+// those changes (including removals) before writing any snapshot for this login.
+pub(super) struct Loading {
+    ready: Receiver<std::io::Result<Snapshots>>,
+    removed: Vec<(String, String)>,
+}
+
+static SAVES: LazyLock<crate::persist::Writer> = LazyLock::new(Default::default);
+
+pub(super) fn flush() {
+    SAVES.flush();
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -44,58 +59,95 @@ pub(super) struct PendingPlay {
 }
 
 impl Snapshots {
-    pub(super) fn load(dir: &Path, scope: Option<&(String, String)>) -> Self {
-        let Some((login, _)) = scope else { return Self::default() };
-        std::fs::read(dir.join(FILE)).ok()
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .filter(|snapshots| &snapshots.login == login)
-            .unwrap_or_else(|| Self { login: login.clone(), ..Self::default() })
+    fn load(dir: &Path, login: &str) -> std::io::Result<Self> {
+        if let Some(bytes) = crate::persist::read_optional(&dir.join(FILE))? {
+            let disk: Self = serde_json::from_slice(&bytes)?;
+            if disk.login == login { return Ok(disk); }
+        }
+        Ok(Self { login: login.to_owned(), ..Self::default() })
     }
 
-    /// As with the Home cache, serialize and replace the whole file off the UI thread.
-    /// A write started later always wins, including a sign-out clearing the file.
-    fn store(&self, dir: &Path) {
-        static STARTED: AtomicU64 = AtomicU64::new(0);
-        static WRITTEN: Mutex<u64> = Mutex::new(0);
-        let path = dir.join(FILE);
-        let copy = self.clone();
-        let serial = STARTED.fetch_add(1, Ordering::Relaxed) + 1;
+    pub(super) fn start(backend: &crate::backend::Backend, scope: Option<&(String, String)>) -> (Self, Option<Loading>) {
+        let Some(scope) = scope.cloned() else { return (Self::default(), None) };
+        let empty = Self { login: scope.0.clone(), ..Default::default() };
+        let (tx, ready) = crossbeam_channel::bounded(1);
+        let backend = backend.clone();
         std::thread::spawn(move || {
-            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-            if *written > serial {
-                return;
-            }
-            *written = serial;
-            if copy.channels.is_empty() {
-                if let Err(e) = std::fs::remove_file(&path)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    log::warn!("couldn't remove offline playlist snapshots: {e}");
-                }
-                return;
-            }
-            let tmp = path.with_extension("json.tmp");
-            let result = serde_json::to_vec(&copy).map_err(std::io::Error::other)
-                .and_then(|bytes| std::fs::write(&tmp, bytes))
-                .and_then(|()| std::fs::rename(&tmp, &path));
-            if let Err(e) = result {
-                log::warn!("couldn't save offline playlist snapshots: {e}");
-            }
+            let _ = tx.send(Self::load(backend.data_dir(), &scope.0));
+            backend.wake();
+        });
+        (empty, Some(Loading { ready, removed: Vec::new() }))
+    }
+
+    /// Keep a newer local edit over an older disk copy, including when a list
+    /// was removed and then added again before the worker returned.
+    fn merge(&mut self, mut disk: Self, removed: Vec<(String, String)>) -> bool {
+        if disk.login != self.login { return false; }
+        let edited = !removed.is_empty() || !self.channels.is_empty();
+        for (channel, id) in removed {
+            if let Some(lists) = disk.channels.get_mut(&channel) { lists.remove(&id); }
+        }
+        for (channel, lists) in std::mem::take(&mut self.channels) {
+            disk.channels.entry(channel).or_default().extend(lists);
+        }
+        disk.channels.retain(|_, lists| !lists.is_empty());
+        *self = disk;
+        edited
+    }
+
+    fn store(&self, dir: &Path) {
+        if self.read_failed { return; }
+        let path = dir.join(FILE);
+        let copy = self.clone(); // shared playlists, not a deep copy of all tracks
+        SAVES.schedule(std::time::Duration::from_millis(250), move || {
+            let result = if copy.channels.is_empty() {
+                std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+            } else {
+                crate::persist::json(&path, &copy)
+            };
+            if let Err(e) = result { log::warn!("couldn't save offline playlist snapshots: {e}"); }
         });
     }
 
-    fn for_scope(&self, scope: &(String, String)) -> Option<&BTreeMap<String, Playlist>> {
+    fn for_scope(&self, scope: &(String, String)) -> Option<&BTreeMap<String, Arc<Playlist>>> {
         (self.login == scope.0).then(|| self.channels.get(&scope.1)).flatten()
     }
 }
 
 impl App {
+    pub(super) fn poll_snapshots(&mut self, closing: bool) {
+        let Some(loading) = &self.offline_loading else { return };
+        let loaded = if closing {
+            loading.ready.recv().ok()
+        } else {
+            match loading.ready.try_recv() {
+                Ok(data) => Some(data),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        let loading = self.offline_loading.take().unwrap();
+        match loaded.unwrap_or_else(|| Err(std::io::Error::other("playlist reader stopped"))) {
+            Ok(disk) => {
+                if self.offline_playlists.merge(disk, loading.removed) {
+                    self.offline_playlists.store(self.backend.data_dir());
+                }
+                crate::perf::mark("playlists_ready");
+            }
+            Err(e) => {
+                log::warn!("couldn't read offline playlists; leaving the existing file untouched: {e}");
+                self.offline_playlists.read_failed = true;
+            }
+        }
+    }
+
     pub(super) fn switch_offline_playlists(&mut self) {
         self.offline_playlist = None;
         self.offline_play_pending = None;
         let scope = self.backend.playlist_cache_scope();
         let login = scope.as_ref().map_or("", |(login, _)| login.as_str());
         if self.offline_playlists.login != login {
+            self.offline_loading = None;
             self.offline_playlists = Snapshots { login: login.to_owned(), ..Snapshots::default() };
             self.offline_playlists.store(self.backend.data_dir());
         }
@@ -109,16 +161,17 @@ impl App {
         let Some(c) = self.lists.get(id).map(|o| &o.c) else { return };
         let names: Vec<&str> = c.artists.iter().map(|a| a.name.as_str()).collect();
         let author = if names.is_empty() { c.subtitle.clone() } else { names.join(", ") };
-        let playlist = Playlist { title: c.title.clone(), author, thumbs: c.thumbs.clone(), tracks: c.tracks.clone() };
         let playlists = self.offline_playlists.channels.entry(scope.1.clone()).or_default();
-        if playlists.get(id) == Some(&playlist) {
-            return;
-        }
-        playlists.insert(id.to_owned(), playlist);
-        self.offline_playlists.store(self.backend.data_dir());
+        if playlists.get(id).is_some_and(|p| p.title == c.title && p.author == author && p.thumbs == c.thumbs && p.tracks == c.tracks) { return; }
+        let playlist = Playlist { title: c.title.clone(), author, thumbs: c.thumbs.clone(), tracks: c.tracks.clone() };
+        playlists.insert(id.to_owned(), Arc::new(playlist));
+        if self.offline_loading.is_none() { self.offline_playlists.store(self.backend.data_dir()); }
     }
 
     pub(super) fn forget_offline_playlist(&mut self, id: &str) {
+        if let (Some(loading), Some(scope)) = (&mut self.offline_loading, &self.offline_playlist_scope) {
+            loading.removed.push((scope.1.clone(), id.to_owned()));
+        }
         if let Some(scope) = &self.offline_playlist_scope
             && let Some(playlists) = self.offline_playlists.channels.get_mut(&scope.1)
             && playlists.remove(id).is_some()
@@ -130,7 +183,7 @@ impl App {
                 self.offline_playlist = None;
                 self.offline_play_pending = None;
             }
-            self.offline_playlists.store(self.backend.data_dir());
+            if self.offline_loading.is_none() { self.offline_playlists.store(self.backend.data_dir()); }
         }
     }
 
@@ -154,6 +207,7 @@ impl App {
         self.offline_play_pending = None;
         if !checked.missing.is_empty() && let Some(downloads) = &mut self.downloads {
             downloads.retain(|t| !checked.missing.contains(&t.id) || crate::downloads::can_play(t, false, false));
+            self.find.invalidate_tracks();
         }
         if let Some((queue, start)) = checked.queue {
             self.apply(Action::PlayOffline(queue, start));
@@ -186,6 +240,17 @@ fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) ->
 
 /// Returns true when a kept playlist is open in the Downloads tab.
 pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
+    if crate::downloads::failed() {
+        ui.label(crate::tr!("nav-downloads-unreadable"));
+        return true;
+    }
+    if app.offline_loading.is_some() || !crate::downloads::ready() {
+        ui.label(crate::tr!("ui-loading"));
+        return true;
+    }
+    if app.offline_playlists.read_failed {
+        ui.label(crate::tr!("nav-playlists-unreadable"));
+    }
     let Some(scope) = app.backend.playlist_cache_scope() else { return false };
     let Some(playlists) = app.offline_playlists.for_scope(&scope) else { return false };
     let mut selected = app.offline_playlist.clone();
@@ -260,11 +325,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edits_during_startup_survive_a_late_read() {
+        let disk = r#"{"login":"a","channels":{"1":{"old":{"title":"Old","tracks":[]},"remove":{"title":"Remove","tracks":[]}},"2":{"old":{"title":"Other","tracks":[]}}}}"#;
+        let mut current: Snapshots = serde_json::from_str(r#"{"login":"a","channels":{"1":{"old":{"title":"New","tracks":[]}}}}"#).unwrap();
+        let newer = current.channels["1"]["old"].clone();
+        assert!(current.merge(serde_json::from_str(disk).unwrap(), vec![("1".into(), "remove".into())]));
+        assert!(!current.channels["1"].contains_key("remove"));
+        assert!(Arc::ptr_eq(&current.channels["1"]["old"], &newer));
+        assert_eq!(current.channels["2"]["old"].title, "Other");
+        assert!(!current.merge(Snapshots { login: "b".into(), ..Default::default() }, Vec::new()));
+        assert_eq!(current.login, "a");
+        assert_eq!(current.channels.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_read_cannot_overwrite_saved_playlists() {
+        let dir = std::env::temp_dir().join(format!("groova-snapshot-error-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut current = Snapshots::load(&dir, "login").unwrap();
+        assert_eq!(current.login, "login");
+        std::fs::write(dir.join(FILE), b"broken").unwrap();
+        assert!(Snapshots::load(&dir, "login").is_err());
+        current.read_failed = true;
+        current.store(&dir);
+        flush();
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), b"broken");
+        assert_eq!(serde_json::to_string(&current).unwrap(), r#"{"login":"login","channels":{}}"#);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn private_snapshots_are_scoped_to_the_sign_in_and_channel() {
         let snapshots = Snapshots {
+            read_failed: false,
             login: "login-1".into(),
             channels: BTreeMap::from([("channel-1".into(), BTreeMap::from([
-                ("playlist-1".into(), Playlist { title: "Private".into(), author: String::new(), thumbs: Vec::new(), tracks: Vec::new() }),
+                ("playlist-1".into(), Arc::new(Playlist { title: "Private".into(), author: String::new(), thumbs: Vec::new(), tracks: Vec::new() })),
             ]))]),
         };
         let bytes = serde_json::to_vec(&snapshots).unwrap();

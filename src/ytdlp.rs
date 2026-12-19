@@ -345,15 +345,39 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
-/// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
-/// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
-/// `tv` fails a signed-in song there (`KeyError('tv')`); they get an empty variant, which
-/// means their default, even if a yt-dlp config file asks for another. Kept in a single
-/// value, as that's what yt-dlp merges.
+/// Releases use YYYY.MM.DD and nightlies append a numeric timestamp. Don't
+/// accidentally sort an unreadable version before the oldest supported build.
+fn build_date(version: &str) -> Option<&str> {
+    let (date, nightly) = version.split_at_checked(10)?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !nightly.is_empty() && !digits(nightly.strip_prefix('.')?) {
+        return None;
+    }
+    let mut fields = date.split('.');
+    let (year, month, day) = (fields.next()?, fields.next()?, fields.next()?);
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 || !digits(year) || !digits(month) || !digits(day) {
+        return None;
+    }
+    let year = year.parse::<u16>().ok()?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let last = match month {
+        "02" if !leap => "28",
+        "02" => "29",
+        "04" | "06" | "09" | "11" => "30",
+        _ => "31",
+    };
+    (year > 0 && ("01"..="12").contains(&month) && ("01"..=last).contains(&day)).then_some(date)
+}
+
+/// Keep one `--extractor-args` value so the variant and client stay together.
+/// Older builds need `tv`. From 2026.11.23 the player chooses its own script,
+/// but the spelling of that choice changed from empty to `default` on 2026.12.12.
 fn extractor_args(format: Format, version: Option<&str>) -> String {
-    // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
-    let variant = if version.is_some_and(|v| v < "2026.11.23") { "tv" } else { "" };
+    let variant = match version.and_then(build_date) {
+        Some(date) if date < "2026.11.23" => "tv",
+        Some(date) if date < "2026.12.12" => "",
+        _ => "default",
+    };
     match format {
         Format::File | Format::Opus => format!("youtube:player_js_variant={variant}"),
         Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
@@ -524,12 +548,14 @@ fn error(stderr: &str) -> &str {
 /// What yt-dlp warns about a song not playing, in its words. A warning is logged as the
 /// one of these it has, never as itself: any of them can quote a secret from its config
 /// or the cookie file (a skipped cookie line, a po_token, a .netrc password).
-const TOLD: [&str; 11] = [
+const TOLD: [&str; 13] = [
     "The provided YouTube account cookies are no longer valid",
     "Login with password is not supported",
     "No supported JavaScript runtime could be found",
     "n challenge solving failed",
     "Signature solving failed",
+    "Invalid player JS variant",
+    "Unknown STS suffix",
     "require a GVS PO Token which was not provided",
     "Unable to fetch GVS PO Token",
     "but missing Data Sync ID for account",
@@ -580,14 +606,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_older_builds_are_asked_for_the_tv_player_script() {
-        for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
-            assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
-            assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
-        }
-        for new in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), None] {
-            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=");
-            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=");
+    fn player_variant_follows_the_build_for_each_format() {
+        for (version, variant) in [
+            (Some("2025.10.22.234019"), "tv"), (Some("2026.11.22"), "tv"), (Some("2026.11.22.235959"), "tv"),
+            (Some("2026.11.23"), ""), (Some("2026.11.23.000001"), ""), (Some("2026.12.06"), ""), (Some("2026.12.11.235959"), ""),
+            (Some("2026.12.12"), "default"), (Some("2026.12.12.000001"), "default"), (Some("2027.01.01"), "default"),
+            (None, "default"), (Some(""), "default"), (Some("unknown"), "default"), (Some("1.2.3"), "default"),
+            (Some("2026.02.29"), "default"), (Some("2026.10.10.bad"), "default"), (Some("2024.02.29"), "tv"),
+        ] {
+            for format in [Format::File, Format::Opus] {
+                assert_eq!(extractor_args(format, version), format!("youtube:player_js_variant={variant}"), "{version:?}");
+            }
+            assert_eq!(extractor_args(Format::SafariHls, version), format!("youtube:player_client=web_safari;player_js_variant={variant}"), "{version:?}");
         }
     }
 
@@ -731,6 +761,8 @@ WARNING: [youtube] n challenge solving failed
         assert!(warnings("").is_empty());
         let challenge = "WARNING: [youtube] abc: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime\n";
         assert_eq!(warnings(challenge), ["…n challenge solving failed…"]);
+        let variant = "WARNING: Invalid player JS variant: private-value\nWARNING: Unknown STS suffix: private-value\n";
+        assert_eq!(warnings(variant), ["…Invalid player JS variant…", "…Unknown STS suffix…"]);
         // A value that quotes one is logged as that, and no more.
         let netrc = "WARNING: [youtube] parsing .netrc: bad follower token 'n challenge solving failed secret' (/home/u/.netrc, line 3)\n";
         assert_eq!(warnings(netrc), ["…n challenge solving failed…"]);
@@ -828,6 +860,30 @@ mod cookie_file_tests {
         assert_eq!(create_cookie_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert!(path.is_symlink());
         assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn variant_selection_does_not_depend_on_cookies() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("variant");
+        let bin = dir.join("fake-yt-dlp");
+        // Echo only the chosen argument as test data. Never print the cookie contents.
+        let script = r#"#!/bin/sh
+test "$1" = --extractor-args || exit 1
+printf '{"url":"https://example.invalid/audio","http_headers":{"User-Agent":"%s"}}' "$2"
+"#;
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for (version, variant) in [(Some("2026.11.22"), "tv"), (Some("2026.11.23"), ""), (Some("2026.12.12"), "default"), (None, "default")] {
+            for cookie in ["", "SID=synthetic-only"] {
+                let stream = run(&bin, version, None, &dir, "video", cookie, Format::File).unwrap();
+                assert_eq!(stream.user_agent, format!("youtube:player_js_variant={variant}"));
+                assert_eq!(stream.replaced.len(), usize::from(!cookie.is_empty()));
+                assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
