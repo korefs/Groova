@@ -1,7 +1,7 @@
 //! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::backend;
 use crate::discord::{Badge, Card, Prefs, Presence};
@@ -654,6 +654,7 @@ impl App {
             }
         } else if !want && self.tray.is_some() {
             self.tray = None;
+            self.tray_clicks = TrayClicks::default();
             if self.in_tray && !self.exiting {
                 self.show_window(ctx);
             }
@@ -698,16 +699,24 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
         }
-        // Minimized counts as hidden: "Show" is what brings it back.
-        let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
+        // The viewport reports the start of this frame, even after a restore.
+        // Carry the latest visibility through every command and into the menu.
+        let mut shown = !self.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
+        let mut apply_click = |app: &mut Self, action| match action {
+            ClickAction::Window => match toggle_tray_window(&mut shown, wayland) {
+                TrayWindowCommand::Show => show(app),
+                TrayWindowCommand::Hide => hide(app),
+            },
+            ClickAction::PlayPause => app.toggle(),
+            ClickAction::None => {}
+        };
         for cmd in crate::tray::take() {
             match cmd {
-                crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
-                // Playing or pausing waits to see it isn't a double-click, which shows the window.
-                crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
-                crate::tray::Cmd::Click => self.tray_click = Some(std::time::Instant::now()),
-                crate::tray::Cmd::Toggle if shown(self) => hide(self),
-                crate::tray::Cmd::Toggle => show(self),
+                crate::tray::Cmd::Click(at) => {
+                    let action = self.tray_clicks.click(at, crate::tray::double_click_time(), self.tray_click_plays, self.queue.index.is_some());
+                    apply_click(self, action);
+                }
+                crate::tray::Cmd::Toggle => apply_click(self, ClickAction::Window),
                 // As the media keys do.
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
@@ -716,15 +725,8 @@ impl App {
                 crate::tray::Cmd::Quit => self.quit(ctx),
             }
         }
-        if self.tray_click.is_some_and(|at| tray_click_due(ctx, at, crate::tray::double_click_time())) {
-            self.tray_click = None;
-            if self.queue.index.is_some() {
-                self.toggle();
-            } else {
-                show(self);
-            }
-        }
-        let shown = shown(self);
+        let action = self.tray_clicks.finish(ctx, self.tray_click_plays, self.queue.index.is_some());
+        apply_click(self, action);
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
         }
@@ -924,6 +926,75 @@ fn file_safe(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TrayWindowCommand {
+    Show,
+    Hide,
+}
+
+fn toggle_tray_window(shown: &mut bool, wayland: bool) -> TrayWindowCommand {
+    if *shown {
+        *shown = false;
+        TrayWindowCommand::Hide
+    } else {
+        // Wayland only requests attention. Wait for focus before saying Hide.
+        *shown = !wayland;
+        TrayWindowCommand::Show
+    }
+}
+
+#[derive(Default)]
+pub(super) struct TrayClicks {
+    toggled: Option<Instant>,
+    pending: Option<Instant>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClickAction {
+    Window,
+    PlayPause,
+    None,
+}
+
+fn single_click(has_track: bool) -> ClickAction {
+    if has_track { ClickAction::PlayPause } else { ClickAction::Window }
+}
+
+impl TrayClicks {
+    // Use the time of the release, not the frame that drains the queue.
+    fn click(&mut self, at: Instant, wait: Duration, plays: bool, has_track: bool) -> ClickAction {
+        if self.toggled.is_some_and(|last| at.saturating_duration_since(last) <= wait) {
+            return ClickAction::None;
+        }
+        if !plays {
+            self.pending = None;
+            self.toggled = Some(at);
+            return ClickAction::Window;
+        }
+        match self.pending.replace(at) {
+            None => ClickAction::None,
+            // A delayed frame can see two separate clicks together. Deliver
+            // the first and let the second wait for its own double-click.
+            Some(first) if at.saturating_duration_since(first) > wait => single_click(has_track),
+            Some(_) => {
+                self.pending = None;
+                ClickAction::Window
+            }
+        }
+    }
+
+    fn finish(&mut self, ctx: &egui::Context, plays: bool, has_track: bool) -> ClickAction {
+        if !plays {
+            self.pending = None;
+        }
+        if self.pending.is_some_and(|at| tray_click_due(ctx, at, crate::tray::double_click_time())) {
+            self.pending = None;
+            return single_click(has_track);
+        }
+        ClickAction::None
+    }
+}
+
 /// Whether a tray click made `at` has waited out `wait` (the double-click time). Until
 /// then it asks for a repaint when it will have, on every pass: one asked for in the pass
 /// the tray's wake runs gets lost, as egui only passes on a delay shorter than the one
@@ -975,6 +1046,83 @@ mod tests {
         let (at, wait) = (std::time::Instant::now(), std::time::Duration::from_secs(60));
         let asked = asked_after_tray_wake(|ctx, n| assert!(n == usize::MAX || !tray_click_due(ctx, at, wait)));
         assert!(asked.iter().any(|d| !d.is_zero() && *d <= wait), "asked: {asked:?}");
+    }
+
+    #[test]
+    fn double_click_toggles_the_window_once_and_never_plays() {
+        let start = Instant::now();
+        let wait = Duration::from_millis(500);
+        for plays in [false, true] {
+            for gap in [Duration::ZERO, Duration::from_millis(110), wait] {
+                let mut clicks = TrayClicks::default();
+                let first = clicks.click(start, wait, plays, true);
+                let second = clicks.click(start + gap, wait, plays, true);
+                let actions = [first, second];
+                assert_eq!(actions.iter().filter(|a| **a == ClickAction::Window).count(), 1);
+                assert!(!actions.contains(&ClickAction::PlayPause));
+                assert!(clicks.pending.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn tray_commands_after_a_restore_use_the_new_visibility_in_the_same_frame() {
+        use TrayWindowCommand::{Hide, Show};
+        let start = Instant::now();
+        let wait = Duration::from_millis(500);
+        for has_track in [false, true] {
+            for gap in [500, 501, 999, 2000] {
+                let mut clicks = TrayClicks::default();
+                let mut shown = false; // minimized at the start of this frame
+                let mut commands = Vec::new();
+                for at in [start, start + Duration::from_millis(gap)] {
+                    match clicks.click(at, wait, false, has_track) {
+                        ClickAction::Window => commands.push(toggle_tray_window(&mut shown, false)),
+                        ClickAction::PlayPause => panic!("unexpected playback"),
+                        ClickAction::None => {}
+                    }
+                }
+                if gap == 500 {
+                    assert_eq!(commands, [Show]);
+                    assert!(shown);
+                } else {
+                    assert_eq!(commands, [Show, Hide]);
+                    assert!(!shown);
+                }
+            }
+        }
+        let mut shown = false;
+        assert_eq!(toggle_tray_window(&mut shown, true), Show);
+        assert!(!shown);
+    }
+
+    #[test]
+    fn separate_tray_clicks_keep_the_configured_action_even_in_one_frame() {
+        let start = Instant::now();
+        let wait = Duration::from_millis(500);
+        let later = start + wait + Duration::from_millis(1);
+        let mut clicks = TrayClicks::default();
+        assert_eq!(clicks.click(start, wait, false, true), ClickAction::Window);
+        assert_eq!(clicks.click(later, wait, false, true), ClickAction::Window);
+        let mut clicks = TrayClicks::default();
+        assert_eq!(clicks.click(start, wait, true, true), ClickAction::None);
+        assert_eq!(clicks.click(later, wait, true, true), ClickAction::PlayPause);
+        assert_eq!(clicks.pending, Some(later));
+        assert_eq!(clicks.finish(&egui::Context::default(), false, true), ClickAction::None);
+        assert!(clicks.pending.is_none());
+    }
+
+    #[test]
+    fn only_a_single_click_with_a_track_can_play_or_pause() {
+        let ctx = egui::Context::default();
+        let wait = crate::tray::double_click_time();
+        let at = Instant::now() - wait;
+        for (has_track, action) in [(true, ClickAction::PlayPause), (false, ClickAction::Window)] {
+            let mut clicks = TrayClicks::default();
+            assert_eq!(clicks.click(at, wait, true, has_track), ClickAction::None);
+            assert_eq!(clicks.finish(&ctx, true, has_track), action);
+            assert_eq!(clicks.finish(&ctx, true, has_track), ClickAction::None);
+        }
     }
 
     #[test]

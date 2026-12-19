@@ -20,9 +20,9 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// A left click on the icon: brings the window back, or plays/pauses if the setting says
+    /// A left click on the icon: shows or hides the window, or plays/pauses if the setting says
     /// so. A double-click is two of these (on Windows, its own event between them is ignored).
-    Click,
+    Click(std::time::Instant),
     /// The menu's "Show"/"Hide" item: whichever it says.
     Toggle,
     PlayPause,
@@ -94,7 +94,7 @@ impl Tray {
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
                 match e {
                     TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
-                        push(Cmd::Click, &w);
+                        push(Cmd::Click(std::time::Instant::now()), &w);
                     }
                     TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. } => interact(&w),
                     _ => {}
