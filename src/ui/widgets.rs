@@ -1889,6 +1889,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
+    copy_youtube_music(ui, t, acts);
     match crate::downloads::file_for(t) {
         Some(path) => {
             if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
@@ -1907,6 +1908,12 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     menu_divider(ui);
     song_actions_rest(ui, t, album, queued, acts);
+}
+
+fn copy_youtube_music(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+    if menu_action(ui, None, crate::tr!("ui-copy-youtube-music-link")) {
+        acts.push(Action::ShareYouTubeMusic(t.id.clone()));
+    }
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1975,6 +1982,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
             }
         }
     });
+    copy_youtube_music(ui, t, acts);
 }
 
 /// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.

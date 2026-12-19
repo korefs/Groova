@@ -4168,7 +4168,7 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
 }
 
 /// Settings › General › Sharing: whether Copy link and Share hand out youtube.com links
-/// rather than music.youtube.com ones. Applies at once.
+/// rather than Groova and YouTube Music ones. Applies at once.
 fn settings_sharing(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-sharing"), None, None, |ui| {
         setting_row(ui, tr!("settings-youtube-links"), Some(tr!("settings-youtube-links-desc")), |ui| {

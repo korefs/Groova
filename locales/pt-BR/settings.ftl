@@ -386,6 +386,12 @@ settings-listenbrainz-server-invalid = o servidor deve ser um endereço web, com
 # After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
 settings-listenbrainz-not-a-server = esse endereço de servidor não responde como a API do ListenBrainz
 
+## Sharing
+
+settings-sharing = Compartilhamento
+settings-youtube-links = Copiar como links do YouTube
+settings-youtube-links-desc = Usar youtube.com em vez do Groova para músicas e do YouTube Music para os demais links.
+
 ## Language
 
 # { $language } is the system's language, in its own name.
