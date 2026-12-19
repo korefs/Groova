@@ -703,9 +703,16 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
     // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
+    // A continuation can also repeat the dial from an earlier page.
+    let grid = h.shelves.iter().position(|s| s.speed_dial && s.title == "Speed dial");
     let mut hide_title = None;
     for (i, s) in h.shelves.iter().enumerate() {
-        if app.hidden_home.contains(&s.title) {
+        let dial = s.speed_dial || crate::ytm::listen_again_title(&s.title);
+        if dial && grid.is_some_and(|g| g != i) {
+            continue;
+        }
+        let key = if dial { "Listen again" } else { &s.title };
+        if app.hidden_home.iter().any(|t| t == &s.title || same_home_section(t, key)) {
             continue;
         }
         let mut hide = false;
@@ -732,7 +739,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
         if hide {
-            hide_title = Some(s.title.clone());
+            hide_title = Some(key.to_owned());
         }
     }
     if let Some(t) = hide_title {
@@ -753,11 +760,17 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
 /// A Home section's title as Home shows it.
 fn home_label(title: &str) -> &str {
     match title {
-        "Listen again" => tr!("nav-listen-again"),
+        t if crate::ytm::listen_again_title(t) => tr!("nav-listen-again"),
         "Quick picks" => tr!("nav-quick-picks"),
         "Your mixes" => tr!("nav-your-mixes"),
         _ => browse_label(title),
     }
+}
+
+/// Whether two section titles are one section: YouTube Music sends Listen again as Speed
+/// dial too, so hiding either hides both.
+fn same_home_section(a: &str, b: &str) -> bool {
+    a == b || (crate::ytm::listen_again_title(a) && crate::ytm::listen_again_title(b))
 }
 
 /// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE`) for videos when enabled,
@@ -4207,7 +4220,9 @@ fn settings_home(app: &mut App, ui: &mut Ui) {
             });
         }
         if let Some(i) = show {
-            app.hidden_home.remove(i);
+            // Both names of Listen again go, or the one left would keep it hidden.
+            let title = app.hidden_home.remove(i);
+            app.hidden_home.retain(|t| !same_home_section(t, &title));
         }
     });
 }
@@ -6213,7 +6228,7 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::{CARD, CARD_WIDE, Card, Target, Track, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
 
     #[test]
     fn compact_dial_fits_whole_columns_and_uses_a_second_row_only_when_needed() {
@@ -6249,6 +6264,16 @@ mod speed_dial_tests {
         // Every card fits in one row.
         assert_eq!(speed_dial_rows(17, 20), 1);
         assert_eq!(speed_dial_rows(1, 6), 1);
+    }
+
+    /// Hidden under one name, Listen again stays hidden under the other.
+    #[test]
+    fn hidden_listen_again_and_speed_dial_are_one_section() {
+        assert!(same_home_section("Listen again", "Speed dial"));
+        assert!(same_home_section("Speed dial", "Listen again"));
+        assert!(same_home_section("Covers", "Covers"));
+        assert!(!same_home_section("Listen again", "Quick picks"));
+        assert!(!same_home_section("Covers", "Speed dial"));
     }
 
     /// With widescreen cards off, or no video in the shelf, the speed dial keeps its
