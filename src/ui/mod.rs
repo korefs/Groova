@@ -1127,11 +1127,10 @@ pub struct App {
     autostart_error: Option<String>,
     /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
     start_hidden: Option<crate::autostart::Start>,
-    /// A left click on the tray icon plays or pauses instead of bringing the window back
+    /// A left click on the tray icon plays or pauses instead of showing or hiding the window
     /// (Windows and macOS: on Linux a click always opens the icon's menu).
     tray_click_plays: bool,
-    /// When a tray click that plays or pauses came, while it may still turn out a double-click.
-    tray_click: Option<std::time::Instant>,
+    tray_clicks: integrations::TrayClicks,
     /// Linux, Wayland session: an X11 window from the next start, so the mini player can
     /// stay above other windows.
     mini_x11: bool,
@@ -1606,7 +1605,7 @@ impl App {
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
                 .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
-            tray_click: None,
+            tray_clicks: Default::default(),
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
             wgpu_renderer,
             disable_rtss,
