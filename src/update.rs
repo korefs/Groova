@@ -31,8 +31,9 @@
 //! finds, and any other on request ([`Updater::notes`]), for the update dialog, the
 //! card shown after updating and Settings.
 //!
-//! Groova ZIPs use a single channel of published `groova-X.Y.Z` releases, including
-//! versions below 1.0. Other package formats keep the legacy channel selection.
+//! Groova ZIPs use published `groova-X.Y.Z` releases. Stable takes releases promoted
+//! on GitHub; nightly also takes prereleases from develop. Switching to stable does not
+//! downgrade an installed prerelease. Other package formats keep the legacy channels.
 //!
 //! Two legacy channels, both picked from the list of releases: stable takes the newest
 //! published release; nightly also takes the prereleases built from main every night
@@ -66,6 +67,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 const ALL_RELEASES: &str = "https://api.github.com/repos/korefs/Groova/releases";
+const RELEASES_PAGE_SIZE: usize = 100;
 const BY_TAG: &str = "https://api.github.com/repos/korefs/Groova/releases/tags/groova-";
 pub const RELEASES: &str = "https://github.com/korefs/Groova/releases";
 
@@ -586,10 +588,10 @@ impl Updater {
     /// Switch channel. What was found or downloaded for the other one is dropped; a
     /// check under way starts over on the new channel when it ends.
     pub fn set_nightly(&self, nightly: bool) {
+        let mut state = self.state.lock().unwrap();
         if self.nightly.swap(nightly, Relaxed) == nightly {
             return;
         }
-        let mut state = self.state.lock().unwrap();
         if !matches!(*state, State::Checking | State::Downloading { .. }) {
             *state = State::Idle;
         }
@@ -604,6 +606,18 @@ impl Updater {
     fn set(&self, s: State) {
         *self.state.lock().unwrap() = s;
         (self.wake)();
+    }
+
+    /// Publish the final result only if the channel hasn't changed since the check.
+    fn set_checked(&self, s: State, nightly: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if self.nightly.load(Relaxed) != nightly {
+            return false;
+        }
+        *state = s;
+        drop(state);
+        (self.wake)();
+        true
     }
 
     /// Release notes (Markdown) for `version`, fetched in the background the first time
@@ -694,39 +708,55 @@ impl Updater {
             loop {
                 let nightly = this.nightly.load(Relaxed);
                 let result = rt.block_on(this.run(nightly));
-                // The channel changed while this ran: check again on the new one.
-                if this.nightly.load(Relaxed) != nightly {
-                    continue;
-                }
-                match result {
-                    Ok(s) => this.set(s),
+                let state = match result {
+                    Ok(s) => s,
                     Err(e) => match e.downcast_ref::<RateLimited>() {
                         Some(&RateLimited(until)) => {
                             log::warn!("update check: GitHub's rate limit, trying again in {}s", until.saturating_duration_since(Instant::now()).as_secs());
-                            this.set(State::RateLimited { until });
+                            State::RateLimited { until }
                         }
                         None => {
                             log::warn!("update check failed: {e:#}");
-                            this.set(State::Failed(format!("{e:#}")));
+                            State::Failed(format!("{e:#}"))
                         }
                     },
+                };
+                // Publish atomically with the channel check, or retry on the new one.
+                if this.set_checked(state, nightly) {
+                    break;
                 }
-                break;
+                // A transfer may have finished on the old channel; remain busy until
+                // the new channel's check publishes its own result.
+                this.set(State::Checking);
             }
         });
     }
 
     async fn run(&self, nightly: bool) -> anyhow::Result<State> {
         let http = client()?;
-        // /latest omits GitHub prereleases, including every Groova version before 1.0.
         let platform = groova_platform();
+        // Nightly needs the release list too: /latest omits GitHub prereleases.
         let feed = if platform.is_some() && !cfg!(debug_assertions) { None } else { std::env::var("YTM_UPDATE_FEED").ok() };
-        let feed = feed.unwrap_or_else(|| format!("{ALL_RELEASES}?per_page=30"));
-        let feed: serde_json::Value = github_api(&http, &feed).await?.json().await?;
+        let paginate = feed.is_none() && platform.is_some();
+        let feed = feed.unwrap_or_else(|| if paginate { ALL_RELEASES.to_owned() } else { format!("{ALL_RELEASES}?per_page=30") });
+        self.run_feed(nightly, platform, &feed, paginate, &http).await
+    }
+
+    async fn run_feed(&self, nightly: bool, platform: Option<&str>, feed: &str, paginate: bool, http: &reqwest::Client) -> anyhow::Result<State> {
+        let feed = release_feed(http, feed, paginate).await?;
         let release = match platform {
-            Some(p) => groova::pick(feed, p),
-            None => pick_release(feed, nightly),
-        }.ok_or_else(|| anyhow::anyhow!("no published releases found for this platform"))?;
+            Some(p) => {
+                if let Some(release) = groova::pick(feed.clone(), p, nightly) {
+                    release
+                } else if !nightly && groova::pick(feed, p, true).is_some() {
+                    // A valid prerelease exists, but stable has nothing to offer yet.
+                    return Ok(State::UpToDate);
+                } else {
+                    anyhow::bail!("no published releases found for this platform");
+                }
+            }
+            None => pick_release(feed, nightly).ok_or_else(|| anyhow::anyhow!("no published releases found for this platform"))?,
+        };
         let tag = release["tag_name"].as_str().unwrap_or_default();
         let version = tag.strip_prefix("groova-").unwrap_or_else(|| tag.trim_start_matches('v')).to_owned();
         if let Some(body) = release["body"].as_str() {
@@ -1063,6 +1093,25 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// Fetch all pages of the official release feed; local test feeds may return a
+/// single release or a complete list without pagination.
+async fn release_feed(http: &reqwest::Client, feed: &str, paginate: bool) -> anyhow::Result<serde_json::Value> {
+    if !paginate {
+        return Ok(github_api(http, feed).await?.json().await?);
+    }
+    let mut releases = Vec::new();
+    for page in 1.. {
+        let url = format!("{feed}?per_page={RELEASES_PAGE_SIZE}&page={page}");
+        let batch: Vec<serde_json::Value> = github_api(http, &url).await?.json().await?;
+        let last = batch.len() < RELEASES_PAGE_SIZE;
+        releases.extend(batch);
+        if last {
+            break;
+        }
+    }
+    Ok(serde_json::Value::Array(releases))
+}
+
 /// GitHub's API turned a request down for its rate limit, until then.
 #[derive(Debug)]
 pub(crate) struct RateLimited(pub Instant);
@@ -1130,7 +1179,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
+    use super::{State, Updater, asset_sha256, deb_version, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -1352,6 +1401,121 @@ name=cc.groova.desktop
         let released = feed(&[release("v0.4.1", false), release("v0.4.1-nightly.20261127", true)]);
         assert_eq!(update(&released, "0.4.1-nightly.20261127", false).as_deref(), Some("v0.4.1"));
         assert_eq!(update(&released, "0.4.1", false), None);
+    }
+
+    #[tokio::test]
+    async fn groova_channel_checks_use_the_matching_release_from_the_feed() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let platform = "macos-intel";
+        let release = |version: &str, prerelease: bool| json!({
+            "tag_name": format!("groova-{version}"),
+            "draft": false,
+            "prerelease": prerelease,
+            "published_at": "2026-12-15T12:00:00Z",
+            "assets": [{ "name": super::groova::name(version, platform), "size": 1, "state": "uploaded",
+                "browser_download_url": format!("{}/download/groova-{version}/{}", super::RELEASES, super::groova::name(version, platform)) }]
+        });
+        let body = json!([release("9999.1.0", true), release("9999.0.0", false)]).to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let feed = format!("http://{}/releases", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for incoming in listener.incoming().take(4) {
+                let mut stream = incoming.unwrap();
+                let mut reader = BufReader::new(&stream);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let updater = Updater::new(&dir, false, || {});
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        // Missing digests make validation fail before downloading; the error names
+        // the selected version, exercising the real HTTP and updater path safely.
+        for (nightly, expected) in [(false, "0"), (true, "1")] {
+            let error = updater.run_feed(nightly, Some(platform), &feed, false, &http).await.unwrap_err();
+            assert_eq!(error.to_string(), format!("missing or invalid SHA-256 for Groova-9999.{expected}.0-macos-intel.zip"));
+        }
+        // Channel changes also discard an already staged result before checking again.
+        updater.set(State::Ready { version: "9999.1.0".into(), installer: "unused".into() });
+        updater.set_nightly(true);
+        assert_eq!(updater.state(), State::Idle);
+        let error = updater.run_feed(true, Some(platform), &feed, false, &http).await.unwrap_err();
+        assert!(error.to_string().contains("Groova-9999.1.0-macos-intel.zip"));
+        updater.set(State::Ready { version: "9999.1.0".into(), installer: "unused".into() });
+        updater.set_nightly(false);
+        assert_eq!(updater.state(), State::Idle);
+        let error = updater.run_feed(false, Some(platform), &feed, false, &http).await.unwrap_err();
+        assert!(error.to_string().contains("Groova-9999.0.0-macos-intel.zip"));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn groova_finds_stable_releases_beyond_the_first_page() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let platform = "windows-x64";
+        let release = |version: &str, prerelease: bool| {
+            let file = super::groova::name(version, platform);
+            json!({
+                "tag_name": format!("groova-{version}"), "draft": false, "prerelease": prerelease,
+                "published_at": "2026-12-15T12:00:00Z",
+                "assets": [{ "name": file, "size": 1, "state": "uploaded",
+                    "browser_download_url": format!("{}/download/groova-{version}/{file}", super::RELEASES) }]
+            })
+        };
+        let first = serde_json::Value::Array((1..=super::RELEASES_PAGE_SIZE).rev().map(|n| release(&format!("9999.{n}.0"), true)).collect()).to_string();
+        let second = json!([release("9999.0.0", false)]).to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let feed = format!("http://{}/releases", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (incoming, body) in listener.incoming().take(2).zip([first, second]) {
+                let mut stream = incoming.unwrap();
+                let mut reader = BufReader::new(&stream);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let updater = Updater::new(&dir, false, || {});
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = updater.run_feed(false, Some(platform), &feed, true, &http).await.unwrap_err();
+        assert_eq!(error.to_string(), "missing or invalid SHA-256 for Groova-9999.0.0-windows-x64.zip");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn switching_channel_discards_ready_updates_and_rejects_stale_results() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let updater = Updater::new(&dir, true, || {});
+        let ready = State::Ready { version: "0.10.0".to_owned(), installer: "unused".into() };
+        updater.set(ready.clone());
+        updater.set_nightly(false);
+        assert_eq!(updater.state(), State::Idle);
+        assert!(!updater.set_checked(ready, true));
+        assert_eq!(updater.state(), State::Idle);
+        assert!(updater.set_checked(State::UpToDate, false));
+        assert_eq!(updater.state(), State::UpToDate);
+
+        // The channel is rechecked when a running transfer finishes.
+        updater.set(State::Downloading { version: "0.10.0".to_owned(), percent: 42 });
+        updater.set_nightly(true);
+        assert!(matches!(updater.state(), State::Downloading { .. }));
+        assert!(!updater.set_checked(State::UpToDate, false));
+        assert!(updater.set_checked(State::UpToDate, true));
+        assert_eq!(updater.state(), State::UpToDate);
     }
 
     #[test]

@@ -248,6 +248,16 @@ mod tests {
     }
 
     #[test]
+    fn update_channel_survives_settings_export_and_import() {
+        for channel in ["stable", "nightly"] {
+            let text = export(|key| (key == "update_channel").then(|| channel.to_owned()));
+            let saved = parse(&text).unwrap();
+            assert_eq!(saved.get("update_channel").map(String::as_str), Some(channel));
+            assert_eq!(crate::update::launch_nightly(saved.get("update_channel").map(String::as_str), None, "0.9.0", false), channel == "nightly");
+        }
+    }
+
+    #[test]
     fn no_key_outside_the_preferences_is_ever_imported() {
         let text = r#"{"app":"groova settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
