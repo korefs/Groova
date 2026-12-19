@@ -61,7 +61,7 @@ pub enum Req {
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, source: ArtistReleaseSource },
     /// `stream`: send the first page as soon as it's in and the rest as they come,
     /// rather than all of it at the end.
-    Playlist { id: String, load: u64, stream: bool },
+    Playlist { id: String, load: u64, stream: bool, background: bool },
     Library,
     History,
     /// Songs the account uploaded to YouTube Music.
@@ -151,7 +151,7 @@ pub enum Req {
     /// The album of a song whose listing didn't name one (a song played from a card).
     SongAlbum(String),
     /// Resolve and download a track ahead of time so skipping to it is instant.
-    Prefetch { video_id: String, song_of: Option<Track> },
+    Prefetch { video_id: String, song_of: Option<Track>, changed: tokio::sync::watch::Receiver<()> },
     /// Open and queue the next track's decoder ahead of the current song's end for gapless playback.
     StageNext { video_id: String, after: u64, generation: u64, song_of: Option<Track>, fallback_duration_ms: u64 },
     /// A staged gapless track began playing: promote its buffer to `current` and report the play.
@@ -1153,6 +1153,14 @@ impl DownloadQueue {
             }
             None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, quiet, kept_as, ..Default::default() }),
         }
+        if !quiet && self.runs.iter().any(|r| r.quiet) {
+            // Promote direct requests (including a song also queued for automatic
+            // sync) once per batch, preserving order within each group.
+            let manual: std::collections::HashSet<_> = self.runs.iter().filter(|r| !r.quiet).map(|r| &r.key).collect();
+            self.waiting.make_contiguous().sort_by_key(|t| {
+                !self.mine.contains(&t.id) && self.wanted.get(&t.id).is_some_and(|keys| !keys.iter().any(|k| manual.contains(k)))
+            });
+        }
         (key, queued)
     }
 
@@ -1276,9 +1284,40 @@ pub fn is_downloaded(t: &Track) -> bool {
 
 /// A video id and its stream buffer.
 type StreamSlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>)>>>;
-/// A staged gapless track: generation, video id, and stream buffer.
-type StagedSlot = Arc<std::sync::Mutex<Option<(u64, String, Arc<Shared>)>>>;
+/// Keep a reader until the new decoder opens: a skip or pause can drop the
+/// queued decoder first, which would otherwise stop a partial HTTP download.
+struct StagedStream {
+    generation: u64,
+    id: String,
+    shared: Arc<Shared>,
+    reader: Option<stream::StreamReader>,
+}
+
+impl StagedStream {
+    fn new(generation: u64, id: String, shared: Arc<Shared>) -> Self {
+        let reader = (!shared.is_complete()).then(|| stream::StreamReader::new(shared.clone()));
+        Self { generation, id, shared, reader }
+    }
+}
+
+type StagedSlot = Arc<std::sync::Mutex<Option<StagedStream>>>;
+
+/// A delayed decoder no longer owns the stream if a skip or a new stage took it.
+fn take_stage(slot: &StagedSlot, generation: u64) -> Option<StagedStream> {
+    slot.lock().unwrap().take_if(|s| s.generation == generation)
+}
+
 type SongCell = Arc<tokio::sync::OnceCell<Option<Track>>>;
+
+/// Watch the queue from dispatch, including time spent waiting for admission.
+/// A change already signaled wins even when the lookup could finish immediately.
+async fn until_queue_changes(mut changed: tokio::sync::watch::Receiver<()>, lookup: impl Future<Output = anyhow::Result<()>>) -> anyhow::Result<()> {
+    tokio::select! {
+        biased;
+        _ = changed.changed() => Ok(()),
+        result = lookup => result,
+    }
+}
 
 /// A music video's stream opened while its song was looked up. Left unused, it stops.
 struct EarlyVideo(Option<tokio::task::JoinHandle<anyhow::Result<Arc<Shared>>>>);
@@ -1332,6 +1371,54 @@ async fn load_new_playlist<T, F: std::future::Future<Output = anyhow::Result<T>>
     }
 }
 
+/// Foreground requests never wait for maintenance permits. Admission of background
+/// work yields first to playback and then to interactive requests and visible pages.
+#[derive(Default)]
+struct Foreground {
+    plays: std::sync::atomic::AtomicUsize,
+    actions: std::sync::atomic::AtomicUsize,
+    pages: std::sync::atomic::AtomicUsize,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Priority { Play, Action, Page, Next, Background }
+
+struct Active(Arc<Foreground>, Priority);
+
+impl Foreground {
+    fn count(&self, priority: Priority) -> Option<&std::sync::atomic::AtomicUsize> {
+        match priority {
+            Priority::Play => Some(&self.plays),
+            Priority::Action => Some(&self.actions),
+            Priority::Page => Some(&self.pages),
+            Priority::Next => Some(&self.next),
+            Priority::Background => None,
+        }
+    }
+
+    fn enter(self: &Arc<Self>, priority: Priority) -> Active {
+        if let Some(n) = self.count(priority) { n.fetch_add(1, Ordering::Relaxed); }
+        Active(self.clone(), priority)
+    }
+
+    fn busy(&self, priority: Priority) -> bool {
+        if priority == Priority::Play { return false; }
+        if self.plays.load(Ordering::Relaxed) != 0 { return true; }
+        if priority == Priority::Action { return false; }
+        if self.actions.load(Ordering::Relaxed) != 0 { return true; }
+        if priority == Priority::Page { return false; }
+        if self.pages.load(Ordering::Relaxed) != 0 { return true; }
+        priority == Priority::Background && self.next.load(Ordering::Relaxed) != 0
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        if let Some(n) = self.0.count(self.1) { n.fetch_sub(1, Ordering::Relaxed); }
+    }
+}
+
 /// Keep the request's account epoch alongside a successful check. Only a
 /// matching answer is evidence for an upload message, never a failed check.
 type PremiumCheck = Result<(bool, Option<u64>), Option<std::time::Instant>>;
@@ -1342,6 +1429,7 @@ fn confirmed_free(check: PremiumCheck, epoch: u64) -> bool {
 
 #[derive(Clone)]
 pub struct Backend {
+    foreground: Arc<Foreground>,
     rt: Arc<Runtime>,
     api: Arc<ytmapi::Api>,
     tx: Sender<Resp>,
@@ -1352,6 +1440,8 @@ pub struct Backend {
     translate: Arc<crate::translate::Client>,
     /// The upcoming track, resolved and downloading ahead of time.
     prefetched: StreamSlot,
+    /// Cancel an outstanding lookup or bandwidth wait as soon as the queue changes.
+    prefetch_change: tokio::sync::watch::Sender<()>,
     /// A track staged into the audio engine for gapless handoff.
     staged: StagedSlot,
     /// The stream most recently started, kept so a replay of a fully downloaded song
@@ -1410,7 +1500,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { foreground: Default::default(), rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), prefetch_change: tokio::sync::watch::channel(()).0, staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1561,8 +1651,41 @@ impl Backend {
         self.send(req, Some(load));
     }
 
+    pub fn foreground_busy(&self) -> bool {
+        self.foreground.busy(Priority::Background)
+    }
+
+    /// Short, bounded head start only. A slow server must never starve another
+    /// operation, and no global permit is held across dependent requests.
+    async fn yield_to_foreground(&self, priority: Priority) {
+        let ticks = match priority {
+            Priority::Play | Priority::Action => 0,
+            Priority::Page => 2,
+            Priority::Next => 6,
+            Priority::Background => 20,
+        };
+        for _ in 0..ticks {
+            if !self.foreground.busy(priority) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
     fn send(&self, req: Req, load: Option<u64>) {
         let (what, quiet) = (req.name(), req.quiet());
+        let priority = match &req {
+            Req::Play { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } => Priority::Play,
+            Req::Prefetch { .. } => Priority::Next,
+            Req::Playlist { background: true, .. } | Req::DownloadMany { kept: Some(_), .. } | Req::Heatmap { .. } | Req::LyricsExtras { .. } | Req::ArtistPicture { .. } => Priority::Background,
+            Req::Playlist { .. } | Req::Album { .. } | Req::Library | Req::Home(..) => Priority::Page,
+            _ if load.is_some() => Priority::Page,
+            _ if quiet => Priority::Background,
+            _ => Priority::Action,
+        };
+        if matches!(req, Req::Play { .. } | Req::StageNext { .. }) {
+            // Invalidate only work in flight: a ready buffer belongs to this play.
+            self.prefetch_change.send_replace(());
+        }
+        let active = self.foreground.enter(priority);
         let song_download = match &req {
             Req::Download { track, .. } => Some(track.id.clone()),
             _ => None,
@@ -1601,6 +1724,21 @@ impl Backend {
         let t0 = std::time::Instant::now();
         let epoch = self.api.epoch();
         let task = self.rt.spawn(async move {
+            let _active = active;
+            // Never delay an account change, a room handoff, or an explicit edit.
+            if !quiet || matches!(req, Req::Heatmap { .. } | Req::LyricsExtras { .. } | Req::ArtistPicture { .. }) {
+                this.yield_to_foreground(priority).await;
+            }
+            let edits_downloads = matches!(req, Req::Download { .. } | Req::DownloadMany { .. } | Req::KeptListed { .. } | Req::Delete { .. });
+            if (edits_downloads || matches!(req, Req::Lyrics { .. })) && !crate::downloads::ready() {
+                let _ = tokio::task::spawn_blocking(crate::downloads::wait_ready).await;
+            }
+            if epoch != this.api.epoch() && matches!(req, Req::DownloadMany { kept: Some(_), .. } | Req::KeptListed { .. }) { return None; }
+            // Never interpret an inaccessible index as permission to redownload a
+            // library, clean it up, or replace its only copy on disk.
+            if edits_downloads && !crate::downloads::ready() {
+                return (!quiet).then(|| Resp::Error(crate::tr!("nav-downloads-unreadable").to_owned()));
+            }
             let r = this.handle(req, epoch).await;
             log::debug!("{what}: done in {:?}", t0.elapsed());
             r
@@ -1796,11 +1934,11 @@ impl Backend {
                     Resp::SearchForgotten
                 }
                 Req::Album { id, load } => Resp::Collection { load, c: ytm::album(api, &id).await?, more: false },
-                Req::Playlist { id, load, stream: false } => {
+                Req::Playlist { id, load, stream: false, .. } => {
                     let c = load_new_playlist(&self.new_playlists, &id, std::time::Duration::from_millis(500), || ytm::playlist(api, &id, me, None)).await?;
                     Resp::Collection { load, c, more: false }
                 }
-                Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
+                Req::Playlist { id, load, stream: true, background } => self.stream_playlist(id, load, me, background, epoch).await?,
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id, me).await?),
                 Req::ArtistReleases { id, asked, shelf, source } => {
                     let page = ytm::artist_releases(api, &source, me).await;
@@ -2132,7 +2270,10 @@ impl Backend {
                     }
                 },
                 Req::VideoStream { video_id, max_height } => {
-                    let found = async { innertube::video_stream(&self.http(), &video_id, &api.visitor_data(false).await?, max_height.into()).await }.await;
+                    let found = match crate::perf::video(max_height) {
+                        Some(fixture) => Ok(fixture),
+                        None => async { innertube::video_stream(&self.http(), &video_id, &api.visitor_data(false).await?, max_height.into()).await }.await,
+                    };
                     if let Err(e) = &found {
                         log::warn!("video of {video_id}: {e:#}");
                     }
@@ -2140,8 +2281,8 @@ impl Backend {
                 }
                 Req::MusicVideo(song) => Resp::MusicVideo { video: self.music_video(&song).await?, song: song.id },
                 Req::Canvas(track) => Resp::Canvas { clip: crate::canvas::find(&self.http(), &self.data_dir, &track).await, video_id: track.id },
-                Req::Prefetch { video_id, song_of } => {
-                    self.prefetch(video_id, song_of).await?;
+                Req::Prefetch { video_id, song_of, changed } => {
+                    until_queue_changes(changed.clone(), self.prefetch(video_id, song_of, changed)).await?;
                     return Ok(None);
                 }
                 Req::StageNext { video_id, after, generation, song_of, fallback_duration_ms } => {
@@ -2556,13 +2697,29 @@ impl Backend {
         Ok(Resp::Uploaded { done, failed })
     }
 
+    pub fn cancel_prefetch(&self) {
+        self.prefetch_change.send_replace(());
+        if let Some((_, stream)) = self.prefetched.lock().unwrap().take() {
+            stream.cancel();
+        }
+    }
+
+    pub fn prefetch_next(&self, video_id: String, song_of: Option<Track>) {
+        // Subscribe before dispatch, so even a request delayed behind playback
+        // can't arrive late and overwrite a newer choice.
+        self.prefetch_change.send_replace(());
+        let changed = self.prefetch_change.subscribe();
+        if let Some((_, old)) = self.prefetched.lock().unwrap().take_if(|(id, _)| *id != video_id && song_of.is_none()) {
+            old.cancel();
+        }
+        self.request(Req::Prefetch { video_id, song_of, changed });
+    }
+
     /// Open the next song's stream ahead of time, once the playing one has downloaded.
     /// `song_of`: the music video it stands for, whose song version is what will play.
-    async fn prefetch(&self, video_id: String, song_of: Option<Track>) -> anyhow::Result<()> {
-        // For the play it was asked during: a skip in the meantime makes it moot, and so
-        // does a later prefetch (the queue changed: another song is next now).
-        static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let ticket = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
+    async fn prefetch(&self, video_id: String, song_of: Option<Track>, ticket: tokio::sync::watch::Receiver<()>) -> anyhow::Result<()> {
+        // Inside the cancellation select, including the admission delay.
+        self.yield_to_foreground(Priority::Next).await;
         let generation = self.audio.status.wanted_gen.load(Ordering::Relaxed);
         // Looked up now, so the play doesn't wait for it.
         let video_id = match self.song_version(&video_id, song_of.as_ref(), PREFETCH_SONG_WAIT).await {
@@ -2571,7 +2728,7 @@ impl Backend {
         };
         let moot = || {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
-                || LATEST.load(Ordering::Relaxed) != ticket
+                || ticket.has_changed().unwrap_or(true)
                 || self.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video_id)
         };
         if moot() {
@@ -2591,7 +2748,7 @@ impl Backend {
         }
         let mut prefetched = self.prefetched.lock().unwrap();
         // High quality or the backup stream changed meanwhile: it was opened for the old one.
-        if self.stream_settings() != settings {
+        if ticket.has_changed().unwrap_or(true) || self.stream_settings() != settings {
             return Ok(());
         }
         log::debug!("prefetch {video_id}");
@@ -2930,10 +3087,18 @@ impl Backend {
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
         // Skipped to while lined up for gapless (its prefetch went into that): play from it.
-        let staged = self.staged.lock().unwrap().take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
-        self.clear_staged();
+        let staged = {
+            let mut slot = self.staged.lock().unwrap();
+            if skipped() { return Ok(()); }
+            slot.take()
+        };
+        let staged = staged.filter(|st| {
+            if st.id == video_id && self.stream_usable(&st.shared) { return true; }
+            self.cancel_if_not_current(&st.shared);
+            false
+        });
         let prefetched = self.prefetched.lock().unwrap().take();
-        let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s);
+        let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && s.resident()).map(|(_, s)| s);
         let ready = match prefetched {
             // Not one whose download failed (refused, say): that opens afresh.
             // Nor a file stream fetched before file streams turned out to be cut off.
@@ -2951,14 +3116,13 @@ impl Backend {
                 None
             }
         };
-        let ready = match (ready, staged) {
-            (Some(r), Some(st)) => {
-                if !Arc::ptr_eq(&r, &st) {
-                    self.cancel_if_not_current(&st);
-                }
-                Some(r)
+        let (ready, keep_alive) = match (ready, staged) {
+            (Some(r), Some(st)) if !Arc::ptr_eq(&r, &st.shared) => {
+                self.cancel_if_not_current(&st.shared);
+                (Some(r), None)
             }
-            (r, st) => r.or(st),
+            (_, Some(st)) => (Some(st.shared), st.reader),
+            (r, None) => (r, None),
         };
         let shared = match ready {
             Some(s) => {
@@ -3017,12 +3181,15 @@ impl Backend {
             (self.wake)();
         }
         let video_id = video_id.as_str();
-        *self.current.lock().unwrap() = Some((video_id.to_owned(), shared.clone()));
-        log::debug!("play {video_id} (gen {generation}): stream open in {:?}", t0.elapsed());
-        if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
-            shared.cancel();
-            return Ok(());
+        {
+            let mut current = self.current.lock().unwrap();
+            if skipped() {
+                if current.as_ref().is_none_or(|(_, s)| !Arc::ptr_eq(s, &shared)) { shared.cancel(); }
+                return Ok(());
+            }
+            *current = Some((video_id.to_owned(), shared.clone()));
         }
+        log::debug!("play {video_id} (gen {generation}): stream open in {:?}", t0.elapsed());
 
         let audio = self.audio.clone();
         let tx = self.tx.clone();
@@ -3037,6 +3204,7 @@ impl Backend {
         let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
         let open = move || -> anyhow::Result<crate::audio::TrackDecoder> {
             let mut d = stream::decoder(shared.clone(), seek)?;
+            drop(keep_alive);
             if seek {
                 rodio::Source::try_seek(&mut d, at).map_err(|e| anyhow::anyhow!("seek: {e}"))?;
             }
@@ -3079,12 +3247,13 @@ impl Backend {
     }
 
     fn stream_usable(&self, s: &Arc<Shared>) -> bool {
-        s.error().is_none() && !(self.visionos_hls.load(Ordering::Relaxed) && s.segments.is_none() && !s.is_complete())
+        s.error().is_none() && (!s.cancelled() || s.resident())
+            && !(self.visionos_hls.load(Ordering::Relaxed) && s.segments.is_none() && !s.is_complete())
     }
 
     fn cancel_if_not_current(&self, s: &Arc<Shared>) {
         if self.current.lock().unwrap().as_ref().is_none_or(|(_, c)| !Arc::ptr_eq(c, s)) {
-            s.cancel();
+            s.release_stage();
         }
     }
 
@@ -3103,13 +3272,17 @@ impl Backend {
             return Ok(());
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
-        let buffered = {
+        // A pause or seek may have let the queued decoder go. Transfer the
+        // previous stage's reader without a gap between the two generations.
+        let previous = {
+            let mut slot = self.staged.lock().unwrap();
+            if !still_staged() { return Ok(()); }
+            slot.take_if(|st| st.id == video_id && self.stream_usable(&st.shared))
+        };
+        let buffered = previous.as_ref().map(|st| st.shared.clone()).or_else(|| {
             let mut slot = self.prefetched.lock().unwrap();
-            slot.as_ref().is_some_and(|(id, s)| *id == video_id && self.stream_usable(s)).then(|| slot.take().unwrap().1)
-        }
-        .or_else(|| self.current.lock().unwrap().as_ref().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s.clone()))
-        // Staged before a pause or seek near the end let it go: the same stream again.
-        .or_else(|| self.staged.lock().unwrap().as_ref().filter(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s.clone()));
+            slot.take_if(|(id, s)| still_staged() && *id == video_id && self.stream_usable(s)).map(|(_, s)| s)
+        }).or_else(|| self.current.lock().unwrap().as_ref().filter(|(id, s)| *id == video_id && s.resident()).map(|(_, s)| s.clone()));
         let shared = match buffered {
             Some(s) => s,
             None => match self.open_stream(&video_id, false, &|| !still_staged()).await {
@@ -3123,18 +3296,24 @@ impl Backend {
                 Err(e) => return Err(e),
             },
         };
-        if !still_staged() {
-            self.cancel_if_not_current(&shared);
-            return Ok(());
+        let old = {
+            let mut slot = self.staged.lock().unwrap();
+            // Check under the same lock as replacement: a skip, cancellation or
+            // newer stage must never be undone by this lookup finishing late.
+            if !still_staged() {
+                drop(slot);
+                self.cancel_if_not_current(&shared);
+                return Ok(());
+            }
+            slot.replace(StagedStream::new(generation, video_id, shared.clone()))
+        };
+        drop(previous);
+        if let Some(old) = old && !Arc::ptr_eq(&old.shared, &shared) {
+            self.cancel_if_not_current(&old.shared);
         }
         if let Some(song) = song {
             let _ = self.tx.send(Resp::StagedSong { generation, listed: listed.to_owned(), song });
             (self.wake)();
-        }
-        if let Some((_, _, old)) = self.staged.lock().unwrap().replace((generation, video_id, shared.clone()))
-            && !Arc::ptr_eq(&old, &shared)
-        {
-            self.cancel_if_not_current(&old);
         }
         let (this, shared2) = (self.clone(), shared.clone());
         tokio::task::spawn_blocking(move || {
@@ -3143,12 +3322,9 @@ impl Backend {
                     && this.audio.status.staged_gen.load(Ordering::Acquire) == generation
             };
             let drop_if_stale = || {
-                let mut slot = this.staged.lock().unwrap();
-                if slot.as_ref().is_some_and(|(g, _, _)| *g == generation) {
-                    slot.take();
+                if let Some(old) = take_stage(&this.staged, generation) {
+                    this.cancel_if_not_current(&old.shared);
                 }
-                drop(slot);
-                this.cancel_if_not_current(&shared2);
             };
             match stream::decoder(shared, false) {
                 Ok(decoder) => {
@@ -3177,25 +3353,20 @@ impl Backend {
     }
 
     fn gapless_started(&self, video_id: String, generation: u64) {
-        let promoted = {
-            let mut slot = self.staged.lock().unwrap();
-            slot.as_ref().is_some_and(|(g, _, _)| *g == generation).then(|| {
-                let (_, id, s) = slot.take().unwrap();
-                (id, s)
-            })
-        };
-        if let Some(cur) = promoted {
-            *self.current.lock().unwrap() = Some(cur);
+        if let Some(st) = take_stage(&self.staged, generation) {
+            let mut current = self.current.lock().unwrap();
+            if self.audio.status.wanted_gen.load(Ordering::Acquire) == generation {
+                *current = Some((st.id, st.shared));
+            }
         }
         if self.is_logged_in() && reports_plays() {
             self.spawn_report_play(video_id, generation);
         }
     }
 
-    fn clear_staged(&self) {
-        if let Some((_, _, old)) = self.staged.lock().unwrap().take() {
-            self.cancel_if_not_current(&old);
-        }
+    pub fn clear_staged(&self) {
+        let old = self.staged.lock().unwrap().take();
+        if let Some(old) = old { self.cancel_if_not_current(&old.shared); }
     }
 
     fn spawn_report_play(&self, id: String, generation: u64) {
@@ -3635,10 +3806,12 @@ impl Backend {
                 let mut q = self.batch.lock().unwrap();
                 q.next().map(|t| {
                     let folder = q.folder_for(&t.id);
-                    (t, folder)
+                    let automatic = q.kept_only(&t.id).is_some();
+                    (t, folder, automatic)
                 })
             };
-            let Some((t, folder)) = next else { return };
+            let Some((t, folder, automatic)) = next else { return };
+            if automatic { self.yield_to_foreground(Priority::Background).await; }
             // On a task of its own, so a panic in it fails this song, not the whole queue.
             let (this, song) = (self.clone(), t.clone());
             let result = tokio::spawn(async move { this.download_listed(&song, folder).await }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
@@ -4117,6 +4290,7 @@ impl Backend {
 
     /// The next song's stream, fetched ahead and staged, goes: it's opened again when due.
     fn drop_next(&self, prefetched: Option<(String, Arc<Shared>)>) {
+        self.prefetch_change.send_replace(());
         if let Some((_, stream)) = prefetched {
             stream.cancel();
         }
@@ -4169,13 +4343,18 @@ impl Backend {
 
     /// Send a playlist's first page right away, then each next page as it arrives
     /// (YouTube takes about half a second per page of 100). The last one is returned.
-    async fn stream_playlist(&self, id: String, load: u64, me: bool) -> anyhow::Result<Resp> {
+    async fn stream_playlist(&self, id: String, load: u64, me: bool, background: bool, epoch: u64) -> anyhow::Result<Resp> {
         let (c, mut token, limit) = load_new_playlist(&self.new_playlists, &id, std::time::Duration::from_millis(500), || ytm::playlist_start(&self.api, &id, me, None)).await?;
         let mut have = c.tracks.len();
         let mut resp = Resp::Collection { load, c, more: token.is_some() && have < limit };
         while let Some(t) = token.take().filter(|_| have < limit) {
+            if self.api.epoch() != epoch { return Ok(Resp::ended(id, load)); }
             let _ = self.tx.send(resp);
             self.wake();
+            if background {
+                self.yield_to_foreground(Priority::Background).await;
+                if self.api.epoch() != epoch { return Ok(Resp::ended(id, load)); }
+            }
             // Failing here, the page keeps what came.
             let (mut tracks, mut set_ids, next) = ytm::playlist_more(&self.api, &t, me).await?;
             tracks.truncate(limit - have);
@@ -4447,8 +4626,59 @@ mod stream_settings_tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// A prefetch under way when High quality (or the backup stream) changes is for the
-    /// old setting: what it was opened for no longer matches, so it isn't installed.
+    #[test]
+    fn background_admission_only_waits_for_higher_priorities() {
+        let work = Arc::new(Foreground::default());
+        let levels = [Priority::Play, Priority::Action, Priority::Page, Priority::Next, Priority::Background];
+        for (i, &priority) in levels.iter().enumerate() {
+            let first = work.enter(priority);
+            let second = work.enter(priority);
+            drop(first);
+            for (j, &other) in levels.iter().enumerate() {
+                assert_eq!(work.busy(other), j > i);
+            }
+            drop(second);
+            assert!(!work.busy(Priority::Background));
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_prefetch_never_starts_or_waits_for_admission() {
+        let (queue, old) = tokio::sync::watch::channel(());
+        queue.send_replace(());
+        until_queue_changes(old, async { panic!("a superseded lookup started") }).await.unwrap();
+
+        let pending = queue.subscribe();
+        let lookup = async {
+            queue.send_replace(());
+            std::future::pending().await
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(1), until_queue_changes(pending, lookup)).await.unwrap().unwrap();
+        let current = queue.subscribe();
+        assert!(until_queue_changes(current, async { anyhow::bail!("current lookup") }).await.is_err());
+    }
+
+    #[test]
+    fn dropping_a_staged_decoder_does_not_cancel_its_replacement() {
+        let slot: StagedSlot = Default::default();
+        let shared = Shared::new(1_000_000, 30_000, None, false, true);
+        let stage = |generation| StagedStream::new(generation, "same song".into(), shared.clone());
+        *slot.lock().unwrap() = Some(stage(2));
+        let decoder = stream::StreamReader::new(shared.clone());
+        drop(decoder); // paused before handoff
+        assert!(!shared.cancelled());
+        *slot.lock().unwrap() = Some(stage(3));
+        assert!(take_stage(&slot, 2).is_none());
+        let promoted = take_stage(&slot, 3).unwrap();
+        assert!(take_stage(&slot, 3).is_none());
+        assert!(!shared.cancelled());
+        let playing = stream::StreamReader::new(promoted.shared.clone());
+        drop(promoted);
+        assert!(!shared.cancelled());
+        drop(playing);
+        assert!(shared.cancelled());
+    }
+
     #[test]
     fn a_prefetch_from_before_a_quality_change_is_stale() {
         let (hq, backup) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -4802,6 +5032,19 @@ mod download_queue_tests {
         // A's waiting songs dropped: B's is the folder now.
         q.cancel("A");
         assert_eq!(q.folder_for("2"), folder("B"));
+    }
+
+    #[test]
+    fn manual_downloads_move_ahead_of_automatic_ones_without_duplicating_songs() {
+        let mut q = DownloadQueue::default();
+        q.add(Some("A".into()), "A".into(), 4, songs(&["1", "2", "3", "4"]), None, Some("A".into()));
+        q.add(None, String::new(), 2, songs(&["3", "5"]), None, None);
+        assert_eq!(waiting(&q), ["3", "5", "1", "2", "4"]);
+        assert_eq!(q.kept_only("3"), None);
+        assert_eq!(q.kept_only("1"), Some(vec!["A".into()]));
+        q.add(Some("B".into()), "B".into(), 2, songs(&["6", "7"]), None, Some("B".into()));
+        q.add(Some("B".into()), "B".into(), 2, songs(&["6", "7"]), None, None);
+        assert_eq!(waiting(&q), ["3", "5", "6", "7", "1", "2", "4"]);
     }
 
     #[test]

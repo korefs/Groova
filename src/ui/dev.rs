@@ -7,6 +7,52 @@ use std::time::Duration;
 use super::App;
 
 impl App {
+    /// Benchmark probes run in `logic`, including while the OS suppresses drawing.
+    /// Never include a song, account, invitation or credential in these records.
+    pub(super) fn dev_perf(&mut self, ctx: &egui::Context, now: f64, minimized: bool) {
+        crate::perf::report_sample();
+        if dev_var("YTM_DATA_DIR").is_none() { return; }
+        if dev_var("YTM_PERF_SELECT").is_some()
+            && self.page == super::Page::Library(super::LibTab::Downloads)
+            && let Some(songs) = &self.downloads
+            && !songs.is_empty()
+        {
+            if !self.selection.on(&self.page) {
+                self.selection.start(&self.page);
+                self.selection.pick(&self.page, 0, false, None);
+                self.selection.pick(&self.page, songs.len() - 1, true, None);
+                log::info!("perf: selected={}", self.selection.rows.len());
+            }
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if let Some(mode) = dev_var("YTM_PERF_WINDOW") {
+            static HIDE: AtomicBool = AtomicBool::new(false);
+            if now < 1.0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(1.0 - now));
+            } else if !HIDE.swap(true, Ordering::Relaxed) {
+                let start = crate::autostart::Start::from_key(mode);
+                self.close_to_tray |= start == crate::autostart::Start::Tray;
+                self.start_hidden = Some(start);
+                ctx.request_repaint();
+            }
+        }
+        if dev_var("YTM_PERF_PROBE").is_some() {
+            static LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
+            let second = now as usize;
+            if LAST.swap(second, Ordering::Relaxed) != second {
+                let status = &self.audio.status;
+                let height = self.video_frame.as_ref().map_or(0, |frame| frame.size()[1]);
+                log::info!("perf: second={second} pos_ms={} playing={} minimized={minimized} tray={} signed_in={} library={} host={} guest={} video_height={height}",
+                    status.position().as_millis(), self.playing() && !self.buffering, self.in_tray, self.logged_in,
+                    self.library.is_some(), self.jam.connected() && self.jam.is_host(), self.jam.connected() && self.jam.guest());
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        if let Some(at) = dev_var("YTM_PERF_QUIT").and_then(|s| s.parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.0) {
+            if now >= at { self.quit(ctx); } else { ctx.request_repaint_after(Duration::from_secs_f64(at - now)); }
+        }
+    }
+
     /// Dev hook: `YTM_SKIP=<secs>` skips to the next song once a song has played that
     /// long, and logs how many it has skipped: memory over many song changes (#107).
     pub(super) fn dev_skip(&mut self, ctx: &egui::Context, now: f64) {
@@ -297,7 +343,7 @@ pub(super) fn dev_probe(ctx: &egui::Context) {
 /// Manager, `Get-Process`).
 pub(super) fn dev_memory(ctx: &egui::Context, now: f64) {
     use std::sync::Mutex;
-    let Some(every) = dev_var("YTM_MEM").and_then(|v| v.parse::<f64>().ok()) else { return };
+    let Some(every) = dev_var("YTM_MEM").and_then(|v| v.parse::<f64>().ok()).or_else(|| crate::perf::enabled().then_some(1.0)) else { return };
     static LAST: Mutex<f64> = Mutex::new(f64::NEG_INFINITY);
     {
         let mut last = LAST.lock().unwrap();
@@ -323,7 +369,7 @@ pub(super) fn dev_memory(ctx: &egui::Context, now: f64) {
     let images: usize = loaders.image.lock().iter().map(|l| l.byte_size()).sum();
     let tex_loaders: usize = loaders.texture.lock().iter().map(|l| l.byte_size()).sum();
     log::info!(
-        "mem: {count} textures {:.1} MB (loader {:.1}); font atlas {}x{}; bytes {:.1} MB, decoded {:.1} MB; {} audio buffers{} [{biggest}]",
+        "mem: {count} textures {:.1} MB (loader {:.1}); font atlas {}x{}; bytes {:.1} MB, decoded {:.1} MB; {} audio buffers ({:.2} MB){} [{biggest}]",
         mb(textures),
         mb(tex_loaders),
         atlas[0],
@@ -331,6 +377,7 @@ pub(super) fn dev_memory(ctx: &egui::Context, now: f64) {
         mb(bytes),
         mb(images),
         crate::stream::LIVE.load(std::sync::atomic::Ordering::Relaxed),
+        mb(crate::stream::BUFFER_BYTES.load(std::sync::atomic::Ordering::Relaxed)),
         process_memory()
     );
 }

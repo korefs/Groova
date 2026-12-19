@@ -520,6 +520,7 @@ pub struct App {
     discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Card>,
+    discord_source: Option<integrations::DiscordSource>,
     /// How the card looks: Settings › Connections › Discord.
     discord_prefs: crate::discord::Prefs,
     /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
@@ -678,6 +679,12 @@ pub struct App {
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
+    offline_loading: Option<offline_playlists::Loading>,
+    downloads_read: Option<Receiver<(usize, Vec<Track>)>>,
+    kept_sync: std::collections::VecDeque<String>,
+    syncing: Option<String>,
+    sync_wait: Option<std::time::Instant>,
+    home_deferred: Option<std::time::Instant>,
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
@@ -754,6 +761,8 @@ pub struct App {
     gen_counter: u64,
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
+    /// Which next song was requested, including its song/video choice and stream settings.
+    prefetch: Option<playback::Prefetch>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -1135,6 +1144,7 @@ pub struct App {
     tray: Option<crate::tray::Tray>,
     /// The window's title as last set (`sync_title`).
     window_title: String,
+    song_labels: Option<integrations::SongLabels>,
     /// Settings › Window: a notification for each new song while the window is in the background.
     song_notifications: bool,
     /// Settings › Window: the song in the OS's media controls, which take play and pause from there.
@@ -1333,7 +1343,7 @@ impl App {
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let offline_playlist_scope = backend.playlist_cache_scope();
-        let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
+        let (offline_playlists, offline_loading) = offline_playlists::Snapshots::start(&backend, offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
         // Updates reinstall the shortcuts with the classic icon.
@@ -1347,6 +1357,7 @@ impl App {
             crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
             crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
             get("download_opus_only").is_some_and(|v| v == "1"),
+            { let b = backend.clone(); move || b.wake() },
         );
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
@@ -1370,19 +1381,15 @@ impl App {
         let show_comments = get("comments").is_some_and(|v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None, home_videos), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
+        let home_first = start == Page::Home;
+        if home_first {
+            backend.request_load(Req::Home(None, home_videos), 1);
+        }
         // Opening on the Library asks for it below, as visiting the page does.
         let start_asks_library = matches!(start, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts));
-        if logged_in {
-            if !start_asks_library {
-                backend.request(Req::Library);
-            }
-            backend.request(Req::Account);
-            backend.warm_signed_in();
-        }
+        if logged_in { backend.warm_signed_in(); }
         let transfer_handle = {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
@@ -1397,6 +1404,7 @@ impl App {
             discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
+            discord_source: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
@@ -1458,7 +1466,7 @@ impl App {
             forgets_pending: 0,
             suggest_due: None,
             home: None,
-            home_loading: true,
+            home_loading: home_first,
             home_stale: true,
             explore: None,
             mood: None,
@@ -1478,6 +1486,12 @@ impl App {
             downloads: None,
             downloads_seen: 0,
             offline_playlists,
+            offline_loading,
+            downloads_read: None,
+            kept_sync: Default::default(),
+            syncing: None,
+            sync_wait: None,
+            home_deferred: (!home_first).then(std::time::Instant::now),
             offline_playlist_scope,
             offline_playlist: None,
             offline_play_pending: None,
@@ -1522,6 +1536,7 @@ impl App {
             generation: 0,
             gen_counter: 0,
             staged: None,
+            prefetch: None,
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
@@ -1598,6 +1613,7 @@ impl App {
             app_icon,
             tray: None,
             window_title: crate::APP_NAME.to_owned(),
+            song_labels: None,
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -1789,14 +1805,18 @@ impl App {
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        app.request_liked(false);
-        app.load_kept_downloaded();
         // Settings › Open on: in place, not a visit (nothing to go back to), and without
         // the page transition.
         if start != Page::Home {
             app.page = start;
             app.page_loaded();
             app.page_changed = 0.0;
+        }
+        if logged_in {
+            if !start_asks_library { app.backend.request(Req::Library); }
+            app.backend.request(Req::Account);
+            app.request_liked(false);
+            app.load_kept_downloaded();
         }
         // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
         // plays that video; with YTM_VIDEO, shown as a video); YTM_SEARCH
@@ -2091,7 +2111,7 @@ impl App {
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
-        self.loading = (req.is_some() || coming) && !cached;
+        self.loading = ((req.is_some() || coming) && !cached) || (self.page == Page::Library(LibTab::Downloads) && self.downloads.is_none());
         self.load_failed = false;
         self.offline = false;
         // Its requests carry this load, so only their failure fails the page. An album's or
@@ -2125,6 +2145,7 @@ impl App {
 
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
     pub(super) fn request_home(&mut self, params: Option<String>) {
+        self.home_deferred = None;
         self.home_stale = true;
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
@@ -2523,9 +2544,25 @@ impl eframe::App for App {
             self.request_liked(false);
         }
         self.sync_look();
+        self.poll_snapshots(false);
+        self.poll_downloads();
         self.pump(ctx, now);
+        self.poll_kept_sync(ctx);
+        if let Some(since) = self.home_deferred {
+            // Let the chosen page and any automatic resume go first. Visiting
+            // Home explicitly bypasses this grace period in request_home.
+            let elapsed = since.elapsed();
+            if elapsed >= Duration::from_secs(7) || (elapsed >= Duration::from_secs(2) && !self.loading && !self.buffering && !self.backend.foreground_busy()) {
+                crate::perf::mark("deferred_home");
+                self.home_loading = true;
+                self.request_home(None);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(2).saturating_sub(since.elapsed()).max(Duration::from_millis(250)));
+            }
+        }
         self.sync_sleep();
         self.sync_staged();
+        self.prefetch_next();
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -2654,8 +2691,11 @@ impl eframe::App for App {
             self.occlusion.recheck();
         }
         self.occlusion.poll(ctx, frame, shown);
-        self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
+        // Off-screen rendering probes must exercise the actual lists and video player.
+        let measure_ui = crate::perf::enabled() && dev_var("YTM_DATA_DIR").is_some() && dev_var("YTM_PERF_DRAW").is_some();
+        self.occluded = !measure_ui && shown && ctx.input(|i| i.viewport().occluded == Some(true));
         self.window_hidden = self.in_tray || minimized || self.occluded;
+        if crate::perf::enabled() { self.dev_perf(ctx, wall, minimized); }
         self.save_hidden(ctx, frame);
         self.trim_hidden(ctx);
         comments::sweep_gifs();
@@ -2752,6 +2792,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let timing = crate::perf::enabled().then(std::time::Instant::now);
         let ctx = ui.ctx().clone();
         // Linux: links asked for this frame are opened with the session's own environment (see `open`).
         let _links = crate::open::DrainLinks(ctx.clone());
@@ -3182,6 +3223,10 @@ impl eframe::App for App {
         pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
+        if let Some(start) = timing {
+            let home = self.page == Page::Home && !self.np_open && !self.mini.busy() && self.home.as_ref().is_some_and(|h| !h.shelves.is_empty());
+            crate::perf::frame(start, ctx.cumulative_frame_nr(), home);
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3248,6 +3293,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        self.poll_snapshots(true);
+        offline_playlists::flush();
+        crate::downloads::flush();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);

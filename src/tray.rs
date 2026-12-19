@@ -134,17 +134,17 @@ impl Tray {
     }
 
     /// The song (title and artists) in the menu and the tooltip, and "Pause" while it plays.
-    pub fn set_now(&mut self, song: Option<(&str, &str)>, playing: bool) {
-        let song = song.map(|(title, artist)| if artist.is_empty() { title.to_owned() } else { format!("{title} — {artist}") });
-        let now = Now { song, playing };
-        if now == self.now {
+    pub fn set_now(&mut self, song: Option<&str>, playing: bool) {
+        if self.now.song.as_deref() != song {
+            self.now.song = song.map(str::to_owned);
+        } else if self.now.playing == playing {
             return;
         }
-        self.now = now.clone();
+        self.now.playing = playing;
         #[cfg(not(target_os = "linux"))]
-        self.icon.set_now(&now);
+        self.icon.set_now(&self.now);
         #[cfg(target_os = "linux")]
-        gtk_thread::set_now(now);
+        gtk_thread::set_now(self.now.clone());
     }
 }
 

@@ -83,12 +83,18 @@ const STALE_TMP_AGE: Duration = Duration::from_secs(5 * 60);
 /// a file. The spare is named for this write alone, since two tasks can write one file at once.
 /// If the write or the move fails, the spare goes.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    write_with(path, |f| f.write_all(bytes))
+}
+
+/// The same atomic replacement, without consolidating a whole file into memory.
+pub fn write_with(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
-    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+    std::fs::File::create(&tmp).and_then(|mut f| write(&mut f)).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
 }
@@ -115,7 +121,7 @@ pub fn trim(dir: &Path, ext: &str, cap: u64, stale: impl Fn(&Path, &std::fs::Met
         }
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if !name.ends_with(ext) {
+        if name.ends_with(".tmp") || !name.ends_with(ext) {
             let old = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age > STALE_TMP_AGE);
             if name.ends_with(".tmp") && old {
                 let _ = std::fs::remove_file(&path);
@@ -241,6 +247,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn interrupted_replacement_keeps_the_previous_file_and_removes_the_spare() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("groova-atomic-{}", std::process::id()));
+        let path = dir.join("song.cache");
+        write_atomic(&path, b"complete").unwrap();
+        let result = write_with(&path, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::ErrorKind::Interrupted.into())
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn clears_the_cache_and_keeps_the_rest() {
         let dir = std::env::temp_dir().join("groova-cache-test");
         let _ = std::fs::remove_dir_all(&dir);
@@ -286,6 +308,9 @@ mod tests {
         trim(&dir, ".json", u64::MAX, |_, _| false);
         assert!(fresh.exists(), "a write under way is kept");
         assert!(!old.exists(), "an old leftover goes");
+        std::fs::write(dir.join("thumbnail"), b"ok").unwrap();
+        assert_eq!(trim(&dir, "", 0, |_, _| false), (1, 0));
+        assert!(fresh.exists(), "extensionless thumbnail trimming skips active writes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

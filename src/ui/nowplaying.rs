@@ -2049,8 +2049,9 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
 /// A new frame into a texture that's shown frame after frame. The same size, it's written
 /// into the texture's storage; `set` would have the GPU driver make that anew for every
 /// frame, which some keep the old storage of while frames in flight use it (#107, #324).
-fn overwrite(tex: &mut egui::TextureHandle, image: egui::ColorImage) {
-    if tex.size() == image.size {
+fn overwrite(tex: &mut egui::TextureHandle, image: impl Into<egui::ImageData>) {
+    let image = image.into();
+    if tex.size() == image.size() {
         tex.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
     } else {
         tex.set(image, egui::TextureOptions::LINEAR);
@@ -2206,10 +2207,12 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
     if player.failed() {
         return None;
     }
-    if let Some(frame) = player.take_due() {
+    let (due, next) = player.take_due(ctx);
+    if let Some(frame) = due {
+        let now = ctx.input(|i| i.time);
         // The background following the picture, a few times a second.
-        if app.look().background.video_backdrop && ctx.input(|i| i.time) - app.video_art_at > 0.25 {
-            app.video_art_at = ctx.input(|i| i.time);
+        if app.look().background.video_backdrop && now - app.video_art_at > 0.25 {
+            app.video_art_at = now;
             if let (Some(bg), Some(mut art)) = (&app.bg, crate::art::from_frame(&frame.image)) {
                 let v = crate::preset::active().background.video;
                 // `from_frame` is about as soft as the art's usual six.
@@ -2221,12 +2224,12 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
             }
         }
         if app.ambient_light {
-            let colors = crate::video::glow_colors(&frame.image);
             match &mut app.glow {
-                Some(glow) => glow.target = colors,
+                Some(glow) => crate::video::glow_colors(&frame.image, &mut glow.target),
                 None => {
-                    let [w, h] = crate::video::GLOW_SIZE;
-                    let image = egui::ColorImage { size: [w, h], source_size: vec2(w as f32, h as f32), pixels: vec![Color32::BLACK; w * h] };
+                    let mut colors = Vec::new();
+                    crate::video::glow_colors(&frame.image, &mut colors);
+                    let image = egui::ColorImage::filled(crate::video::GLOW_SIZE, Color32::BLACK);
                     let tex = ctx.load_texture("video-glow", image, egui::TextureOptions::LINEAR);
                     app.glow = Some(Glow { current: colors.clone(), target: colors, tex });
                 }
@@ -2234,25 +2237,34 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         }
         // Where its own black bars are, for filling the screen: a few times a second, the
         // picture widening as brighter frames show more of it.
-        let now = ctx.input(|i| i.time);
         if app.video_fill && app.video_full && now - app.video_content_at > 0.5 {
             app.video_content_at = now;
             if let Some(seen) = crate::video::content_uv(&frame.image) {
                 app.video_content = Some(app.video_content.map_or(seen, |c| c.union(seen)));
             }
         }
+        if crate::perf::enabled() {
+            log::info!(target: "groova::perf", "perf: video_pts={:.4}", frame.pts);
+        }
         match &mut app.video_frame {
             Some(tex) => overwrite(tex, frame.image),
             None => app.video_frame = Some(ctx.load_texture("music-video", frame.image, egui::TextureOptions::LINEAR)),
         }
     }
-    if app.playing() {
-        super::pace::repaint_after(ctx, std::time::Duration::from_millis(16));
-    } else if app.video_frame.is_none() {
-        // Paused or still loading: the first frame shows when it's here, or after a seek.
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    if let Some(wait) = video_repaint(next, app.playing(), app.audio.status.speed()) {
+        ctx.request_repaint_after(wait);
     }
     app.video_frame.clone()
+}
+
+/// The player's delay starts when it checks the clock, partway through this pass.
+/// No waiting picture: the decoder wakes us when one arrives, even while paused.
+fn video_repaint(next: Option<f64>, playing: bool, speed: f32) -> Option<Duration> {
+    if !playing {
+        return None;
+    }
+    let secs = next? / (speed as f64).max(0.1);
+    Some(Duration::from_secs_f64(secs.clamp(0.004, 0.1)))
 }
 
 // ------------------------------------------------------------------ lyrics
@@ -2824,6 +2836,16 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repaint_follows_video_time_only_while_playing_with_frames_waiting() {
+        use super::{Duration, video_repaint};
+        assert_eq!(video_repaint(None, true, 1.0), None);
+        assert_eq!(video_repaint(Some(0.03), false, 1.0), None);
+        assert_eq!(video_repaint(Some(0.04), true, 2.0), Some(Duration::from_millis(20)));
+        assert_eq!(video_repaint(Some(0.0), true, 1.0), Some(Duration::from_millis(4)));
+        assert_eq!(video_repaint(Some(3.0), true, 0.5), Some(Duration::from_millis(100)));
+    }
+
     #[test]
     fn hours_leave_room_to_seek_on_small_covers() {
         for side in [160.0, 240.0, 520.0] {

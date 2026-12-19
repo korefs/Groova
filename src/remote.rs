@@ -36,16 +36,31 @@ pub enum RepeatMode {
 }
 
 /// What a client is told, as one JSON text frame, on connect and whenever it changes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct Snapshot {
+    #[serde(flatten)]
+    song: Song,
+    #[serde(flatten)]
+    playback: Playback,
+    /// Only for detecting changes, never sent. A song's details can fill in mid-play.
+    #[serde(skip)]
+    source: Option<Arc<crate::model::Track>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+struct Song {
+    id: Option<String>,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    cover_url: Option<String>,
+}
+
+/// The fields that can change without a new song. No strings to copy on a position tick.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Snapshot {
-    /// The playing song's video id.
-    pub id: Option<String>,
+pub struct Playback {
     /// Where the playing song sits in the queue.
     pub index: Option<usize>,
-    pub title: String,
-    pub artist: String,
-    pub album: Option<String>,
-    pub cover_url: Option<String>,
     pub playing: bool,
     pub liked: bool,
     pub disliked: bool,
@@ -106,15 +121,10 @@ struct UpNext {
     items: Arc<Vec<QueueItem>>,
 }
 
-impl Default for Snapshot {
+impl Default for Playback {
     fn default() -> Self {
         Self {
-            id: None,
             index: None,
-            title: String::new(),
-            artist: String::new(),
-            album: None,
-            cover_url: None,
             playing: false,
             liked: false,
             disliked: false,
@@ -233,15 +243,30 @@ impl Remote {
         }
     }
 
-    /// Send `snap` to every client, if it differs from the last one.
-    pub fn publish(&self, snap: Snapshot) {
+    /// Keep a current snapshot even with no clients, ready for the first connection.
+    /// A position, rating or queue change leaves the song's text and cover in place.
+    pub fn publish(&self, track: Option<&crate::model::Track>, playback: Playback) {
         self.state.send_if_modified(|cur| {
-            if *cur == snap {
-                false
-            } else {
-                *cur = snap;
-                true
+            let mut changed = false;
+            if cur.source.as_deref() != track {
+                cur.source = track.cloned().map(Arc::new);
+                let song = track.map(|t| Song {
+                    id: Some(t.id.clone()),
+                    title: t.title.clone(),
+                    artist: t.artist_line(),
+                    album: t.album.as_ref().map(|a| a.name.clone()),
+                    cover_url: crate::backend::art_url(t),
+                }).unwrap_or_default();
+                if cur.song != song {
+                    cur.song = song;
+                    changed = true;
+                }
             }
+            if cur.playback != playback {
+                cur.playback = playback;
+                changed = true;
+            }
+            changed
         });
     }
 
@@ -657,19 +682,55 @@ mod tests {
         tracks.swap(5, 6);
         let swapped = remote.up_next(&tracks, Some(4));
         assert_eq!((swapped[0].id.as_str(), swapped[0].index), ("t6", 5));
-        // A snapshot holding the same rows compares equal, so nothing is sent again.
-        let snap = |up_next| Snapshot { up_next, ..Snapshot::default() };
+        // Playback holding the same rows compares equal, so nothing is sent again.
+        let snap = |up_next| Playback { up_next, ..Playback::default() };
         assert_eq!(snap(swapped.clone()), snap(remote.up_next(&tracks, Some(4))));
+    }
+
+    #[test]
+    fn playback_updates_leave_the_song_in_place_and_late_details_go_out() {
+        let remote = Remote::new();
+        let mut track = tracks(1).remove(0);
+        let mut playback = Playback { index: Some(0), playing: true, ..Playback::default() };
+        remote.publish(Some(&track), playback.clone());
+        // Connected after the song started: the first message has the current song.
+        let mut rx = remote.state.subscribe();
+        let title = rx.borrow_and_update().song.title.as_ptr();
+        remote.publish(Some(&track), playback.clone());
+        assert!(!rx.has_changed().unwrap());
+        playback.position = 72;
+        playback.playing = false;
+        playback.liked = true;
+        remote.publish(Some(&track), playback.clone());
+        assert!(rx.has_changed().unwrap());
+        {
+            let snap = rx.borrow_and_update();
+            assert_eq!(snap.song.title.as_ptr(), title);
+            assert_eq!(snap.playback, playback);
+        }
+        // A detail not on the wire shouldn't notify anyone.
+        track.plays = Some(42);
+        remote.publish(Some(&track), playback.clone());
+        assert!(!rx.has_changed().unwrap());
+        track.album = Some(crate::model::Link { name: "Album".into(), id: None });
+        remote.publish(Some(&track), playback.clone());
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(rx.borrow_and_update().song.album.as_deref(), Some("Album"));
+        remote.publish(None, playback);
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(rx.borrow_and_update().song, Song::default());
     }
 
     #[test]
     fn snapshot_json_uses_the_wire_names() {
         let snap = Snapshot {
-            title: "Song".into(),
-            artist: "Artist".into(),
-            playing: true,
-            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None, duration: None }]),
-            ..Snapshot::default()
+            song: Song { title: "Song".into(), artist: "Artist".into(), ..Song::default() },
+            playback: Playback {
+                playing: true,
+                up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None, duration: None }]),
+                ..Playback::default()
+            },
+            source: Some(Arc::new(tracks(1).remove(0))),
         };
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();
         assert_eq!(v["up_next"][0]["index"], 3);
@@ -677,6 +738,7 @@ mod tests {
         assert_eq!(v["up_next"][0]["title"], "Next");
         assert!(v["up_next"][0]["cover_url"].is_null());
         assert_eq!(v["title"], "Song");
+        assert!(v.get("source").is_none() && v.get("song").is_none() && v.get("playback").is_none());
         assert_eq!(v["playing"], true);
         assert_eq!(v["liked"], false);
         assert_eq!(v["disliked"], false);
@@ -712,7 +774,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = watch::channel(Snapshot {
-            title: "Song".into(),
+            song: Song { title: "Song".into(), ..Song::default() },
             ..Snapshot::default()
         });
         let (cmd_tx, cmd_rx) = unbounded();

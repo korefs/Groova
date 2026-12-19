@@ -80,7 +80,30 @@ pub struct DownloadFailure {
     pub offer_backup: bool,
 }
 
+// Local files keep their first two blocks for instant replay and staging. A disk worker
+// reads a further second or more of audio ahead, never doing file I/O in the audio callback.
+const LOCAL_AHEAD: usize = 5;
+
+struct Local {
+    wake: std::sync::mpsc::SyncSender<()>,
+    blocks: std::collections::HashMap<usize, Bytes>,
+}
+
+impl Local {
+    fn next(&mut self, wants: &[(u64, usize)], count: usize) -> Option<usize> {
+        self.blocks.retain(|&i, bytes| {
+            let keep = wants.iter().any(|&(_, w)| i + 1 >= w && i < w + LOCAL_AHEAD);
+            if !keep { BUFFER_BYTES.fetch_sub(bytes.len(), std::sync::atomic::Ordering::Relaxed); }
+            keep
+        });
+        // Missing reads (a seek, for example) take precedence over read-ahead.
+        (0..LOCAL_AHEAD).flat_map(|ahead| wants.iter().map(move |&(_, w)| w + ahead))
+            .find(|&i| i >= HEAD_BLOCKS && i < count && !self.blocks.contains_key(&i))
+    }
+}
+
 struct Inner {
+    local: Option<Local>,
     blocks: Vec<Option<Bytes>>,
     in_flight: Vec<bool>,
     /// Block a reader most recently needed; workers prioritize from here.
@@ -120,9 +143,14 @@ enum Claim {
 
 /// Stream buffers alive, for the `YTM_MEM` dev log.
 pub static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static BUFFER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
+        let mut bytes: usize = inner.blocks.iter().flatten().map(Bytes::len).sum();
+        if let Some(local) = &inner.local { bytes += local.blocks.values().map(Bytes::len).sum::<usize>(); }
+        BUFFER_BYTES.fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
         LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -183,6 +211,7 @@ impl Shared {
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::new(Self {
             inner: Mutex::new(Inner {
+                local: None,
                 blocks: vec![None; n],
                 in_flight: vec![false; n],
                 want: 0,
@@ -222,7 +251,60 @@ impl Shared {
         self.info.get()
     }
 
-    /// A buffer that already holds the whole file (a downloaded song).
+    /// Keep a handle to the file as opened, even if a retag or cache eviction replaces
+    /// its path during playback. `offset` skips the header of a kept stream.
+    pub fn from_file(mut file: std::fs::File, offset: u64, duration_ms: u64, loudness_db: Option<f32>) -> io::Result<Arc<Self>> {
+        let len = file.metadata()?.len();
+        if len <= offset || len > i64::MAX as u64 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid audio file size"));
+        }
+        let total = len - offset;
+        let count = block_count(total);
+        let head_len = block_start(HEAD_BLOCKS).min(total);
+        file.seek(SeekFrom::Start(offset))?;
+        let mut head = vec![0; head_len as usize];
+        file.read_exact(&mut head)?;
+        if total == head_len {
+            return Ok(Self::from_bytes(head, duration_ms, loudness_db));
+        }
+        let opus = head.starts_with(b"OggS") || head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+        let shared = Self::build(HEAD_BLOCKS, total, false, duration_ms, loudness_db, opus, false, None, false);
+        let bytes = Bytes::from(head);
+        for i in 0..HEAD_BLOCKS {
+            shared.put(i, bytes.slice(block_start(i) as usize..block_start(i + 1) as usize));
+        }
+        // Unlike a network download, a local file never holds back the next prefetch.
+        let (wake, rx) = std::sync::mpsc::sync_channel(1);
+        shared.inner.lock().unwrap().local = Some(Local { wake, blocks: Default::default() });
+        let weak = Arc::downgrade(&shared);
+        std::thread::Builder::new().name("local audio".into()).spawn(move || {
+            // No strong reference while waiting: even an unused prefetch closes its file.
+            while rx.recv().is_ok() {
+                let Some(s) = weak.upgrade() else { break };
+                loop {
+                    let idx = {
+                        let mut inner = s.inner.lock().unwrap();
+                        if inner.cancelled { return; }
+                        let Inner { local, wants, .. } = &mut *inner;
+                        let Some(i) = local.as_mut().unwrap().next(wants, count) else { break };
+                        i
+                    };
+                    let (a, b) = s.range(idx);
+                    let mut data = vec![0; (b - a + 1) as usize];
+                    if let Err(e) = file.seek(SeekFrom::Start(offset + a)).and_then(|_| file.read_exact(&mut data)) {
+                        s.fail(format!("reading local audio: {e}"), false, false);
+                        return;
+                    }
+                    BUFFER_BYTES.fetch_add(data.len(), std::sync::atomic::Ordering::Relaxed);
+                    s.inner.lock().unwrap().local.as_mut().unwrap().blocks.insert(idx, data.into());
+                    s.ready.notify_all();
+                }
+            }
+        })?;
+        Ok(shared)
+    }
+
+    /// A buffer that already holds the whole file (conversion or a short clip).
     pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
         let total = data.len() as u64;
         let data = Bytes::from(data);
@@ -234,6 +316,7 @@ impl Shared {
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
         {
             let mut inner = shared.inner.lock().unwrap();
+            BUFFER_BYTES.fetch_add(data.len(), std::sync::atomic::Ordering::Relaxed);
             inner.blocks = blocks;
             inner.windowed = false;
             inner.ever = vec![true; n];
@@ -243,19 +326,43 @@ impl Shared {
         shared
     }
 
+    /// A cheap snapshot: no copy of the payload and no lock held across disk writes.
+    pub fn complete_blocks(&self) -> Option<Vec<Bytes>> {
+        let inner = self.inner.lock().unwrap();
+        if inner.local.is_some() { return None; }
+        inner.blocks.iter().cloned().collect()
+    }
+
     /// The whole file, once every block has arrived (a download nobody's reading).
     pub fn bytes(&self) -> Option<Vec<u8>> {
-        let inner = self.inner.lock().unwrap();
+        let blocks = self.complete_blocks()?;
         let mut out = Vec::with_capacity(self.total as usize);
-        for b in &inner.blocks {
-            out.extend_from_slice(b.as_ref()?);
+        for b in blocks {
+            out.extend_from_slice(&b);
         }
         Some(out)
     }
 
-    /// Every block is in memory: readers never wait and the buffer can be replayed.
+    /// Replay and tail scans need no network access. A local file is seekable even
+    /// when only its head is resident, unless its reader was explicitly stopped.
     pub fn is_complete(&self) -> bool {
-        self.inner.lock().unwrap().blocks.iter().all(Option::is_some)
+        let inner = self.inner.lock().unwrap();
+        if inner.local.is_some() { !inner.cancelled && inner.error.is_none() } else { inner.blocks.iter().all(Option::is_some) }
+    }
+
+    /// A staged decoder can be detached while a skip takes its buffer. For a local
+    /// stream, dropping the last reader already releases the window and stops read-ahead.
+    pub fn release_stage(&self) {
+        if self.inner.lock().unwrap().local.is_none() {
+            self.cancel();
+        }
+    }
+
+    /// Manual replay can overlap the old player's fade-out. Its eventual cancel
+    /// must not shut down a file worker that the new player still needs.
+    pub fn resident(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.local.is_none() && inner.blocks.iter().all(Option::is_some)
     }
 
     /// How much of the song's start is in memory, unbroken: reading that far won't wait
@@ -264,7 +371,7 @@ impl Shared {
         let inner = self.inner.lock().unwrap();
         let n = inner.blocks.iter().take_while(|b| b.is_some()).count();
         let secs = match &self.segments {
-            _ if n == inner.blocks.len() => self.duration_ms as f64 / 1000.0,
+            _ if inner.local.is_none() && n == inner.blocks.len() => self.duration_ms as f64 / 1000.0,
             Some(starts) => starts.get(n).copied().unwrap_or(0.0),
             None => block_start(n) as f64 / self.total.max(1) as f64 * self.duration_ms as f64 / 1000.0,
         };
@@ -342,7 +449,10 @@ impl Shared {
 
     /// Stop downloading (e.g. a prefetch that was superseded).
     pub fn cancel(&self) {
-        self.inner.lock().unwrap().cancelled = true;
+        let mut inner = self.inner.lock().unwrap();
+        inner.cancelled = true;
+        if let Some(local) = &inner.local { let _ = local.wake.try_send(()); }
+        drop(inner);
         self.ready.notify_all();
         self.changed.notify_waiters();
     }
@@ -388,7 +498,10 @@ impl Shared {
 
     fn put(&self, idx: usize, data: Bytes) {
         let mut inner = self.inner.lock().unwrap();
-        inner.blocks[idx] = Some(data);
+        BUFFER_BYTES.fetch_add(data.len(), std::sync::atomic::Ordering::Relaxed);
+        if let Some(old) = inner.blocks[idx].replace(data) {
+            BUFFER_BYTES.fetch_sub(old.len(), std::sync::atomic::Ordering::Relaxed);
+        }
         inner.in_flight[idx] = false;
         if !std::mem::replace(&mut inner.ever[idx], true) {
             inner.fetched += 1;
@@ -399,7 +512,8 @@ impl Shared {
         if inner.windowed && !inner.wants.is_empty() {
             for i in 0..inner.blocks.len() {
                 if inner.blocks[i].is_some() && !inner.in_window(i) {
-                    inner.blocks[i] = None;
+                    let removed = inner.blocks[i].take().unwrap();
+                    BUFFER_BYTES.fetch_sub(removed.len(), std::sync::atomic::Ordering::Relaxed);
                 }
             }
         }
@@ -798,6 +912,7 @@ impl StreamReader {
             inner.readers += 1;
             inner.limit = inner.blocks.len();
             inner.wants.push((id, 0));
+            if let Some(local) = &inner.local { let _ = local.wake.try_send(()); }
         }
         shared.changed.notify_waiters();
         Self { shared, pos: 0, id, block: 0 }
@@ -809,7 +924,10 @@ impl Drop for StreamReader {
         let mut inner = self.shared.inner.lock().unwrap();
         inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
-        if inner.readers == 0 {
+        if let Some(local) = &inner.local {
+            // Release this window, but a replay may open a fresh reader.
+            let _ = local.wake.try_send(());
+        } else if inner.readers == 0 {
             // Stops the workers once their current request finishes.
             inner.cancelled = true;
         }
@@ -827,12 +945,14 @@ impl StreamReader {
             if let Some(w) = inner.wants.iter_mut().find(|(id, _)| *id == self.id) {
                 w.1 = idx;
             }
-            if inner.windowed {
+            if let Some(local) = &inner.local {
+                let _ = local.wake.try_send(());
+            } else if inner.windowed {
                 self.shared.changed.notify_waiters();
             }
         }
         loop {
-            if let Some(b) = &inner.blocks[idx] {
+            if let Some(b) = inner.blocks.get(idx).and_then(Option::as_ref).or_else(|| inner.local.as_ref()?.blocks.get(&idx)) {
                 return Ok(b.clone());
             }
             if let Some(e) = &inner.error {
@@ -1143,6 +1263,75 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rodio::Source;
+
+    #[test]
+    fn local_prefetch_is_bounded_and_readers_seek_independently() {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        use super::{Shared, StreamReader, HEAD_BLOCKS, LOCAL_AHEAD, block_start};
+        let path = std::env::temp_dir().join(format!("groova-seek-{}", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        let total = block_start(300) + 1;
+        file.set_len(total).unwrap();
+        for (i, mark) in [(0, 0), (1, 21), (2, 42), (90, 63), (300, 84)] {
+            file.seek(SeekFrom::Start(block_start(i))).unwrap();
+            file.write_all(&[mark]).unwrap();
+        }
+        drop(file);
+        let s = Shared::from_file(std::fs::File::open(&path).unwrap(), 0, 1_800_000, None).unwrap();
+        assert_eq!(s.total, total);
+        assert!(s.is_complete() && !s.filling() && s.complete_blocks().is_none());
+        assert!(*s.done.borrow());
+        {
+            let inner = s.inner.lock().unwrap();
+            assert_eq!(inner.blocks.len(), HEAD_BLOCKS);
+            assert!(inner.local.as_ref().unwrap().blocks.is_empty());
+        }
+        // Replacing a path doesn't change which file the decoder reads.
+        let original = path.with_extension("old");
+        std::fs::rename(&path, &original).unwrap();
+        std::fs::write(&path, b"new file").unwrap();
+        let mut a = StreamReader::new(s.clone());
+        let mut b = StreamReader::new(s.clone());
+        for (i, mark) in [(1, 21), (90, 63), (2, 42), (300, 84), (1, 21)] {
+            a.seek(SeekFrom::Start(block_start(i) - 1)).unwrap();
+            let mut pair = [0; 2];
+            a.read_exact(&mut pair).unwrap();
+            assert_eq!(pair, [0, mark]);
+            b.seek(SeekFrom::End(-1)).unwrap();
+            b.read_exact(&mut pair[..1]).unwrap();
+            assert_eq!(pair[0], 84);
+            assert_eq!(b.read(&mut pair).unwrap(), 0);
+            let inner = s.inner.lock().unwrap();
+            assert!(inner.local.as_ref().unwrap().blocks.len() <= 2 * (LOCAL_AHEAD + 1));
+        }
+        drop((a, b));
+        std::fs::remove_file(original).unwrap();
+        let mut replay = StreamReader::new(s.clone());
+        s.release_stage(); // A stale staging task cannot cancel the promoted file.
+        assert_eq!(replay.block_at(90).unwrap()[0], 63);
+        s.cancel();
+        assert!(!s.is_complete());
+        assert!(replay.block_at(150).is_err());
+        drop((s, replay));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn truncated_local_audio_stops_instead_of_waiting_for_more_bytes() {
+        use super::{Shared, StreamReader, block_start};
+        let path = std::env::temp_dir().join(format!("groova-short-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        let open = || Shared::from_file(std::fs::File::open(&path).unwrap(), 0, 10_000, None);
+        assert!(open().is_err());
+        file.set_len(block_start(15)).unwrap();
+        let s = open().unwrap();
+        file.set_len(block_start(2)).unwrap();
+        let mut r = StreamReader::new(s.clone());
+        assert!(r.block_at(10).is_err());
+        assert!(s.error().is_some() && !s.is_complete());
+        drop((s, r, file));
+        std::fs::remove_file(path).unwrap();
+    }
 
     /// One response, with the socket kept open so an incomplete body really stalls.
     async fn serve(response: &'static [u8]) -> (String, tokio::sync::oneshot::Receiver<()>, tokio::task::JoinHandle<()>) {
