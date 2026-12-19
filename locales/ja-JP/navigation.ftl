@@ -69,3 +69,8 @@ nav-all-downloads = すべてのダウンロード
 nav-offline-track-missing = ファイルを利用できません
 nav-offline-downloads = この PC に保存した曲です。ファイルから再生するため、オフラインでもログインせずに聴けます。
 nav-no-downloads = まだダウンロードがありません。曲は ⋮ メニューから、アルバムやプレイリストは各ページからダウンロードできます。
+
+link-artist-not-found = 「{ $artist }」のアーティストプロフィールが見つかりませんでした
+nav-new-albums-singles = 新着アルバム・シングル
+nav-showing-results-for = 「{ $query }」の検索結果を表示しています
+nav-did-you-mean = もしかして：{ $query }

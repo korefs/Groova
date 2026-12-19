@@ -46,3 +46,34 @@ discord-view-album = アルバムへ移動
 status-kept-downloaded = ダウンロードしたまま: このプレイリストに追加された曲もダウンロードされます
 status-not-kept-downloaded = ダウンロードしたままではなくなりました。ダウンロード済みの曲はそのままです
 status-resumed-at = 中断したところ、{ $time } から続けます
+
+status-added-playlists =
+    { $count ->
+        [one] プレイリストに追加しました
+       *[other] { $count } 件のプレイリストに追加しました
+    }
+status-removed-playlists =
+    { $count ->
+        [one] プレイリストから削除しました
+       *[other] { $count } 件のプレイリストから削除しました
+    }
+status-playlists-updated = プレイリストを更新しました
+status-speed-dial-pinned = 「もう一度聴く」にピン留めしました
+status-speed-dial-unpinned = 「もう一度聴く」のピン留めを解除しました
+status-hidden-from-sidebar = サイドバーから非表示にしました。再表示するには「ライブラリ › プレイリスト」の該当プレイリストのメニューを使用してください。
+status-monthly-audience = { $count ->
+    [one] 月間リスナー数 { $shown } 人
+   *[other] 月間リスナー数 { $shown } 人
+}
+status-kept-cleaned-up = { $count ->
+    [one] ダウンロードの維持を設定したプレイリストから外れた曲を1曲削除しました
+   *[other] ダウンロードの維持を設定したプレイリストから外れた曲を { $count } 曲削除しました
+}
+status-settings-exported = 設定をエクスポートしました
+status-settings-export-failed = 設定をエクスポートできませんでした：{ $error }
+status-settings-imported = 設定をインポートしました。再起動中…
+status-settings-not-a-settings-file = このアプリの設定ファイルではないか、ファイルが破損しています。設定は変更されていません。
+status-settings-from-newer-app = より新しいバージョンのアプリの設定ファイルです。先にアプリを更新してください。設定は変更されていません。
+status-settings-file-empty = 設定ファイルに設定が含まれていません。設定は変更されていません。
+status-settings-file-unreadable = ファイルを読み込めませんでした。設定は変更されていません。
+status-settings-bad-value = 設定ファイル内の「{ $setting }」に、このアプリで使用できない値が含まれています。設定は変更されていません。

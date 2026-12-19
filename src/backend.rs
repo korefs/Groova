@@ -728,8 +728,10 @@ pub enum Resp {
     /// loaded, which Song info says, as it still has the rest to show.
     Credits { video_id: String, credits: Option<Vec<ytm::Credit>> },
     Collaboration(ytm::Collaboration),
-    /// Playback for `generation` failed before reaching the audio engine.
-    PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration> },
+    /// Playback for `generation` failed before reaching the audio engine. `without_premium`:
+    /// no stream was found, and the signed-in account is known not to have Premium, which
+    /// the account's uploads need: what YouTube says of them then reads as any video gone.
+    PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration>, without_premium: Option<u64> },
     /// Play `generation` is the song version of the music video that was asked for
     /// (`None`: that song wouldn't start, and the music video plays after all).
     PlayingAs { generation: u64, listed: String, song: Option<Track> },
@@ -1417,6 +1419,14 @@ impl Drop for Active {
     }
 }
 
+/// Keep the request's account epoch alongside a successful check. Only a
+/// matching answer is evidence for an upload message, never a failed check.
+type PremiumCheck = Result<(bool, Option<u64>), Option<std::time::Instant>>;
+
+fn confirmed_free(check: PremiumCheck, epoch: u64) -> bool {
+    matches!(check, Ok((false, Some(checked))) if checked == epoch)
+}
+
 #[derive(Clone)]
 pub struct Backend {
     foreground: Arc<Foreground>,
@@ -1440,7 +1450,7 @@ pub struct Backend {
     jsc: Arc<jsc::Solver>,
     /// Whether the signed-in account has Premium; checked once per sign-in. A failed
     /// check is retried no sooner than `PREMIUM_RETRY` later.
-    premium: Arc<tokio::sync::Mutex<Result<bool, Option<std::time::Instant>>>>,
+    premium: Arc<tokio::sync::Mutex<PremiumCheck>>,
     /// High quality: with Premium, every song goes through the signed-in web player
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
@@ -1742,7 +1752,7 @@ impl Backend {
                 Err(e) if e.is_panic() => {
                     log::error!("{what}: request panicked");
                     match (play_gen, subscribe) {
-                        (Some(generation), _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None }),
+                        (Some(generation), _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None, without_premium: None }),
                         (_, Some((channel_id, on))) => Some(Resp::Subscribed { channel_id, on, ok: false }),
                         _ => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = crate::tr!("backend-unexpected-reply")))),
                     }
@@ -2253,7 +2263,10 @@ impl Backend {
                     Err(e) => {
                         log::warn!("play {video_id}: {e:#}");
                         let msg = if unreachable(&e) { crate::tr!("backend-unreachable").to_owned() } else { format!("{e:#}") };
-                        Resp::PlayError { generation, msg, offer_backup_at: None }
+                        // Only YouTube's "not available" answer, and only as the account that
+                        // asked: a switch since then has its own Premium, if any.
+                        let without_premium = (gone(&e) && self.not_premium_as_of(epoch)).then_some(epoch);
+                        Resp::PlayError { generation, msg, offer_backup_at: None, without_premium }
                     }
                 },
                 Req::VideoStream { video_id, max_height } => {
@@ -3225,7 +3238,7 @@ impl Backend {
                         Some(failure) => (failure.reason, failure.offer_backup.then_some(at)),
                         None => (format!("decode: {e}"), None),
                     };
-                    let _ = tx.send(Resp::PlayError { generation, msg, offer_backup_at });
+                    let _ = tx.send(Resp::PlayError { generation, msg, offer_backup_at, without_premium: None });
                     wake();
                 }
             },
@@ -4172,7 +4185,13 @@ impl Backend {
     /// The Premium check has answered, and the account doesn't have it. Doesn't ask or
     /// wait: while a check is running, it's not known yet.
     fn known_not_premium(&self) -> bool {
-        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)))
+        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok((false, _))))
+    }
+
+    /// [`Self::known_not_premium`], for the sign-in and channel of `epoch` only. A switch
+    /// changes the epoch before it forgets the old account's answer.
+    fn not_premium_as_of(&self, epoch: u64) -> bool {
+        self.premium.try_lock().is_ok_and(|p| confirmed_free(*p, epoch) && matches!(self.api.account_at(epoch), Ok(Some(_))))
     }
 
     /// Premium accounts can stream signed-in web player URLs without a PO token.
@@ -4180,14 +4199,18 @@ impl Backend {
         const PREMIUM_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
         let mut premium = self.premium.lock().await;
         match *premium {
-            Ok(p) => return p,
+            Ok((p, _)) => return p,
             Err(Some(at)) if at.elapsed() < PREMIUM_RETRY => return false,
             Err(_) => {}
         }
+        let epoch = self.api.epoch();
+        let checked = self.api.account_at(epoch).ok().flatten()
+            .filter(|current| current.same_login(session) && current.channel() == session.channel())
+            .map(|_| epoch);
         match session.is_premium(&self.http()).await {
             Ok(p) => {
                 log::info!("account has Premium: {p}");
-                *premium = Ok(p);
+                *premium = Ok((p, checked));
                 p
             }
             Err(e) => {
@@ -4553,6 +4576,24 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
     let hit = found.iter().find(|c| matches!(&c.target, Target::Artist(a) if a == id)).or_else(|| found.iter().find(|c| c.title.eq_ignore_ascii_case(name)))?;
     let url = sized(model::pick(&hit.thumbs, 120)?, 160);
     Some(crate::discord::Badge { name: hit.title.clone(), url })
+}
+
+/// YouTube said the video isn't there: the player's own "not available" refusal, or
+/// yt-dlp's "Video unavailable". Without Premium, the account's uploads get this answer
+/// (#455). Not a timeout, a rate limit, a proxy or any other failure.
+fn gone(e: &anyhow::Error) -> bool {
+    // UNPLAYABLE also covers region restrictions and other specific refusals.
+    let msg = format!("{e:#}").to_ascii_lowercase();
+    if ["429", "too many requests", "timeout", "timed out", "proxy", "confirm your age", "age-restricted"].iter().any(|s| msg.contains(s)) {
+        return false;
+    }
+    let reason = match e.downcast_ref::<innertube::Refused>() {
+        Some(r) if not_available(e) => r.reason.as_str(),
+        Some(_) => return false,
+        None => msg.rsplit(": ").next().unwrap_or_default(),
+    };
+    matches!(reason.trim().trim_end_matches('.').to_ascii_lowercase().as_str(),
+        "video unavailable" | "this video is not available" | "this video is unavailable" | "video unavailable. this video is not available")
 }
 
 // Larger art URL for the background / now-playing view.
@@ -5111,6 +5152,32 @@ mod resolve_tests {
         assert!(needs_account(&premium));
         // Only the player's own answer, not an error that reads like one.
         assert!(!not_available(&anyhow::anyhow!("ERROR: This video is not available")));
+    }
+
+    #[test]
+    fn upload_warning_needs_a_confirmed_answer_for_the_same_account() {
+        assert!(confirmed_free(Ok((false, Some(3))), 3));
+        assert!(!confirmed_free(Ok((false, Some(3))), 4));
+        assert!(!confirmed_free(Ok((true, Some(3))), 3));
+        assert!(!confirmed_free(Ok((false, None)), 3));
+        assert!(!confirmed_free(Err(None), 3));
+        assert!(!confirmed_free(Err(Some(std::time::Instant::now())), 3));
+    }
+
+    #[test]
+    fn only_youtubes_not_available_answer_counts_as_gone() {
+        assert!(gone(&refused("ERROR", "This video is not available").context("visionOS player")));
+        assert!(gone(&anyhow::anyhow!("ERROR: [youtube] cy5_wOUTsfU: Video unavailable. This video is not available")));
+        assert!(!gone(&refused("UNPLAYABLE", "This video is not available in your country")));
+        assert!(!gone(&refused("ERROR", "Video unavailable: confirm your age")));
+        assert!(!gone(&refused("ERROR", "Video unavailable").context("HTTP 429")));
+        assert!(!gone(&refused("ERROR", "Video unavailable").context("timeout")));
+        // Other failures keep their own words, even for an upload without Premium.
+        assert!(!gone(&refused("LOGIN_REQUIRED", "Sign in to confirm your age")));
+        assert!(!gone(&anyhow::anyhow!("HTTP status client error (429 Too Many Requests)")));
+        assert!(!gone(&anyhow::anyhow!("operation timed out")));
+        assert!(!gone(&anyhow::anyhow!("tunnel error: proxy authorization required")));
+        assert!(!gone(&anyhow::anyhow!("ERROR: [youtube] x: n challenge solving failed")));
     }
 
     #[test]

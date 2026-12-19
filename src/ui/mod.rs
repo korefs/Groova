@@ -925,8 +925,7 @@ pub struct App {
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
-    /// Center the search box in the top bar when there is room.
-    centered_search_bar: Option<bool>,
+    centered_search: CenteredSearch,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1213,6 +1212,59 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
         *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-crate::audio::eq::MAX_DB, crate::audio::eq::MAX_DB);
     }
     parts.next().is_none().then_some(out)
+}
+
+/// The full-width row above panes has room to center the search box. Keep its
+/// switch separate from the inline row beside the sidebar.
+struct CenteredSearch {
+    inline: bool,
+    full_width: bool,
+}
+
+impl CenteredSearch {
+    fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let saved = get("centered_search_bar").map(|v| v == "1");
+        let mut prefs = Self { inline: saved.unwrap_or(false), full_width: true };
+        if let Some(v) = get("centered_full_width_search_bar") {
+            prefs.full_width = v == "1";
+        } else if let (Some(centered), Some(id)) = (saved, get("theme")) {
+            // Older profiles have one switch. Honor it in the layout they last used.
+            *prefs.for_theme(crate::preset::get(&id)) = centered;
+        }
+        prefs
+    }
+
+    fn for_theme(&mut self, theme: &crate::preset::Preset) -> &mut bool {
+        if theme.app.pane_color.is_empty() { &mut self.inline } else { &mut self.full_width }
+    }
+}
+
+#[test]
+fn centered_search_keeps_the_two_layouts_independent() {
+    let inline = crate::preset::get("groova");
+    let jade = crate::preset::get("spotify");
+    let mut prefs = CenteredSearch::load(|_| None);
+    assert!(!*prefs.for_theme(inline));
+    assert!(*prefs.for_theme(jade));
+    *prefs.for_theme(jade) = false;
+    *prefs.for_theme(inline) = true;
+    assert!(!*prefs.for_theme(jade));
+    assert!(*prefs.for_theme(inline));
+}
+
+#[test]
+fn centered_search_honors_saved_choices_without_carrying_an_old_off_setting_into_jade() {
+    let jade = crate::preset::get("spotify");
+    let load = |theme: &str, full_width: Option<&str>| CenteredSearch::load(|key| match key {
+        "theme" => Some(theme.to_owned()),
+        "centered_search_bar" => Some("0".into()),
+        "centered_full_width_search_bar" => full_width.map(str::to_owned),
+        _ => None,
+    });
+    assert!(*load("groova", None).for_theme(jade));
+    assert!(!*load(&jade.id, None).for_theme(jade));
+    assert!(!*load("groova", Some("0")).for_theme(jade));
+    assert!(*load(&jade.id, Some("1")).for_theme(jade));
 }
 
 fn initial_theme(preview: Option<&str>, saved: Option<&str>, legacy_classic: bool) -> &'static crate::preset::Preset {
@@ -1638,7 +1690,7 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
-            centered_search_bar: get("centered_search_bar").map(|v| v == "1"),
+            centered_search: CenteredSearch::load(get),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -3440,9 +3492,8 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
-        if let Some(centered) = self.centered_search_bar {
-            storage.set_string("centered_search_bar", b(centered));
-        }
+        storage.set_string("centered_search_bar", b(self.centered_search.inline));
+        storage.set_string("centered_full_width_search_bar", b(self.centered_search.full_width));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));

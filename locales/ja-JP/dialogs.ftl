@@ -54,3 +54,33 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = それでも追加
 dialog-skip-duplicates = 重複をスキップ
+
+dialog-lyrics-title = 歌詞を検索
+dialog-lyrics-field-title = 曲名
+dialog-lyrics-hint-title = 曲名
+dialog-lyrics-field-artist = アーティスト
+dialog-lyrics-hint-artist = アーティスト名
+dialog-lyrics-field-album = アルバム
+dialog-lyrics-hint-album = 任意
+dialog-lyrics-field-duration = 再生時間
+dialog-lyrics-hint-duration = 例：3:45
+dialog-lyrics-search = 検索
+dialog-lyrics-import = ファイルをインポート…
+dialog-lyrics-searching = 検索中…
+dialog-lyrics-no-results = 歌詞が見つかりませんでした。曲名やアーティスト名を変更するか、ファイルをインポートしてください。
+dialog-lyrics-import-empty = このファイルには利用できる歌詞が含まれていません。
+dialog-lyrics-import-failed = ファイルを読み込めませんでした：{ $error }
+dialog-lyrics-import-too-large = 歌詞ファイルのサイズが上限（{ $limit } MB）を超えています。
+dialog-lyrics-import-not-utf8 = このファイルは UTF-8 または UTF-16 のテキストではないため、歌詞として読み込めません。
+dialog-lyrics-search-failed = 歌詞の配信サービスに接続できませんでした。接続を確認してもう一度お試しください。
+dialog-lyrics-file-filter = 歌詞
+lyrics-source-local-file = ローカルファイル
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } 行
+       *[other] { $count } 行
+    }
+dialog-export-playlist = プレイリストをエクスポート
+dialog-export-csv = CSV 形式で保存…
+dialog-export-json = JSON 形式で保存…
+dialog-export-extension = この形式では拡張子 .{ $extension } を使用してください。

@@ -195,10 +195,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport,
-        renderer: match renderer {
-            renderer::Renderer::OpenGl => eframe::Renderer::Glow,
-            renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
-        },
+        renderer: if renderer == renderer::Renderer::OpenGl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu },
         persist_window: !background,
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
@@ -213,7 +210,7 @@ fn main() -> eframe::Result {
             vsync: std::env::var_os("YTM_FPS").is_none() && std::env::var_os("YTM_NO_VSYNC").is_none(),
             ..Default::default()
         },
-        wgpu_options: renderer::wgpu_options(),
+        wgpu_options: renderer::wgpu_options(renderer),
         ..Default::default()
     };
 
@@ -229,11 +226,10 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             started.set(true);
             perf::mark("graphics_ready");
-            // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
-            // don't fail on OpenGL first and Settings shows what's in use.
-            if renderer::retry() == Some(renderer::Renderer::Wgpu) && cc.wgpu_render_state.is_some() {
-                log::info!("renderer: {} works where OpenGL didn't; keeping it", renderer::api_name());
-                let _ = renderer::save(&data_dir(), renderer::Renderer::Wgpu);
+            // Only remember a hardware fallback once it has actually opened a window.
+            if let Some(retry) = renderer::retry() {
+                log::info!("renderer: {retry:?} fallback started");
+                let _ = renderer::save(&data_dir(), retry);
             }
             let language = cc.storage.and_then(|storage| storage.get_string("language")).filter(|l| !l.is_empty());
             // Set the locale before any background work can format its first message.
@@ -332,11 +328,11 @@ fn main() -> eframe::Result {
 
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();
-                log::info!("wgpu: {} ({:?}, driver {} {})", info.name, info.backend, info.driver, info.driver_info);
+                log::info!("wgpu: {} ({:?}, {:?}, driver {} {})", info.name, info.backend, info.device_type, info.driver, info.driver_info);
             }
             // The animated background needs the GPU context; without it the UI falls back
             // to a flat gradient.
-            let shader = std::env::var_os("YTM_NO_SHADER").is_none();
+            let shader = !renderer.is_software() && std::env::var_os("YTM_NO_SHADER").is_none();
             if let Some(gl) = &cc.gl {
                 shader::install_glass(gl);
             }
@@ -366,39 +362,24 @@ fn main() -> eframe::Result {
         std::env::current_exe().is_ok_and(|exe| update::start_after_exit_with_args(&exe, &args))
     };
     if let Err(error) = &run {
-        match renderer {
-            renderer::Renderer::Wgpu if renderer::retry().is_some() => {
-                log::error!("renderer: {} fallback failed: {error}", renderer::api_name());
+        let graphics = matches!(
+            error,
+            eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_) | eframe::Error::Wgpu(_)
+        );
+        if !started.get() && graphics
+            && let Some(next) = renderer::fallback(renderer, renderer::retry().is_some(), renderer::available)
+        {
+            log::warn!("renderer: {renderer:?} failed to start ({error}); trying {next:?}");
+            if relaunch_on(next) {
+                return Ok(());
             }
-            // A wgpu window that won't open (no adapter, say) would fail the same way at
-            // every launch: go back to OpenGL for this one and the next.
-            renderer::Renderer::Wgpu if !started.get() && matches!(error, eframe::Error::Wgpu(_)) => {
-                log::error!("renderer: {} failed to start ({error}); switching back to OpenGL", renderer::api_name());
-                let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
-                if relaunch_on(renderer::Renderer::OpenGl) {
-                    return Ok(());
-                }
-            }
-            renderer::Renderer::OpenGl if renderer::retry().is_some() => {
-                log::error!("renderer: OpenGL fallback failed: {error}");
-            }
-            renderer::Renderer::OpenGl if !started.get()
-                && renderer::retry().is_none()
-                && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
-                && renderer::available() =>
-            {
-                log::warn!("renderer: OpenGL failed to start ({error}); trying {}", renderer::api_name());
-                if relaunch_on(renderer::Renderer::Wgpu) {
-                    return Ok(());
-                }
-            }
-            _ => log::error!("failed to start: {error}"),
         }
+        log::error!("renderer: {renderer:?} failed: {error}");
         log::logger().flush();
         // Only when the window never came up: an error later on (a failed `swap_buffers`
         // an hour in) isn't a start that failed.
         if !started.get() {
-            show_startup_error(&error.to_string(), background);
+            show_startup_error(&error.to_string(), background, graphics);
         }
     }
     run
@@ -421,14 +402,19 @@ fn has_display() -> bool {
     }
 }
 
-fn startup_error_description(error: &str, log: Option<&std::path::Path>) -> String {
-    match log {
-        Some(path) => format!("{error}\n\n{}", tr!("window-startup-error-log", path = path.display().to_string())),
-        None => error.to_owned(),
+fn startup_error_description(error: &str, log: Option<&std::path::Path>, graphics: bool) -> String {
+    let mut description = error.to_owned();
+    if cfg!(windows) && graphics {
+        description = format!("{}\n\n{error}", tr!("window-startup-error-graphics"));
     }
+    if let Some(path) = log {
+        description.push_str("\n\n");
+        description.push_str(&tr!("window-startup-error-log", path = path.display().to_string()));
+    }
+    description
 }
 
-fn show_startup_error(error: &str, background: bool) {
+fn show_startup_error(error: &str, background: bool, graphics: bool) {
     if !should_show_startup_dialog(background, has_display()) {
         return;
     }
@@ -438,7 +424,7 @@ fn show_startup_error(error: &str, background: bool) {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(tr!("window-startup-error-title"))
-        .set_description(startup_error_description(error, log.as_deref()))
+        .set_description(startup_error_description(error, log.as_deref(), graphics))
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
 }
@@ -479,10 +465,12 @@ fn init_logging() {
             let _ = std::fs::create_dir_all(dir);
         }
         // The last run's log too: reopening the app after a problem would otherwise wipe it.
-        if std::env::var_os("YTM_LOG").is_none_or(|v| v.is_empty()) {
+        let retry = renderer::retry().is_some();
+        if !retry && std::env::var_os("YTM_LOG").is_none_or(|v| v.is_empty()) {
             let _ = std::fs::rename(&path, path.with_file_name("Groova.prev.log"));
         }
-        if let Ok(file) = std::fs::File::create(&path) {
+        // Keep the original driver error and all retries in the same launch's log.
+        if let Ok(file) = std::fs::OpenOptions::new().create(true).write(true).append(retry).truncate(!retry).open(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
@@ -691,8 +679,9 @@ mod tests {
 
     #[test]
     fn startup_error_description_includes_log_path_only_when_present() {
-        assert_eq!(startup_error_description("OpenGL 2.0 required", None), "OpenGL 2.0 required");
-        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/Groova.log")));
+        assert_eq!(startup_error_description("Window unavailable", None, false), "Window unavailable");
+        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/Groova.log")), true);
+        assert_eq!(with_log.contains("Windows Update"), cfg!(windows));
         assert!(with_log.contains("OpenGL 2.0 required"));
         assert!(with_log.contains("/tmp/Groova.log"));
     }

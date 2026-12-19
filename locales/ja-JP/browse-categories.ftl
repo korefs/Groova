@@ -45,3 +45,6 @@ genre-schlager = シュラーガー
 genre-soundtracks = サウンドトラックとミュージカル
 home-throwback = 懐かしの曲
 home-song-mixes = 曲のミックス
+
+home-section-options = 「{ $title }」のオプション
+home-hide-section = このセクションを非表示

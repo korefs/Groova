@@ -80,3 +80,8 @@ player-sleep-timer = スリープタイマー
 player-sleep-off = オフ
 player-sleep-minutes = { $minutes } 分
 player-sleep-song-end = 曲の終わり
+
+player-most-replayed = 最も繰り返し再生された部分
+player-most-replayed-at = 最も繰り返し再生された部分 · { $time }
+player-search-lyrics = 歌詞を検索…
+player-reset-lyrics = 歌詞の自動取得に戻す
