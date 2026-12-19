@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.10.0](https://github.com/korefs/Groova/compare/groova-0.9.0...groova-0.10.0) (2026-12-19)
+
+
+### Features
+
+* **sharing:** share songs through Groova music links ([83b88c7](https://github.com/korefs/Groova/commit/83b88c78a82ff2d76722f1282c32f87644af4d99))
+* **sharing:** share songs through Groova music links ([2f7803b](https://github.com/korefs/Groova/commit/2f7803b448e50c5cb21ca47515ab8d224b049c1d))
+
+
+### Bug Fixes
+
+* **artists:** open complete Wikipedia and license credits ([95b3105](https://github.com/korefs/Groova/commit/95b3105b299bc3ab94a83b8a40f3753ee3a8d72d))
+* **artists:** open complete Wikipedia and license credits ([fdef520](https://github.com/korefs/Groova/commit/fdef5203500cdc3a3adc2ee0c761a10bb836181c))
+* **i18n:** fill missing Japanese messages for playback, settings and playlists ([f49b083](https://github.com/korefs/Groova/commit/f49b08382b7d70e48dd0cf30a0700af28968930f))
+* **i18n:** fill missing Japanese messages for playback, settings and playlists ([465888f](https://github.com/korefs/Groova/commit/465888faa4c4ac23fe13ca0c1ebafc9b97be93e3))
+* **i18n:** fill missing Romanian playback and audio messages ([9ccb2e2](https://github.com/korefs/Groova/commit/9ccb2e23d6f6404313008196be32df7d87b980a0))
+* **i18n:** fill missing Romanian playback and audio messages ([484ab5f](https://github.com/korefs/Groova/commit/484ab5f3b5673e6066eeb0ccdcc8ce00e81af824))
+* **jam:** show elapsed hours and local time for older room activity ([47815c3](https://github.com/korefs/Groova/commit/47815c3308299bb41d9be335535fc0d289503825))
+* **jam:** show elapsed hours and local time for older room activity ([c759d00](https://github.com/korefs/Groova/commit/c759d001870b357b26e1a385d653fe0cd1d54a2d))
+* **lastfm:** omit likely Japanese readings from reported titles ([166409a](https://github.com/korefs/Groova/commit/166409ae774dfe37e585314ad217564f643209cf))
+* **lastfm:** omit likely Japanese readings from reported titles ([#50](https://github.com/korefs/Groova/issues/50)) ([d2e2881](https://github.com/korefs/Groova/commit/d2e2881216f3b21132ffb9d1cf1266759d218694))
+* **lastfm:** preserve reissues and record sides in both requests ([e53379b](https://github.com/korefs/Groova/commit/e53379b3c51cb35d6848d9909edc4970cd5ff1ec))
+* **playback:** explain unavailable uploads for confirmed free accounts ([#48](https://github.com/korefs/Groova/issues/48)) ([dbcff49](https://github.com/korefs/Groova/commit/dbcff4944dd8db9a485283e1d100ae4ffaa155f5))
+* **playback:** restore play and seeking when the queue runs out ([5d7aefc](https://github.com/korefs/Groova/commit/5d7aefca95115791dc8fe743677f303c663e3cce))
+* **playback:** restore play and seeking when the queue runs out ([#47](https://github.com/korefs/Groova/issues/47)) ([0e62400](https://github.com/korefs/Groova/commit/0e62400947dc40fb8e80405dcdfb0bcc40b21233))
+* **playback:** select the player variant supported by each yt-dlp build ([fd78d22](https://github.com/korefs/Groova/commit/fd78d226a04bd7951b88d17075a3e07adf6ffa29))
+* **playback:** select the supported yt-dlp player variant ([#57](https://github.com/korefs/Groova/issues/57)) ([febcfbc](https://github.com/korefs/Groova/commit/febcfbc1ddddd3dcfc38ee273341af8722add772))
+* **player:** keep downloaded covers visible offline ([77338e8](https://github.com/korefs/Groova/commit/77338e8bef31fbf16655bc9271bece625e61e5a2))
+* **player:** keep downloaded covers visible offline ([#49](https://github.com/korefs/Groova/issues/49)) ([e64895a](https://github.com/korefs/Groova/commit/e64895adc311383115866b54dd4fc5d89d16e9ea))
+* **themes:** center Jade’s search bar independently of inline themes ([ae8bbe2](https://github.com/korefs/Groova/commit/ae8bbe2c9424ca97c2d983716c525d04ba94604f))
+* **themes:** center the search bar by default when switching to Jade ([21f088a](https://github.com/korefs/Groova/commit/21f088abf8179895fd6c9fcfdb6fb2f0d587b91e))
+* **windows:** fall back to software rendering when graphics fail ([6e348b8](https://github.com/korefs/Groova/commit/6e348b826dc767bb0e37978d1b48ebaa43ee5e38))
+* **windows:** fall back to software rendering when graphics fail ([1f4a276](https://github.com/korefs/Groova/commit/1f4a276f2bc1072f178e91aa1cb026003fd92278))
+
+
+### Performance Improvements
+
+* prioritize foreground work and instrument app performance ([986d913](https://github.com/korefs/Groova/commit/986d913078e24a6a49cbec805c40d24680b69251))
+* prioritize foreground work and instrument app performance ([bad676a](https://github.com/korefs/Groova/commit/bad676a92ec4acff996daab4c2b96b8952e65530))
+
 ## [0.9.0](https://github.com/korefs/Groova/compare/groova-0.8.0...groova-0.9.0) (2026-12-17)
 
 
