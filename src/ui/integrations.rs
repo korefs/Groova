@@ -699,13 +699,14 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
         }
-        // Minimized counts as hidden: "Show" is what brings it back.
-        let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
-        let toggle_window = |app: &mut Self| {
-            if shown(app) { hide(app) } else { show(app) }
-        };
-        let apply_click = |app: &mut Self, action| match action {
-            ClickAction::Window => toggle_window(app),
+        // The viewport reports the start of this frame, even after a restore.
+        // Carry the latest visibility through every command and into the menu.
+        let mut shown = !self.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
+        let mut apply_click = |app: &mut Self, action| match action {
+            ClickAction::Window => match toggle_tray_window(&mut shown, wayland) {
+                TrayWindowCommand::Show => show(app),
+                TrayWindowCommand::Hide => hide(app),
+            },
             ClickAction::PlayPause => app.toggle(),
             ClickAction::None => {}
         };
@@ -715,7 +716,7 @@ impl App {
                     let action = self.tray_clicks.click(at, crate::tray::double_click_time(), self.tray_click_plays, self.queue.index.is_some());
                     apply_click(self, action);
                 }
-                crate::tray::Cmd::Toggle => toggle_window(self),
+                crate::tray::Cmd::Toggle => apply_click(self, ClickAction::Window),
                 // As the media keys do.
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
@@ -726,7 +727,6 @@ impl App {
         }
         let action = self.tray_clicks.finish(ctx, self.tray_click_plays, self.queue.index.is_some());
         apply_click(self, action);
-        let shown = shown(self);
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
         }
@@ -926,6 +926,23 @@ fn file_safe(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TrayWindowCommand {
+    Show,
+    Hide,
+}
+
+fn toggle_tray_window(shown: &mut bool, wayland: bool) -> TrayWindowCommand {
+    if *shown {
+        *shown = false;
+        TrayWindowCommand::Hide
+    } else {
+        // Wayland only requests attention. Wait for focus before saying Hide.
+        *shown = !wayland;
+        TrayWindowCommand::Show
+    }
+}
+
 #[derive(Default)]
 pub(super) struct TrayClicks {
     toggled: Option<Instant>,
@@ -1046,6 +1063,37 @@ mod tests {
                 assert!(clicks.pending.is_none());
             }
         }
+    }
+
+    #[test]
+    fn tray_commands_after_a_restore_use_the_new_visibility_in_the_same_frame() {
+        use TrayWindowCommand::{Hide, Show};
+        let start = Instant::now();
+        let wait = Duration::from_millis(500);
+        for has_track in [false, true] {
+            for gap in [500, 501, 999, 2000] {
+                let mut clicks = TrayClicks::default();
+                let mut shown = false; // minimized at the start of this frame
+                let mut commands = Vec::new();
+                for at in [start, start + Duration::from_millis(gap)] {
+                    match clicks.click(at, wait, false, has_track) {
+                        ClickAction::Window => commands.push(toggle_tray_window(&mut shown, false)),
+                        ClickAction::PlayPause => panic!("unexpected playback"),
+                        ClickAction::None => {}
+                    }
+                }
+                if gap == 500 {
+                    assert_eq!(commands, [Show]);
+                    assert!(shown);
+                } else {
+                    assert_eq!(commands, [Show, Hide]);
+                    assert!(!shown);
+                }
+            }
+        }
+        let mut shown = false;
+        assert_eq!(toggle_tray_window(&mut shown, true), Show);
+        assert!(!shown);
     }
 
     #[test]
