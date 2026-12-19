@@ -1341,6 +1341,102 @@ fn unknown_subscription(page: &mut ArtistPage) {
     page.channel_id = None;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreditLink {
+    Article,
+    License,
+}
+
+fn shortened(s: &str) -> Option<&str> {
+    s.strip_suffix("...").or_else(|| s.strip_suffix('…'))
+}
+
+/// Check both the endpoint and the address extracted from the final text. A cached
+/// description or a complete link can reach the credit line without an endpoint.
+pub(crate) fn credit_kind(raw: &str) -> Option<CreditLink> {
+    let address = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://"))?;
+    let (host, path) = address.split_once('/')?;
+    let invalid = std::cell::Cell::new(false);
+    let url = url::Url::options().syntax_violation_callback(Some(&|_| invalid.set(true))).parse(raw).ok()?;
+    // Match the literal authority too, excluding userinfo, ports and encoded hosts.
+    if invalid.get() || url.host_str()? != host || raw.contains(['?', '#', '\\', '\u{fffd}']) || shortened(raw).is_some() {
+        return None;
+    }
+    if host.split('.').any(|label| label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+        return None;
+    }
+    // An address is inserted between parentheses. It must not close the credit early.
+    let mut depth = 0usize;
+    for c in path.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    let (section, title) = path.split_once('/')?;
+    // Reject dot segments (including encoded ones) normalized away by the parser.
+    if depth != 0 || title.is_empty() || title.starts_with('/') || url.path_segments()?.count() != path.split('/').count() || url.path().ends_with('/') != path.ends_with('/') {
+        return None;
+    }
+    match section {
+        "wiki" if host == "wikipedia.org" || host.ends_with(".wikipedia.org") => Some(CreditLink::Article),
+        "licenses" if matches!(host, "creativecommons.org" | "www.creativecommons.org") => Some(CreditLink::License),
+        _ => None,
+    }
+}
+
+/// Unwrap only the service's own redirect, once. Never open the wrapper or carry
+/// its tracking fields into the description.
+fn credit_target(endpoint: &str, prefix: &str) -> Option<String> {
+    let target = if endpoint.starts_with(prefix) {
+        endpoint.to_owned()
+    } else {
+        let query = ["/redirect?", "https://www.youtube.com/redirect?", "https://music.youtube.com/redirect?", "https://youtube.com/redirect?"]
+            .iter()
+            .find_map(|base| endpoint.strip_prefix(base))?;
+        if query.contains('#') || query.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        let mut target = None;
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "q" if target.is_none() => target = Some(value.into_owned()),
+                "event" | "redir_token" | "v" => {}
+                _ => return None,
+            }
+        }
+        target?
+    };
+    (target.starts_with(prefix) && target.len() > prefix.len() && credit_kind(&target).is_some()).then_some(target)
+}
+
+/// Only expand a shortened address in the closing artist credit. Keep prose,
+/// complete addresses and editable playlist descriptions as supplied.
+fn artist_description(v: &Value) -> Option<String> {
+    let mut description = text(v)?;
+    let line = description.trim_end().rsplit('\n').next()?;
+    if !line.contains("wikipedia.org") {
+        return Some(description);
+    }
+    let start = description.trim_end().len() - line.len();
+    let mut offset = 0;
+    for run in runs(v) {
+        let Some(shown) = run["text"].as_str() else { continue };
+        let from = offset;
+        offset += shown.len();
+        let Some(prefix) = shortened(shown) else { continue };
+        if from <= start || !(prefix.starts_with("https://") || prefix.starts_with("http://")) || !description[..from].ends_with('(') || !description[offset..].starts_with(')') {
+            continue;
+        }
+        if let Some(target) = run["navigationEndpoint"]["urlEndpoint"]["url"].as_str().and_then(|url| credit_target(url, prefix)) {
+            description.replace_range(from..offset, &target);
+            offset = from + target.len();
+        }
+    }
+    Some(description)
+}
+
 fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
     let h = ["musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer"].iter().map(|k| &v["header"][*k]).find(|h| !h.is_null())?;
     let name = text(&h["title"])?;
@@ -1357,7 +1453,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         channel_id: sub["channelId"].as_str().map(str::to_owned),
         mix: h["startRadioButton"]["buttonRenderer"]["navigationEndpoint"]["watchEndpoint"]["playlistId"].as_str().map(str::to_owned),
         asked: std::time::Instant::now(),
-        description: text(&h["description"]),
+        description: artist_description(&h["description"]),
         top: Vec::new(),
         top_playlist: None,
         releases: Vec::new(),
@@ -1376,7 +1472,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
             continue;
         }
         if page.description.is_none() {
-            page.description = text(&s["musicDescriptionShelfRenderer"]["description"]);
+            page.description = artist_description(&s["musicDescriptionShelfRenderer"]["description"]);
         }
         let carousel = &s["musicCarouselShelfRenderer"];
         let header = &carousel["header"]["musicCarouselShelfBasicHeaderRenderer"];
@@ -4644,6 +4740,52 @@ mod tests {
         json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [
             {"tabRenderer": {"content": {"sectionListRenderer": {"contents": sections}}}}
         ]}}})
+    }
+
+    fn credit_run(shown: &str, endpoint: &str) -> Value {
+        json!({"text": shown, "navigationEndpoint": {"urlEndpoint": {"url": endpoint}}})
+    }
+
+    #[test]
+    fn both_artist_descriptions_expand_the_credit_only() {
+        let short = "https://en.wikipedia.org/wiki/Justin_...";
+        let article = "https://en.wikipedia.org/wiki/Justin_Hayward";
+        let license = "http://creativecommons.org/licenses/by-sa/3.0/legalcode";
+        let description = json!({"runs": [
+            {"text":"A singer ("}, credit_run(short, article), {"text":").\n\nFrom Wikipedia ("},
+            credit_run(short, article), {"text":") under Creative Commons Attribution CC-BY-SA 3.0 ("},
+            credit_run("http://creativecommons.org/licenses/b…", license), {"text":")\n"}
+        ]});
+        let expected = format!("A singer ({short}).\n\nFrom Wikipedia ({article}) under Creative Commons Attribution CC-BY-SA 3.0 ({license})\n");
+        let mut page = release_sections(vec![json!({"musicDescriptionShelfRenderer": {"description": description}})]);
+        page["header"] = json!({"musicVisualHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}}});
+        assert_eq!(parse_artist(&page, "UCa").unwrap().description.unwrap(), expected);
+        let mut header = release_sections(vec![]);
+        header["header"] = json!({"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}, "description": description}});
+        assert_eq!(parse_artist(&header, "UCa").unwrap().description.unwrap(), expected);
+        assert_eq!(text(&description).unwrap().matches(short).count(), 2);
+    }
+
+    #[test]
+    fn artist_credit_unwraps_one_unambiguous_destination() {
+        let shown = "https://en.wikipedia.org/wiki/Prince_…";
+        let article = "https://en.wikipedia.org/wiki/Prince_(musician)";
+        let query = "event=channel_description&redir_token=sample&q=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FPrince_%28musician%29";
+        let credit = |label: &str, url: &str| artist_description(&json!({"runs": [{"text":"From Wikipedia ("}, credit_run(label, url), {"text":")"}]})).unwrap();
+        for base in ["/redirect?", "https://www.youtube.com/redirect?", "https://music.youtube.com/redirect?"] {
+            assert_eq!(credit(shown, &format!("{base}{query}")), format!("From Wikipedia ({article})"));
+        }
+        for endpoint in [
+            "javascript:alert(1)", "file:///sample", "https://en.wikipedia.org/wiki/Someone_else", "https://en.wikipedia.org/wiki/Prince_...)",
+            "https://www.youtube.com.invalid/redirect?q=https://en.wikipedia.org/wiki/Prince_A", "/redirect?event=missing", "/redirect?q=javascript%3Avoid",
+            "/redirect?q=https://en.wikipedia.org/wiki/Prince_A&q=https://en.wikipedia.org/wiki/Prince_B",
+            "/redirect?q=https://en.wikipedia.org/wiki/Prince_A&url=https://example.org",
+            "/redirect?q=https://www.youtube.com/redirect%3Fq%3Dhttps://en.wikipedia.org/wiki/Prince_A",
+            "/redirect?q=https://en.wikipedia.org/wiki/Prince_A%29%20%28https://example.org",
+        ] {
+            assert_eq!(credit(shown, endpoint), format!("From Wikipedia ({shown})"), "{endpoint}");
+        }
+        assert_eq!(credit(article, "https://example.org"), format!("From Wikipedia ({article})"));
     }
 
     fn release_artist() -> ArtistPage {
