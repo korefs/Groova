@@ -1,5 +1,5 @@
 //! Public room profile and short-lived expressions. Only the local choices are saved.
-use super::{App, Session, cat, dim, divider, my_name, pill, section_label, setting_row, settings_card};
+use super::{App, Session, cat, divider, my_name, pill, section_label, setting_row, settings_card};
 use crate::jam::{Member, Mood, Profile};
 use crate::theme::{self, icon};
 use crate::ui::widgets::{self, icon_at, text_at};
@@ -150,8 +150,6 @@ pub(super) fn people(app: &mut App, ui: &mut Ui) {
             }
             ui.add_space(8.0);
             divider(ui);
-        } else if !s.profiles {
-            dim(ui, crate::tr!("jam-profile-legacy"));
         }
         for m in &s.members {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
