@@ -79,7 +79,6 @@ ui-audio-origin-downloaded = Download (.{ $ext })
 ui-audio-origin-podcast = Podcast
 ui-audio-origin-cached = Streaming do YouTube Music, salvo no cache
 ui-audio-origin-cached-premium = Streaming Premium, salvo no cache
-ui-audio-more = Clique para ver as informações da música
 ui-subscribe = Inscrever-se
 ui-subscribed = Inscrito
 ui-loading = Carregando…

@@ -1,5 +1,5 @@
 //! What the playing song's audio is: its codec, bitrate and sample rate, and where it
-//! came from, for Song info and the pill on Now Playing.
+//! came from, for Song info.
 
 /// The audio codec of a stream or file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,23 +88,12 @@ impl StreamInfo {
         Self::new(Codec::from_ext(&ext), None, kbps(data.len() as u64, duration_ms, None), Origin::Downloaded { ext })
     }
 
-    /// Codec and bitrate, e.g. "Opus · 130 kbps". `None` when neither is known.
-    pub fn short(&self) -> Option<String> {
-        join(self.parts(false))
-    }
-
-    /// With the sample rate too, e.g. "Opus · 130 kbps · 48 kHz".
+    /// Codec, bitrate and sample rate for Song info, when available.
     pub fn full(&self) -> Option<String> {
-        join(self.parts(true))
-    }
-
-    fn parts(&self, rate: bool) -> Vec<String> {
         let mut out: Vec<String> = self.codec.name().map(str::to_owned).into_iter().collect();
         out.extend(self.kbps.filter(|&k| k > 0).map(|k| crate::tr!("ui-audio-kbps", kbps = k)));
-        if rate {
-            out.extend(self.sample_rate.filter(|&r| r > 0).map(|r| crate::tr!("ui-audio-khz", khz = khz(r))));
-        }
-        out
+        out.extend(self.sample_rate.filter(|&r| r > 0).map(|r| crate::tr!("ui-audio-khz", khz = khz(r))));
+        (!out.is_empty()).then(|| out.join(" · "))
     }
 
     /// Where it came from, in plain words.
@@ -118,10 +107,6 @@ impl StreamInfo {
             Origin::Cached { premium: true } => crate::tr!("ui-audio-origin-cached-premium").to_owned(),
         }
     }
-}
-
-fn join(parts: Vec<String>) -> Option<String> {
-    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// 48000 → "48", 44100 → "44.1".
@@ -146,7 +131,6 @@ mod tests {
     fn full_info_reads_codec_bitrate_and_rate() {
         let mut i = StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream);
         i.sample_rate = Some(48_000);
-        assert_eq!(i.short().as_deref(), Some("Opus · 130 kbps"));
         assert_eq!(i.full().as_deref(), Some("Opus · 130 kbps · 48 kHz"));
         i.sample_rate = Some(44_100);
         i.codec = Codec::Aac;
@@ -162,7 +146,6 @@ mod tests {
         assert_eq!(i.full().as_deref(), Some("AAC · 44.1 kHz"));
         assert_eq!(StreamInfo::new(Codec::Mp3, None, Some(0), Origin::Podcast).full().as_deref(), Some("MP3"));
         let mut none = StreamInfo::new(Codec::Unknown, None, None, Origin::Podcast);
-        assert_eq!(none.short(), None);
         none.sample_rate = Some(0);
         assert_eq!(none.full(), None);
         assert_eq!(none.origin_label(), "Podcast");
