@@ -252,10 +252,13 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
 /// the text above that line, and the line itself in pieces: each run of words with the
 /// address that followed it in brackets, if one did. No pieces when there's no such line.
 pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
+    use crate::ytm::{CreditLink, credit_kind};
+
     let text = text.trim_end();
     let start = text.rfind('\n').map_or(0, |i| i + 1);
     let line = &text[start..];
-    if !line.contains("wikipedia.org/") {
+    // A malformed article address must not disable a valid license next to it.
+    if !line.contains("wikipedia.org") {
         return (text, Vec::new());
     }
     let mut parts = Vec::new();
@@ -271,8 +274,23 @@ pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
             }
             (depth == 0).then_some(open + i)
         });
-        let Some(close) = close else { break };
-        parts.push((rest[..open].trim(), Some(&rest[open + 1..close])));
+        let Some(close) = close else { return (text, Vec::new()) };
+        let words = rest[..open].trim();
+        let address = &rest[open + 1..close];
+        let expected = match parts.len() {
+            0 => CreditLink::Article,
+            1 => CreditLink::License,
+            _ => return (text, Vec::new()),
+        };
+        if words.is_empty() || words.contains("://") || rest[close + 1..].starts_with(')') {
+            return (text, Vec::new());
+        }
+        if credit_kind(address) == Some(expected) {
+            parts.push((words, Some(address)));
+        } else {
+            // Keep the text, including an unresolved abbreviation, without a click target.
+            parts.push((rest[..=close].trim(), None));
+        }
         rest = &rest[close + 1..];
     }
     if parts.is_empty() {
@@ -4270,6 +4288,35 @@ mod wiki_credit_tests {
     use super::split_credit;
 
     #[test]
+    fn credit_click_requests_only_the_complete_article() {
+        use egui::{Event, Modifiers, OutputCommand, PointerButton, RawInput, pos2};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let article = "https://en.wikipedia.org/wiki/Prince_(musician)";
+        let render = |text: &str, events| {
+            let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| super::credit_line(ui, &split_credit(text).1));
+            out.textures_delta.clear();
+            out.platform_output
+        };
+        let credit = format!("From Wikipedia ({article})");
+        let tree = render(&credit, vec![]).accesskit_update.unwrap();
+        let bounds = tree.nodes.iter().find(|(_, n)| n.label() == Some("From Wikipedia")).unwrap().1.bounds().unwrap();
+        let pos = pos2((bounds.x0 + bounds.x1) as f32 / 2.0, (bounds.y0 + bounds.y1) as f32 / 2.0);
+        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for (text, expected) in [(credit.as_str(), vec![article]), ("From Wikipedia (https://en.wikipedia.org/wiki/Prince_...)", vec![])] {
+            render(text, vec![Event::PointerMoved(pos)]);
+            render(text, vec![button(true)]);
+            let output = render(text, vec![button(false)]);
+            let urls: Vec<_> = output.commands.iter().filter_map(|cmd| match cmd {
+                OutputCommand::OpenUrl(target) => Some(target.url.as_str()),
+                _ => None,
+            }).collect();
+            assert_eq!(urls, expected);
+        }
+    }
+
+    #[test]
     fn wikipedia_credit_comes_off_the_end_in_pieces() {
         let d = "A singer.\nBorn in 1977.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Shakira) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)\n";
         let (body, parts) = split_credit(d);
@@ -4289,6 +4336,27 @@ mod wiki_credit_tests {
         assert_eq!(body, "Bio");
         assert_eq!(parts[0], ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Prince_(musician)")));
         assert_eq!(parts[2], (".", None));
+    }
+
+    #[test]
+    fn untrusted_or_incomplete_credit_addresses_stay_plain() {
+        let license = "https://creativecommons.org/licenses/by-sa/4.0/";
+        for bad in [
+            "https://en.wikipedia.org/wiki/Justin_...", "https://en.wikipedia.org/wiki/Justin_…", "https://en.wikipedia.org/wiki/",
+            "https://notwikipedia.org/wiki/X", "https://en.wikipedia.org.invalid/wiki/X", "https://en.wikipedia.org@invalid.example/wiki/X",
+            "https://user@en.wikipedia.org/wiki/X", "https://en.wikipedia.org:8080/wiki/X", "https://en.wikipedia.org/wiki/%ZZ",
+            "https://en.wikipedia.org/redirect?q=https://example.org", "https://en.wikipedia.org/wiki/%2e%2e/redirect",
+            "https://en.wikipedia.org/wiki/A B", "https://en.wikipedia.org/wiki/X?url=https://example.org",
+        ] {
+            let d = format!("Bio\nFrom Wikipedia ({bad}) under CC ({license})");
+            let (body, parts) = split_credit(&d);
+            assert_eq!(body, "Bio");
+            assert_eq!(parts[0], (format!("From Wikipedia ({bad})").as_str(), None));
+            assert_eq!(parts[1], ("under CC", Some(license)));
+        }
+        let article = "https://pt.wikipedia.org/wiki/Música";
+        let d = format!("Bio\nDa Wikipédia ({article}) sob CC (https://creativecommons.org.invalid/licenses/x).");
+        assert_eq!(split_credit(&d).1, [("Da Wikipédia", Some(article)), ("sob CC (https://creativecommons.org.invalid/licenses/x)", None), (".", None)]);
     }
 
     #[test]

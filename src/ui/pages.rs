@@ -4614,20 +4614,25 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             ui.add_enabled_ui(installed, |ui| toggle(ui, &mut app.auto_update, tr!("settings-automatic-updates")));
         });
         divider(ui);
-        // Groova ZIPs and Flatpak each have a single release channel.
-        if !crate::update::flatpak() && crate::update::groova_platform().is_none() {
-            let desc = tr!("extra-channel-release-desc");
+        // Flatpak chooses its own version, independently of this setting.
+        if !crate::update::flatpak() {
+            let desc = if crate::update::groova_platform().is_some() { tr!("extra-channel-groova-desc") } else { tr!("extra-channel-release-desc") };
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
-                ui.add_enabled_ui(installed, |ui| {
+                // Don't change channels during a transfer: the old update must not be
+                // installed while a fresh check for the new channel is still running.
+                let changing = matches!(state, Some(State::Checking | State::Downloading { .. }));
+                ui.add_enabled_ui(installed && !changing, |ui| {
                     let btn = dropdown_button(ui, if app.update_nightly { tr!("settings-nightly") } else { tr!("settings-stable") }, 140.0, tr!("settings-update-channel"));
                     widgets::menu_popup(&btn).show(|ui| {
                         widgets::menu_body(ui, 140.0);
-                        for (label, nightly) in [(tr!("settings-stable"), false), (tr!("settings-nightly"), true)] {
-                            if option_row(ui, label, nightly == app.update_nightly).clicked() {
-                                channel = Some(nightly);
-                                ui.close();
+                        ui.add_enabled_ui(installed && !changing, |ui| {
+                            for (label, nightly) in [(tr!("settings-stable"), false), (tr!("settings-nightly"), true)] {
+                                if option_row(ui, label, nightly == app.update_nightly).clicked() {
+                                    channel = Some(nightly);
+                                    ui.close();
+                                }
                             }
-                        }
+                        });
                     });
                 });
             });

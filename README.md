@@ -42,6 +42,8 @@ Groova tries a direct WebRTC connection between the host and each guest. **Peers
 
 Starting with 0.2.0, Groova checks for updates on startup and every six hours. It downloads the matching ZIP from [Groova releases](https://github.com/korefs/Groova/releases), verifies its SHA-256, and installs it when you quit. You can also choose **Restart to update** or change **Automatic updates** in Settings. Closing a window to the tray doesn't quit the app.
 
+Under **Settings → About → Updates → Update channel**, Stable receives releases promoted for everyone; Nightly also receives experimental prereleases. Switching back to Stable won't downgrade your installed version: it will receive the next newer stable release.
+
 **Upgrading from 0.1.0?** That build cannot update itself. Quit it and replace `Groova.exe` or `Groova.app` once with the new one. Keep `portable.txt` and the `data` folder in place.
 
 These builds have no Windows Authenticode signature or Apple Developer ID notarization. Apple Silicon uses an ad hoc signature. Compare your ZIP’s SHA-256 with `SHA256SUMS.txt` on the release page.

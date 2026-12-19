@@ -1,5 +1,5 @@
-//! Portable releases produced by .github/workflows/party.yml. The release PR lands
-//! before the ZIPs, and pre-1.0 releases are marked as prereleases on GitHub.
+//! Portable releases produced by .github/workflows/party.yml. Releases on develop
+//! are prereleases until promoted to stable, and the release can precede its ZIPs.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek};
@@ -38,7 +38,9 @@ pub(super) fn name(version: &str, platform: &str) -> String {
     format!("Groova-{version}-{platform}.zip")
 }
 
-pub(super) fn pick(feed: Value, platform: &str) -> Option<Value> {
+/// Stable only takes releases promoted on GitHub; nightly also takes prereleases.
+/// Both channels require a published release and a complete ZIP for this platform.
+pub(super) fn pick(feed: Value, platform: &str, nightly: bool) -> Option<Value> {
     let list = match feed {
         Value::Array(list) => list,
         one => vec![one],
@@ -46,6 +48,9 @@ pub(super) fn pick(feed: Value, platform: &str) -> Option<Value> {
     list.into_iter()
         .filter_map(|release| {
             if release["draft"] != false || release["published_at"].as_str()?.is_empty() {
+                return None;
+            }
+            if release["prerelease"].as_bool()? && !nightly {
                 return None;
             }
             let version = release["tag_name"].as_str()?.strip_prefix("groova-")?;
@@ -122,10 +127,10 @@ mod tests {
     use serde_json::json;
     use std::io::Write;
 
-    fn release(version: &str, platform: &str) -> Value {
+    fn release(version: &str, platform: &str, prerelease: bool) -> Value {
         let file = name(version, platform);
         json!({
-            "tag_name": format!("groova-{version}"), "draft": false, "prerelease": true,
+            "tag_name": format!("groova-{version}"), "draft": false, "prerelease": prerelease,
             "published_at": "2026-12-15T12:00:00Z",
             "assets": [{ "name": file, "size": 64, "state": "uploaded",
                 "digest": format!("sha256:{}", "ab".repeat(32)),
@@ -136,19 +141,23 @@ mod tests {
     #[test]
     fn only_our_published_versions_with_the_matching_zip() {
         let platform = "windows-x64";
-        let good = release("0.10.0", platform);
-        let mut feed = vec![good.clone(), release("0.9.9", platform), release("1.0.0", "macos-intel")];
+        let good = release("0.10.0", platform, false);
+        let mut feed = vec![good.clone(), release("0.9.9", platform, false), release("1.0.0", "macos-intel", false)];
         for tag in ["v9.0.0", "party-0.4.2-5", "groova-1.0.0-rc.1", "groova-1.0.0.1", "groova-01.0.0", "groova-1.0.0/../x"] {
-            let mut other = release(tag.strip_prefix("groova-").unwrap_or(tag), platform);
+            let mut other = release(tag.strip_prefix("groova-").unwrap_or(tag), platform, false);
             other["tag_name"] = json!(tag);
             feed.push(other);
         }
-        let mut draft = release("1.0.0", platform);
+        let mut draft = release("1.0.0", platform, false);
         draft["draft"] = json!(true);
-        let mut uploading = release("2.0.0", platform);
+        let mut uploading = release("2.0.0", platform, false);
         uploading["assets"][0]["state"] = json!("starter");
-        feed.extend([draft, uploading]);
-        assert_eq!(pick(json!(feed), platform), Some(good));
+        let mut missing_flag = release("3.0.0", platform, false);
+        missing_flag.as_object_mut().unwrap().remove("prerelease");
+        feed.extend([draft, uploading, missing_flag]);
+        for nightly in [false, true] {
+            assert_eq!(pick(json!(feed), platform, nightly), Some(good.clone()));
+        }
         assert!(newer("0.10.0", "0.9.9"));
         assert!(newer("2.0.0", "1.9.9"));
         assert!(!newer("0.2.0", "0.2.0"));
@@ -157,10 +166,43 @@ mod tests {
     }
 
     #[test]
+    fn stable_and_nightly_follow_github_promotion_without_downgrading() {
+        for platform in ["windows-x64", "macos-apple-silicon", "macos-intel"] {
+            let stable = release("0.9.0", platform, false);
+            let beta = release("0.10.0", platform, true);
+            let feed = json!([beta.clone(), stable.clone()]);
+            assert_eq!(pick(feed.clone(), platform, false), Some(stable.clone()));
+            assert_eq!(pick(feed.clone(), platform, true), Some(beta.clone()));
+            assert!(newer("0.10.0", "0.9.0"));
+            // Switching back to stable leaves an installed prerelease in place.
+            assert!(!newer("0.9.0", "0.10.0"));
+            assert!(pick(json!([beta.clone()]), platform, false).is_none());
+            assert_eq!(pick(beta.clone(), platform, true), Some(beta.clone()));
+            assert!(pick(beta.clone(), platform, false).is_none());
+
+            // Promotion changes GitHub's flag, not the version or the ZIP.
+            let mut promoted = beta.clone();
+            promoted["prerelease"] = json!(false);
+            let feed = json!([stable, promoted.clone()]);
+            assert_eq!(pick(feed.clone(), platform, false), Some(promoted.clone()));
+            assert_eq!(pick(feed, platform, true), Some(promoted));
+            assert!(!newer("0.10.0", "0.10.0"));
+        }
+    }
+
+    #[test]
+    fn nightly_uses_stable_when_its_newer_than_a_prerelease() {
+        let platform = "macos-intel";
+        let stable = release("0.11.0", platform, false);
+        let beta = release("0.10.0", platform, true);
+        assert_eq!(pick(json!([beta, stable.clone()]), platform, true), Some(stable));
+    }
+
+    #[test]
     fn all_three_packages_require_an_official_url_and_digest() {
         for (os, arch, expected) in [("windows", "x86_64", "windows-x64"), ("macos", "x86_64", "macos-intel"), ("macos", "aarch64", "macos-apple-silicon")] {
             assert_eq!(platform(os, arch), Some(expected));
-            let release = release("0.2.0", expected);
+            let release = release("0.2.0", expected, true);
             let mut asset = release["assets"][0].clone();
             let check = |a: &Value| validate(a, "groova-0.2.0", &format!("Groova-0.2.0-{expected}.zip"));
             check(&asset).unwrap();
