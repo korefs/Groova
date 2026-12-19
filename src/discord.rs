@@ -182,6 +182,12 @@ impl Default for Prefs {
     }
 }
 
+impl Prefs {
+    pub fn show_progress(&self, paused: bool) -> bool {
+        !self.hide_details && self.progress && !paused
+    }
+}
+
 /// The song as Discord gets to know it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Presence {
@@ -311,7 +317,7 @@ impl Card {
             badge,
             art,
             art_url,
-            times: (prefs.progress && !p.paused).then_some((p.start_ms, p.end_ms)),
+            times: prefs.show_progress(p.paused).then_some((p.start_ms, p.end_ms)),
             buttons,
         }
     }
@@ -320,20 +326,24 @@ impl Card {
         self.name.as_deref().unwrap_or(APP_NAME)
     }
 
-    /// Whether Discord already shows `other`. The clock moves on while a song plays, so
-    /// only a jump of 2 s or more is a real seek.
-    pub fn same(&self, other: &Self) -> bool {
-        let Self { name, status, lines, art, art_url, badge, times, buttons } = self;
+    /// Compare with the last clock actually sent, so a series of small drifts can add
+    /// up to a seek. The same check applies when only the clock needs updating.
+    pub fn same_times(&self, times: Option<(i64, Option<i64>)>) -> bool {
         let near = |a: i64, b: i64| (a - b).abs() < 2000;
         let near_end = |a: Option<i64>, b: Option<i64>| match (a, b) {
             (Some(a), Some(b)) => near(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        let times = match (*times, other.times) {
+        match (self.times, times) {
             (Some((a, x)), Some((b, y))) => near(a, b) && near_end(x, y),
             (a, b) => a.is_none() && b.is_none(),
-        };
-        times
+        }
+    }
+
+    /// Whether Discord already shows `other`.
+    pub fn same(&self, other: &Self) -> bool {
+        let Self { name, status, lines, art, art_url, badge, times: _, buttons } = self;
+        self.same_times(other.times)
             && *name == other.name
             && *status == other.status
             && *lines == other.lines
@@ -678,6 +688,23 @@ mod tests {
         // Paused, the clock doesn't show.
         let paused = |start_ms: i64| Card::new(&Presence { paused: true, start_ms, ..song() }, &prefs);
         assert!(paused(0).same(&paused(60_000)));
+    }
+
+    #[test]
+    fn cached_card_clock_tracks_seeks_duration_and_pause_without_showing_hidden_progress() {
+        let c = Card::new(&song(), &Prefs::default());
+        assert!(c.same_times(Some((2999, Some(201_999)))));
+        assert!(!c.same_times(Some((3000, Some(202_000)))));
+        assert!(!c.same_times(Some((1000, Some(210_000)))));
+        assert!(!c.same_times(Some((1000, None))));
+        assert!(!c.same_times(None));
+        for prefs in [Prefs::default(), Prefs { progress: false, ..Prefs::default() }, Prefs { hide_details: true, ..Prefs::default() }] {
+            for paused in [true, false] {
+                let p = Presence { paused, ..song() };
+                let card = Card::new(&p, &prefs);
+                assert_eq!(card.times.is_some(), prefs.show_progress(paused));
+            }
+        }
     }
 
     #[test]

@@ -82,10 +82,10 @@ impl StreamInfo {
 
     /// A downloaded file's: by its extension, with its average bitrate over `duration_ms`.
     /// Where that's not known (a file found in the folder), its header says.
-    pub fn downloaded(ext: &str, data: &[u8], duration_ms: u64) -> Self {
+    pub fn downloaded(ext: &str, data: impl std::io::Read + std::io::Seek, size: u64, duration_ms: u64) -> Self {
         let ext = ext.to_ascii_lowercase();
         let duration_ms = if duration_ms > 0 { duration_ms } else { header_duration_ms(data).unwrap_or(0) };
-        Self::new(Codec::from_ext(&ext), None, kbps(data.len() as u64, duration_ms, None), Origin::Downloaded { ext })
+        Self::new(Codec::from_ext(&ext), None, kbps(size, duration_ms, None), Origin::Downloaded { ext })
     }
 
     /// Codec and bitrate, e.g. "Opus · 130 kbps". `None` when neither is known.
@@ -131,9 +131,9 @@ fn khz(rate: u32) -> String {
 
 /// A file's length by its header alone: MP4's or Ogg's, which say it without reading
 /// the audio.
-fn header_duration_ms(data: &[u8]) -> Option<u64> {
+fn header_duration_ms(data: impl std::io::Read + std::io::Seek) -> Option<u64> {
     use lofty::prelude::*;
-    let probe = lofty::probe::Probe::new(std::io::Cursor::new(data)).guess_file_type().ok()?;
+    let probe = lofty::probe::Probe::new(data).guess_file_type().ok()?;
     let ms = probe.read().ok()?.properties().duration().as_millis() as u64;
     (ms > 0).then_some(ms)
 }
@@ -196,10 +196,10 @@ mod tests {
     #[test]
     fn a_downloaded_file_reads_by_its_extension_and_size() {
         let data = vec![0u8; 2_925_000];
-        let i = StreamInfo::downloaded("OPUS", &data, 180_000);
+        let i = StreamInfo::downloaded("OPUS", std::io::Cursor::new(&data), data.len() as u64, 180_000);
         assert_eq!(i, StreamInfo { codec: Codec::Opus, itag: None, kbps: Some(130), sample_rate: None, origin: Origin::Downloaded { ext: "opus".into() } });
         // No length known, nor a header to read it from: no bitrate rather than a wrong one.
-        let i = StreamInfo::downloaded("m4a", &data, 0);
+        let i = StreamInfo::downloaded("m4a", std::io::Cursor::new(&data), data.len() as u64, 0);
         assert_eq!((i.codec, i.kbps), (Codec::Aac, None));
     }
 
@@ -207,7 +207,7 @@ mod tests {
     fn a_downloaded_file_without_a_length_reads_it_from_its_header() {
         // A real Opus file: 1.01 s, as the app saves it.
         let ogg = crate::opus::webm_to_ogg(include_bytes!("testdata/opus.webm")).unwrap();
-        let i = StreamInfo::downloaded("opus", &ogg, 0);
+        let i = StreamInfo::downloaded("opus", std::io::Cursor::new(&ogg), ogg.len() as u64, 0);
         assert_eq!(i.codec, Codec::Opus);
         let expect = kbps(ogg.len() as u64, 1_010, None);
         assert!(i.kbps.is_some() && i.kbps.unwrap().abs_diff(expect.unwrap()) <= 2, "{:?} vs {expect:?}", i.kbps);

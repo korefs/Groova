@@ -9,6 +9,8 @@ mod fullscreen;
 mod hls;
 mod proxy;
 mod quality;
+mod perf;
+mod persist;
 mod renderer;
 mod rtss;
 mod airplay;
@@ -90,6 +92,7 @@ pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
 pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
 
 fn main() -> eframe::Result {
+    let start = std::time::Instant::now();
     // winit builds the macOS menu from the process name, even outside the app bundle.
     #[cfg(target_os = "macos")]
     objc2_foundation::NSProcessInfo::processInfo().setProcessName(&objc2_foundation::NSString::from_str(APP_NAME));
@@ -151,6 +154,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
+    perf::init(start);
     settle_window_system();
     trim_heap_periodically();
     update::clean_portable();
@@ -218,11 +222,13 @@ fn main() -> eframe::Result {
     let started = std::cell::Cell::new(false);
     #[cfg(target_os = "macos")]
     macos::listen_for_urls();
+    perf::mark("graphics_start");
     let run = eframe::run_native(
         APP_NAME,
         options,
         Box::new(|cc| {
             started.set(true);
+            perf::mark("graphics_ready");
             // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
             // don't fail on OpenGL first and Settings shows what's in use.
             if renderer::retry() == Some(renderer::Renderer::Wgpu) && cc.wgpu_render_state.is_some() {
@@ -479,6 +485,10 @@ fn init_logging() {
         if let Ok(file) = std::fs::File::create(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
+    }
+    if std::env::var_os("YTM_PERF").is_some_and(|v| v == "1") {
+        builder.filter_module("groova::perf", log::LevelFilter::Info);
+        builder.filter_module("groova::ui::dev", log::LevelFilter::Info);
     }
     builder.init();
     // Panics in the log too: the default hook only writes to stderr, which an app opened

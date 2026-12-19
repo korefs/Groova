@@ -243,6 +243,7 @@ impl App {
                 if let Some(saved) = self.queue.clear() {
                     self.jam.record(ActivityKind::Edit, "");
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
+                    self.prefetch_next();
                 }
             }
             Action::Undo => self.undo(),

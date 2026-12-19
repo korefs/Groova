@@ -4,8 +4,97 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::backend;
+use crate::discord::{Badge, Card, Prefs, Presence};
+use crate::model::{Link, Track};
 
 use super::{App, dev_var, notes, updatable};
+
+/// The listed song, not necessarily the upload Discord and remote control follow.
+/// The title or artists can change without a new play, including in a room.
+pub(super) struct SongLabels {
+    title: String,
+    artists: Vec<Link>,
+    window: String,
+    tray: String,
+}
+
+impl SongLabels {
+    fn sync(cache: &mut Option<Self>, track: Option<&Track>) {
+        let Some(t) = track else {
+            *cache = None;
+            return;
+        };
+        if cache.as_ref().is_some_and(|c| c.title == t.title && c.artists == t.artists) {
+            return;
+        }
+        let artist = t.artist_line();
+        let (window, tray) = if artist.is_empty() {
+            (t.title.clone(), t.title.clone())
+        } else {
+            (format!("{} – {artist}", t.title), format!("{} — {artist}", t.title))
+        };
+        *cache = Some(Self { title: t.title.clone(), artists: t.artists.clone(), window, tray });
+    }
+}
+
+/// Inputs to the last Discord card, apart from the clock. A song's album, artwork or
+/// artist picture may arrive after playback starts, so a video id alone isn't enough.
+pub(super) struct DiscordSource {
+    track: Track,
+    artist_pic: Option<Badge>,
+    app_icon: &'static str,
+    jam: Option<(String, String)>,
+    prefs: Prefs,
+}
+
+struct DiscordSong<'a> {
+    track: &'a Track,
+    artist_pic: Option<&'a Badge>,
+    app_icon: &'static str,
+    jam: Option<(&'a str, &'a str)>,
+}
+
+impl DiscordSong<'_> {
+    fn unchanged(&self, source: &DiscordSource, prefs: &Prefs, typing: bool) -> bool {
+        // While editing, only the name is held back. The other preferences still apply.
+        let unnamed = |p: &Prefs| Prefs { app_name: String::new(), ..*p };
+        (source.prefs == *prefs || (typing && unnamed(&source.prefs) == unnamed(prefs)))
+            && self.track == &source.track
+            && self.artist_pic == source.artist_pic.as_ref()
+            && self.app_icon == source.app_icon
+            && self.jam == source.jam.as_ref().map(|(server, code)| (server.as_str(), code.as_str()))
+    }
+
+    fn source(&self, prefs: Prefs) -> DiscordSource {
+        DiscordSource {
+            track: self.track.clone(),
+            artist_pic: self.artist_pic.cloned(),
+            app_icon: self.app_icon,
+            jam: self.jam.map(|(server, code)| (server.to_owned(), code.to_owned())),
+            prefs,
+        }
+    }
+
+    fn presence(&self, paused: bool, (start_ms, end_ms): (i64, Option<i64>)) -> Presence {
+        let t = self.track;
+        Presence {
+            video_id: t.id.clone(),
+            title: t.title.clone(),
+            artist: t.artist_line(),
+            // Not an uploaded song's artist or album: only its uploader can open those.
+            artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
+            album: t.album.as_ref().map(|a| a.name.clone()),
+            album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
+            art: backend::art_url(t),
+            artist_pic: self.artist_pic.cloned(),
+            app_icon: self.app_icon,
+            start_ms,
+            end_ms,
+            paused,
+            jam: self.jam.map(|(server, code)| crate::jam::share_link(server, code)),
+        }
+    }
+}
 
 impl App {
     pub(super) fn set_discord_enabled(&mut self, enabled: bool) {
@@ -19,63 +108,73 @@ impl App {
                 discord.set(None);
             }
             self.discord_sent = None;
+            self.discord_source = None;
         }
     }
 
-    /// What's playing, as Discord would get it, paused or not.
-    pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
-        let t = self.playing_track()?;
+    fn discord_song(&self) -> Option<DiscordSong<'_>> {
+        let track = self.playing_track()?;
+        Some(DiscordSong {
+            track,
+            artist_pic: track.first_artist_id().and_then(|id| self.artist_pics.get(id)?.as_ref()),
+            app_icon: self.app_icon,
+            jam: self.jam.code().map(|code| (self.jam.server().unwrap_or_else(|| self.jam_server.effective()), code)),
+        })
+    }
+
+    fn discord_times(&self) -> (i64, Option<i64>) {
         let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
         let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
-        Some(crate::discord::Presence {
-            video_id: t.id.clone(),
-            title: t.title.clone(),
-            artist: t.artist_line(),
-            // Not an uploaded song's artist or album: only its uploader can open those.
-            artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
-            album: t.album.as_ref().map(|a| a.name.clone()),
-            album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
-            art: backend::art_url(t),
-            artist_pic: t.first_artist_id().and_then(|id| self.artist_pics.get(id).cloned().flatten()),
-            app_icon: self.app_icon,
-            start_ms,
-            end_ms: (dur > 0).then_some(start_ms + dur),
-            paused: !self.playing() || self.buffering,
-            jam: self.jam.code().map(|code| crate::jam::share_link(self.jam.server().unwrap_or_else(|| self.jam_server.effective()), code)),
-        })
+        (start_ms, (dur > 0).then_some(start_ms + dur))
     }
 
-    /// Mirror playback into Discord. Cheap enough to run every frame: it only sends when
-    /// the card would look different, as on a new song, play/pause, a seek or new settings.
+    /// The settings preview shows the song even when Discord wouldn't.
+    pub(super) fn discord_presence(&self) -> Option<Presence> {
+        Some(self.discord_song()?.presence(!self.playing() || self.buffering, self.discord_times()))
+    }
+
+    /// Mirror playback into Discord. Check the clock every frame, but only build the
+    /// song, links and card again when their inputs change.
     pub(super) fn sync_discord(&mut self, ctx: &egui::Context) {
         if self.discord.is_none() {
             return;
         }
         self.want_artist_pic();
         let Some(d) = &self.discord else { return };
+        let paused = !self.playing() || self.buffering;
+        let prefs = &self.discord_prefs;
+        let Some(song) = self.discord_song().filter(|_| !paused || prefs.when_paused) else {
+            self.discord_source = None;
+            if self.discord_sent.take().is_some() {
+                d.set(None);
+            }
+            return;
+        };
         // A name is sent once it's typed, not a letter at a time: Discord limits how often
         // the card may change.
         let typing = ctx.memory(|m| m.has_focus(super::presence::name_id()));
-        let prefs = &self.discord_prefs;
-        let typed;
+        if self.discord_source.as_ref().is_some_and(|s| song.unchanged(s, prefs, typing)) {
+            let times = prefs.show_progress(paused).then(|| self.discord_times());
+            if let Some(sent) = &mut self.discord_sent && !sent.same_times(times) {
+                sent.times = times;
+                d.set(Some(sent.clone()));
+            }
+            return;
+        }
         let prefs = if typing {
-            let name = self.discord_sent.as_ref().and_then(|c| c.name.clone()).unwrap_or_default();
-            typed = crate::discord::Prefs { app_name: name, ..prefs.clone() };
-            &typed
+            let app_name = self.discord_sent.as_ref().and_then(|c| c.name.clone()).unwrap_or_default();
+            Prefs { app_name, ..*prefs }
         } else {
-            prefs
+            prefs.clone()
         };
-        let want = self.discord_presence().filter(|p| !p.paused || prefs.when_paused).map(|p| crate::discord::Card::new(&p, prefs));
-        let same = match (&want, &self.discord_sent) {
-            (Some(a), Some(b)) => a.same(b),
-            (a, b) => a.is_none() && b.is_none(),
-        };
-        if !same {
-            d.set(want.clone());
-            self.discord_sent = want;
+        let want = Card::new(&song.presence(paused, self.discord_times()), &prefs);
+        self.discord_source = Some(song.source(prefs));
+        if self.discord_sent.as_ref().is_none_or(|sent| !sent.same(&want)) {
+            d.set(Some(want.clone()));
+            self.discord_sent = Some(want);
         }
     }
 
@@ -85,28 +184,30 @@ impl App {
         if p.badge != crate::discord::BadgeShows::Artist || !p.art || p.hide_details {
             return;
         }
-        let Some(a) = self.playing_track().and_then(|t| t.artists.iter().find(|a| a.id.is_some())) else { return };
-        let id = a.id.clone().unwrap_or_default();
-        if !self.artist_pics.contains_key(&id) {
-            let name = a.name.clone();
+        let Some(t) = self.playing_track() else { return };
+        let Some((id, name)) = t.artists.iter().find_map(|a| a.id.as_ref().map(|id| (id, &a.name))) else { return };
+        if !self.artist_pics.contains_key(id) {
+            let (id, name) = (id.clone(), name.clone());
             self.artist_pics.insert(id.clone(), None);
             self.backend.request(backend::Req::ArtistPicture { id, name });
         }
     }
 
-    /// The window's title, which the taskbar and Alt+Tab show: the current song, or the
-    /// app's name with none. Named like a browser's picture in picture while the mini
-    /// player is the video: Wayland lets no app put itself above others, but a KDE window
+    /// The current song in the tray and window title. Only the title changes for a video
+    /// in the mini player: Wayland lets no app put itself above others, but a KDE window
     /// rule for that title (and the app, Groova) can.
     pub(super) fn sync_title(&mut self, ctx: &egui::Context) {
-        let want = if self.mini.active() && super::mini::video_active() {
-            crate::tr!("player-pip").to_owned()
-        } else {
-            window_title(self.current().map(|t| (t.title.as_str(), t.artist_line())))
-        };
+        SongLabels::sync(&mut self.song_labels, self.queue.current());
+        let labels = self.song_labels.as_ref();
+        // "Pause" while a song is starting too, as the media controls have it.
+        let playing = self.playing() || self.buffering;
+        if let Some(tray) = &mut self.tray {
+            tray.set_now(labels.map(|l| l.tray.as_str()), playing);
+        }
+        let want = window_title(labels, self.mini.active() && super::mini::video_active());
         if want != self.window_title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(want.clone()));
-            self.window_title = want;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(want.to_owned()));
+            want.clone_into(&mut self.window_title);
         }
     }
 
@@ -177,13 +278,8 @@ impl App {
         }
         let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();
-        self.remote.publish(crate::remote::Snapshot {
-            id: track.map(|t| t.id.clone()),
+        self.remote.publish(track, crate::remote::Playback {
             index: self.queue.index,
-            title: track.map(|t| t.title.clone()).unwrap_or_default(),
-            artist: track.map(|t| t.artist_line()).unwrap_or_default(),
-            album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
-            cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
             disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
@@ -249,46 +345,43 @@ impl App {
         let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
+        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
+        // Build the two services' payloads only at the start and at the scrobble mark.
+        let Some(event) = scrobble_event(self.scrobble, self.generation, due) else { return };
+        let Some(artist) = t.artists.first().filter(|a| !a.name.is_empty()) else { return };
         let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
-            artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
+            artist: artist.name.clone(),
             track: t.title.clone(),
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
             // When it started, in real time.
             timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
         };
-        if play.artist.is_empty() {
-            return;
-        }
-        let listen = crate::listenbrainz::Listen {
+        let listen = listenbrainz.then(|| crate::listenbrainz::Listen {
             artist: t.artist_line(),
             track: play.track.clone(),
             album: play.album.clone(),
             duration: play.duration,
             timestamp: play.timestamp,
             video_id: t.id.clone(),
-        };
+        });
         let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
-        if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
-            // A play that starts past the mark (last session's song picked up, a long track
-            // where it was left) was counted when it got there before.
-            self.scrobble = Some((self.generation, due));
+        // A play that starts past the mark (last session's song picked up, a long track
+        // where it was left) was counted when it got there before.
+        self.scrobble = Some((self.generation, due));
+        if event == ScrobbleEvent::NowPlaying {
             if lastfm {
                 self.backend.spawn(crate::lastfm::now_playing(&http, &play));
             }
-            if listenbrainz {
+            if let Some(listen) = listen {
                 self.backend.spawn(crate::listenbrainz::now_playing(&http, &listen));
             }
-            return;
-        }
-        if due && self.scrobble.is_some_and(|(_, done)| !done) {
-            self.scrobble = Some((self.generation, true));
+        } else {
             if lastfm {
                 self.backend.spawn(crate::lastfm::scrobble(&http, play));
             }
-            if listenbrainz {
+            if let Some(listen) = listen {
                 self.backend.spawn(crate::listenbrainz::listen(&http, listen));
             }
         }
@@ -627,12 +720,8 @@ impl App {
             }
         }
         let shown = shown(self);
-        // "Pause" while a song is starting too, as the media controls have it.
-        let playing = self.playing() || self.buffering;
-        let song = self.current().map(|t| (t.title.clone(), t.artist_line()));
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
-            t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);
         }
     }
 
@@ -781,13 +870,26 @@ impl App {
     }
 }
 
-/// "Title – Artist" for a song, the app's name without one.
-fn window_title(song: Option<(&str, String)>) -> String {
-    match song {
-        Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
-        Some((title, _)) if !title.is_empty() => title.to_owned(),
-        _ => crate::APP_NAME.to_owned(),
+#[derive(Debug, PartialEq, Eq)]
+enum ScrobbleEvent {
+    NowPlaying,
+    Scrobble,
+}
+
+fn scrobble_event(previous: Option<(u64, bool)>, generation: u64, due: bool) -> Option<ScrobbleEvent> {
+    match previous.filter(|(g, _)| *g == generation) {
+        None => Some(ScrobbleEvent::NowPlaying),
+        Some((_, false)) if due => Some(ScrobbleEvent::Scrobble),
+        _ => None,
     }
+}
+
+/// "Title – Artist" for a song, the app's name without one.
+fn window_title(song: Option<&SongLabels>, pip: bool) -> &str {
+    if pip {
+        return crate::tr!("player-pip");
+    }
+    song.map(|s| s.window.as_str()).filter(|s| !s.is_empty()).unwrap_or(crate::APP_NAME)
 }
 
 pub(super) fn is_wayland(frame: &eframe::Frame) -> bool {
@@ -871,11 +973,87 @@ mod tests {
     }
 
     #[test]
-    fn window_title_is_the_song() {
-        assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned()))), "Get Lucky – Daft Punk");
-        assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
-        assert_eq!(window_title(Some(("", String::new()))), "Groova");
-        assert_eq!(window_title(None), "Groova");
+    fn window_and_tray_reuse_labels_until_the_listed_song_changes() {
+        let mut track = Track { id: "v1".into(), title: "Get Lucky".into(), ..Track::default() };
+        let mut labels = None;
+        SongLabels::sync(&mut labels, Some(&track));
+        assert_eq!(window_title(labels.as_ref(), false), "Get Lucky");
+        track.artists.push(Link { name: "Daft Punk".into(), id: None });
+        SongLabels::sync(&mut labels, Some(&track));
+        assert_eq!(window_title(labels.as_ref(), false), "Get Lucky – Daft Punk");
+        let kept = labels.as_ref().unwrap().window.as_ptr();
+        track.duration = Some(120);
+        SongLabels::sync(&mut labels, Some(&track));
+        assert_eq!(window_title(labels.as_ref(), true), crate::tr!("player-pip"));
+        assert_eq!(labels.as_ref().unwrap().tray, "Get Lucky — Daft Punk");
+        assert_eq!(window_title(labels.as_ref(), false).as_ptr(), kept);
+        track.artists.push(Link { name: "Guest".into(), id: None });
+        track.title = "Remix".into();
+        SongLabels::sync(&mut labels, Some(&track));
+        assert_eq!(window_title(labels.as_ref(), false), "Remix – Daft Punk, Guest");
+        assert_eq!(labels.as_ref().unwrap().tray, "Remix — Daft Punk, Guest");
+        SongLabels::sync(&mut labels, Some(&Track::default()));
+        assert_eq!(window_title(labels.as_ref(), false), "Groova");
+        SongLabels::sync(&mut labels, None);
+        assert!(labels.is_none());
+        assert_eq!(window_title(None, false), "Groova");
+    }
+
+    #[test]
+    fn discord_rechecks_song_details_badges_and_room_links_without_a_new_play() {
+        let track = Track { id: "v1".into(), title: "Song".into(), ..Track::default() };
+        let prefs = Prefs { buttons: [crate::discord::Page::Jam, crate::discord::Page::None], ..Prefs::default() };
+        let mut song = DiscordSong { track: &track, artist_pic: None, app_icon: "vinyl", jam: None };
+        let source = song.source(prefs.clone());
+        assert!(song.unchanged(&source, &prefs, false));
+        let album = Track { album: Some(Link { name: "Album".into(), id: None }), ..track.clone() };
+        song.track = &album;
+        assert!(!song.unchanged(&source, &prefs, false));
+        song.track = &track;
+        let badge = Badge { name: "Artist".into(), url: "https://img/a".into() };
+        song.artist_pic = Some(&badge);
+        assert!(!song.unchanged(&source, &prefs, false));
+        song.artist_pic = None;
+        song.app_icon = "cat";
+        assert!(!song.unchanged(&source, &prefs, false));
+        song.app_icon = "vinyl";
+        song.jam = Some((crate::jam::SERVER, "ABC234"));
+        assert!(!song.unchanged(&source, &prefs, false));
+        let room = song.source(prefs.clone());
+        let card = Card::new(&song.presence(false, (1000, None)), &prefs);
+        assert_eq!(card.buttons[0].1, "https://jam.groova.cc/join#ABC234");
+        assert!(song.unchanged(&room, &prefs, false));
+        song.jam = Some((crate::jam::SECONDARY_SERVER, "ABC234"));
+        assert!(!song.unchanged(&room, &prefs, false));
+        song.jam = Some((crate::jam::SERVER, "ABC235"));
+        assert!(!song.unchanged(&room, &prefs, false));
+        song.jam = None;
+        assert!(!song.unchanged(&room, &prefs, false));
+    }
+
+    #[test]
+    fn discord_holds_back_only_the_name_while_typing() {
+        let track = Track::default();
+        let song = DiscordSong { track: &track, artist_pic: None, app_icon: "vinyl", jam: None };
+        let source = song.source(Prefs::default());
+        let mut prefs = Prefs { app_name: "Typing".into(), ..Prefs::default() };
+        assert!(song.unchanged(&source, &prefs, true));
+        assert!(!song.unchanged(&source, &prefs, false));
+        prefs.hide_details = true;
+        assert!(!song.unchanged(&source, &prefs, true));
+    }
+
+    #[test]
+    fn a_play_only_needs_metadata_at_the_start_and_the_scrobble_mark() {
+        use ScrobbleEvent::{NowPlaying, Scrobble};
+        assert_eq!(scrobble_event(None, 1, false), Some(NowPlaying));
+        assert_eq!(scrobble_event(Some((1, false)), 1, false), None);
+        assert_eq!(scrobble_event(Some((1, false)), 1, true), Some(Scrobble));
+        // Seeking back and across the mark doesn't count the same play again.
+        for due in [false, true] {
+            assert_eq!(scrobble_event(Some((1, true)), 1, due), None);
+            assert_eq!(scrobble_event(Some((1, true)), 2, due), Some(NowPlaying));
+        }
     }
 
     #[test]

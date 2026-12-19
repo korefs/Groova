@@ -53,11 +53,14 @@ struct Entry {
     kept_for: Vec<String>,
 }
 
-impl Entry {
-    /// Whether it's the song version of the music video `video_id`.
-    fn stands_for(&self, video_id: &str) -> bool {
-        self.stands_for.as_deref() == Some(video_id) || self.videos.iter().any(|v| v == video_id)
-    }
+// A writer can hold a snapshot without duplicating all the track metadata or
+// holding the index lock while serializing. Edits copy only affected entries.
+type Index = HashMap<String, Arc<Entry>>;
+
+/// Don't reintroduce a row removed since an asynchronous listing started.
+pub fn retain_indexed(tracks: &mut Vec<Track>) {
+    let st = STATE.read().unwrap();
+    tracks.retain(|t| st.index.contains_key(&t.id));
 }
 
 /// An album or playlist whose songs go in a folder of their own: its id, the name its
@@ -82,7 +85,7 @@ impl ListFolder {
 }
 
 struct State {
-    index: HashMap<String, Entry>,
+    index: Index,
     /// Where the index is saved (the data dir's downloads.json).
     file: PathBuf,
     folder: PathBuf,
@@ -110,13 +113,18 @@ struct State {
 impl State {
     /// Work out `by_video` again, after the index changed.
     fn relink(&mut self) {
-        self.by_video.clear();
-        for (id, e) in &self.index {
-            for v in e.stands_for.iter().chain(&e.videos) {
-                self.by_video.entry(v.clone()).or_default().push(id.clone());
-            }
+        self.by_video = links(&self.index);
+    }
+}
+
+fn links(index: &Index) -> HashMap<String, Vec<String>> {
+    let mut by_video = HashMap::<String, Vec<String>>::new();
+    for (id, e) in index {
+        for v in e.stands_for.iter().chain(&e.videos) {
+            by_video.entry(v.clone()).or_default().push(id.clone());
         }
     }
+    by_video
 }
 
 static STATE: LazyLock<RwLock<State>> =
@@ -182,41 +190,97 @@ impl FileFormat {
     }
 }
 
-/// Load the index; `folder` is the saved setting (empty for the default), `per_list` the
-/// folder-per-list one, `file_lyrics` the lyrics-in-the-file one, `format` and `opus_only`
-/// the format ones.
-pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyrics, format: FileFormat, opus_only: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexState { Loading, Ready, Failed }
+
+static LOADING: (Mutex<IndexState>, std::sync::Condvar) = (Mutex::new(IndexState::Ready), std::sync::Condvar::new());
+
+pub fn ready() -> bool {
+    *LOADING.0.lock().unwrap() == IndexState::Ready
+}
+
+pub fn failed() -> bool {
+    *LOADING.0.lock().unwrap() == IndexState::Failed
+}
+
+/// Disk workers wait for the real index; the UI can display a loading state instead.
+/// A read failure also wakes them: playback can still fall back to streaming.
+pub fn wait_ready() {
+    drop(LOADING.1.wait_while(LOADING.0.lock().unwrap(), |state| *state == IndexState::Loading).unwrap());
+}
+
+/// Settings apply immediately. Publish the entire index and reverse lookup together,
+/// before verifying paths on possibly slow or disconnected drives.
+pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyrics, format: FileFormat, opus_only: bool, wake: impl Fn() + Send + 'static) {
     let file = data_dir.join("downloads.json");
-    let index = match std::fs::read(&file) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            // Kept aside: the next save would overwrite the only record of these songs.
-            log::warn!("downloads index unreadable, starting a new one: {e}");
-            let _ = std::fs::rename(&file, file.with_extension("json.bad"));
-            HashMap::new()
-        }),
-        Err(_) => HashMap::new(),
-    };
-    let mut st = STATE.write().unwrap();
-    st.index = index;
-    st.relink();
-    st.file = file;
-    st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
-    st.per_list = per_list;
-    st.file_lyrics = file_lyrics;
-    (st.format, st.opus_only) = (format, opus_only);
-    drop(st);
-    // Which files are gone: disk work, off the UI thread.
-    std::thread::spawn(|| {
-        let (entries, since) = {
-            let st = STATE.read().unwrap();
-            (st.index.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect::<Vec<_>>(), st.saved.len())
+    *LOADING.0.lock().unwrap() = IndexState::Loading;
+    {
+        let mut st = STATE.write().unwrap();
+        st.file = file.clone();
+        st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
+        st.per_list = per_list;
+        st.file_lyrics = file_lyrics;
+        (st.format, st.opus_only) = (format, opus_only);
+    }
+    std::thread::spawn(move || {
+        let index = match load_index(&file) {
+            Ok(index) => index,
+            Err(e) => {
+                log::warn!("couldn't load the downloads index; leaving it and its journal untouched: {e}");
+                *LOADING.0.lock().unwrap() = IndexState::Failed;
+                LOADING.1.notify_all();
+                wake();
+                return;
+            }
         };
-        let mut paths: Vec<PathBuf> = entries.iter().map(|(_, p)| p.clone()).collect();
-        set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
-        paths.sort();
-        paths.dedup();
-        unfragment_all(paths);
+        let by_video = links(&index);
+        {
+            let mut st = STATE.write().unwrap();
+            st.index = index;
+            st.by_video = by_video;
+            LOOKS.fetch_add(1, Ordering::Relaxed);
+        }
+        *LOADING.0.lock().unwrap() = IndexState::Ready;
+        LOADING.1.notify_all();
+        crate::perf::mark("downloads_ready");
+        wake();
+        if file.with_extension("journal").exists() { schedule_index(); }
+        scan_files();
+        wake();
     });
+}
+
+fn load_index(file: &Path) -> std::io::Result<Index> {
+    let mut index: Index = match crate::persist::read_optional(file)? {
+        Some(bytes) => serde_json::from_slice(&bytes)?,
+        None => HashMap::new(),
+    };
+    // A crash between an edit and the next checkpoint leaves complete, idempotent
+    // replacements here. Ignore torn writes, but don't discard unfamiliar records
+    // by checkpointing over a journal we couldn't understand.
+    if let Some(bytes) = crate::persist::read_optional(&file.with_extension("journal"))? {
+        for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            match serde_json::from_slice::<(String, Option<Arc<Entry>>)>(line) {
+                Ok((id, Some(entry))) => { index.insert(id, entry); }
+                Ok((id, None)) => { index.remove(&id); }
+                Err(e) if e.is_eof() => log::warn!("incomplete downloads journal entry: {e}"),
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(index)
+}
+
+fn scan_files() {
+    let (entries, since) = {
+        let st = STATE.read().unwrap();
+        (st.index.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect::<Vec<_>>(), st.saved.len())
+    };
+    let mut paths: Vec<PathBuf> = entries.iter().map(|(_, p)| p.clone()).collect();
+    set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+    paths.sort();
+    paths.dedup();
+    unfragment_all(paths);
 }
 
 /// One write to a downloaded file at a time: a lyrics retag, a save replacing it, or its
@@ -268,7 +332,7 @@ fn unfragment_all(paths: Vec<PathBuf>) {
 /// held that every row's mark reads.
 fn set_gone(missing: Vec<(String, PathBuf)>, since: usize) {
     let mut st = STATE.write().unwrap();
-    let saved_since = st.saved.get(since..).unwrap_or_default();
+    let saved_since: HashSet<_> = st.saved.get(since..).unwrap_or_default().iter().collect();
     let gone = missing.into_iter().filter(|(id, p)| !saved_since.contains(id) && st.index.get(id).is_some_and(|e| &e.path == p)).map(|(id, _)| id).collect();
     st.gone = gone;
     LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -282,21 +346,61 @@ pub fn looks() -> u64 {
     LOOKS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Save the index whole or not at all: a crash mid-write doesn't lose it. Called after
-/// a change, with `STATE` let go, so the file is written without holding anyone up. One
-/// write at a time, each of the index as it is then: the last write has the last change.
-fn write_index() {
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let (json, file) = {
+static SAVES: LazyLock<crate::persist::Writer> = LazyLock::new(Default::default);
+static JOURNAL: Mutex<u64> = Mutex::new(0);
+
+/// Record only changed entries synchronously, then batch the expensive full JSON
+/// replacement. Take the latest values under the journal lock, not the caller's
+/// possibly stale ones. Never hold the UI's index lock during file I/O.
+fn write_index<'a>(ids: impl IntoIterator<Item = &'a str>) {
+    use std::io::Write;
+    if !ready() { return; }
+    let mut revision = JOURNAL.lock().unwrap();
+    let (file, edits) = {
         let st = STATE.read().unwrap();
-        (serde_json::to_vec(&st.index), st.file.clone())
+        let edits = ids.into_iter().map(|id| (id, st.index.get(id).cloned())).collect::<Vec<_>>();
+        (st.file.clone(), edits)
     };
-    let Ok(json) = json else { return };
-    let tmp = file.with_extension("json.tmp");
-    if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &file)) {
-        log::warn!("couldn't save the downloads index: {e}");
+    if edits.is_empty() { return; }
+    let append = || -> std::io::Result<()> {
+        let mut out = std::io::BufWriter::new(std::fs::File::options().create(true).append(true).open(file.with_extension("journal"))?);
+        // Separate even a previous interrupted record from the next one.
+        for edit in edits {
+            out.write_all(b"\n")?;
+            serde_json::to_writer(&mut out, &edit)?;
+        }
+        out.flush()
+    };
+    let result = append();
+    *revision += 1;
+    drop(revision);
+    schedule_index();
+    if let Err(e) = result {
+        log::warn!("couldn't journal a download, saving the full index now: {e}");
+        flush();
     }
+}
+
+fn schedule_index() {
+    SAVES.schedule(std::time::Duration::from_secs(2), || {
+        let revision = *JOURNAL.lock().unwrap();
+        let (file, index) = {
+            let st = STATE.read().unwrap();
+            (st.file.clone(), st.index.clone())
+        };
+        if let Err(e) = crate::persist::json(&file, &index) {
+            log::warn!("couldn't save the downloads index: {e}");
+            return;
+        }
+        // A concurrent edit may not be in this snapshot. Keep the journal until
+        // the next successful checkpoint in that case.
+        let now = JOURNAL.lock().unwrap();
+        if revision == *now { let _ = std::fs::remove_file(file.with_extension("journal")); }
+    });
+}
+
+pub fn flush() {
+    SAVES.flush();
 }
 
 pub fn folder() -> PathBuf {
@@ -369,15 +473,20 @@ pub fn file_lyrics() -> FileLyrics {
 /// Change what files' lyrics tags hold, and retag every downloaded song to match (in the
 /// background; only files whose tag changes are written).
 pub fn set_file_lyrics(m: FileLyrics) {
-    let ids: Vec<String> = {
+    {
         let mut st = STATE.write().unwrap();
         if st.file_lyrics == m {
             return;
         }
         st.file_lyrics = m;
-        st.index.keys().filter(|id| !st.gone.contains(*id)).cloned().collect()
-    };
+    }
     std::thread::spawn(move || {
+        wait_ready();
+        let ids: Vec<String> = {
+            let st = STATE.read().unwrap();
+            if st.file_lyrics != m { return; }
+            st.index.keys().filter(|id| !st.gone.contains(*id)).cloned().collect()
+        };
         for id in ids {
             retag(&id);
         }
@@ -552,7 +661,8 @@ fn to_show(own: Vec<PathBuf>, files: Vec<PathBuf>, root: &Path) -> Option<Shown>
 
 /// The song's file, if it's downloaded and still there.
 pub fn path(video_id: &str) -> Option<PathBuf> {
-    STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
+    let path = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone());
+    path.filter(|p| p.is_file())
 }
 
 /// The file of a downloaded song, or of a music video's song version: what its menu
@@ -613,6 +723,7 @@ pub fn can_play(t: &Track, allow_song: bool, clean: bool) -> bool {
 
 /// The downloaded file playback can use. Disk work.
 pub fn playback_file(id: &str, allow_song: bool, clean: bool) -> Option<PlaybackFile> {
+    wait_ready();
     resolve_playback(id, allow_song, clean, |_, path, _| path.is_file())
 }
 
@@ -624,6 +735,7 @@ pub struct CheckedPlaylist {
 
 /// Check only the files these rows could play, and keep each occurrence in order.
 pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> CheckedPlaylist {
+    wait_ready();
     let since = saves();
     let mut checked = HashMap::new();
     let mut queue = Vec::new();
@@ -696,7 +808,7 @@ fn listed_now(st: &State, videos: &HashSet<&str>, t: &Track) -> bool {
 /// The entry of a song's file, or of a music video's song version, unless it was gone
 /// when last looked.
 fn entry_for<'a>(st: &'a State, t: &Track) -> Option<&'a Entry> {
-    let here = |(id, e): (&String, &'a Entry)| (!st.gone.contains(id)).then_some(e);
+    let here = |(id, e): (&String, &'a Arc<Entry>)| (!st.gone.contains(id)).then_some(e.as_ref());
     st.index.get_key_value(&t.id).and_then(here).or_else(|| match t.music_video {
         true => st.by_video.get(&t.id).into_iter().flatten().filter_map(|id| st.index.get_key_value(id)).find_map(here),
         false => None,
@@ -705,20 +817,22 @@ fn entry_for<'a>(st: &'a State, t: &Track) -> Option<&'a Entry> {
 
 /// The downloaded song version of the music video `video_id`, if its file is still there.
 pub fn song_for(video_id: &str) -> Option<Track> {
+    wait_ready();
     let st = STATE.read().unwrap();
-    st.index
-        .values()
-        .find(|e| e.stands_for(video_id) && e.path.is_file())
-        .and_then(|e| e.song.clone().or_else(|| e.track.clone()))
+    let candidates: Vec<_> = st.by_video.get(video_id)?.iter().filter_map(|id| st.index.get(id).cloned()).collect();
+    drop(st);
+    candidates.into_iter().find(|e| e.path.is_file()).and_then(|e| e.song.clone().or_else(|| e.track.clone()))
 }
 
 /// The file `id` plays from: its own, or its song version's when it's a music video.
 fn file_of(id: &str) -> Option<PathBuf> {
+    wait_ready();
     let st = STATE.read().unwrap();
     // A file that's gone isn't played from (`entry_for`), so it isn't read either.
     // Only the song versions' files are looked at, not every download's.
-    let there = |e: &&Entry| e.path.is_file();
-    st.index.get(id).filter(there).or_else(|| st.index.values().find(|e| e.stands_for(id) && e.path.is_file())).map(|e| e.path.clone())
+    let paths: Vec<_> = st.index.get(id).into_iter().chain(st.by_video.get(id).into_iter().flatten().filter_map(|id| st.index.get(id))).map(|e| e.path.clone()).collect();
+    drop(st);
+    paths.into_iter().find(|p| p.is_file())
 }
 
 /// The cover tagged in `id`'s downloaded file (see `file_of`), for the background's
@@ -733,7 +847,7 @@ pub fn cover(id: &str) -> Option<Vec<u8>> {
 pub fn link_video(song_id: &str, video_id: &str) {
     {
         let mut st = STATE.write().unwrap();
-        let Some(e) = st.index.get_mut(song_id) else { return };
+        let Some(e) = st.index.get_mut(song_id).map(Arc::make_mut) else { return };
         if !add_video(&mut e.stands_for, &mut e.videos, video_id) {
             return;
         }
@@ -742,12 +856,13 @@ pub fn link_video(song_id: &str, video_id: &str) {
         }
         st.relink();
     }
-    write_index();
+    write_index([song_id]);
 }
 
 /// The song's file if it's downloaded and still there; then, given `for_video`, it's
 /// that music video's song version too. Disk work.
 pub fn reuse(song_id: &str, for_video: Option<&str>) -> Option<PathBuf> {
+    wait_ready();
     let path = path(song_id)?;
     if let Some(v) = for_video {
         link_video(song_id, v);
@@ -780,7 +895,7 @@ pub fn all() -> Vec<Track> {
         .into_iter()
         .filter_map(|(id, e)| {
             let Some(meta) = std::fs::metadata(&e.path).ok().filter(|m| m.is_file()) else {
-                missing.push((id, e.path));
+                missing.push((id, e.path.clone()));
                 return None;
             };
             let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
@@ -818,8 +933,8 @@ pub fn saved_since(from: usize) -> (usize, Vec<Track>) {
 
 /// A downloaded song as Library › Downloads lists it: as the song (its file plays for the
 /// music video too).
-fn listed(id: String, e: Entry) -> Track {
-    let mut t = e.track.or(e.song).unwrap_or_else(|| from_tags(&id, &e.path));
+fn listed(id: String, e: Arc<Entry>) -> Track {
+    let mut t = e.track.as_ref().or(e.song.as_ref()).cloned().unwrap_or_else(|| from_tags(&id, &e.path));
     t.id = id;
     (t.music_video, t.video) = (false, false);
     if e.duration_ms > 0 {
@@ -1008,10 +1123,10 @@ pub fn lacks_plays(video_id: &str) -> bool {
 pub fn set_plays(video_id: &str, plays: u64) {
     {
         let mut st = STATE.write().unwrap();
-        let Some(t) = st.index.get_mut(video_id).and_then(|e| e.track.as_mut()) else { return };
+        let Some(t) = st.index.get_mut(video_id).and_then(|e| Arc::make_mut(e).track.as_mut()) else { return };
         t.plays = Some(plays);
     }
-    write_index();
+    write_index([video_id]);
 }
 
 /// A downloaded song's length in seconds, as its file has it.
@@ -1295,14 +1410,16 @@ fn tag_text(set: &LyricsSet, source: Option<Provider>, mode: FileLyrics, shift_m
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// A downloaded song's audio, as a complete stream buffer for playback.
+/// Open only the head of a downloaded song, including when prefetching the next one.
 pub fn open(video_id: &str) -> Option<Arc<Shared>> {
+    wait_ready();
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
-    let data = std::fs::read(&file.path).ok()?;
-    log::info!("{video_id}: playing the downloaded file");
+    let mut data = std::fs::File::open(&file.path).ok()?;
+    let size = data.metadata().ok()?.len();
     let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    let info = crate::quality::StreamInfo::downloaded(ext, &data, file.duration_ms);
-    let shared = Shared::from_bytes(data, file.duration_ms, file.loudness_db);
+    let info = crate::quality::StreamInfo::downloaded(ext, std::io::BufReader::new(&mut data), size, file.duration_ms);
+    let shared = Shared::from_file(data, 0, file.duration_ms, file.loudness_db).ok()?;
+    log::info!("{video_id}: playing the downloaded file");
     shared.set_info(info);
     Some(shared)
 }
@@ -1310,6 +1427,8 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
 /// Returns the file. `stands_for`: the music video `t` is the song version of.
 pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
+    wait_ready();
+    anyhow::ensure!(ready(), "{}", crate::tr!("nav-downloads-unreadable"));
     // One save at a time: two songs of the same name would otherwise both find it free,
     // and two lists of the same name the same folder.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1385,23 +1504,25 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         let song = first.is_some().then(|| t.clone());
         let track = Some(t.clone());
         st.gone.remove(&t.id);
-        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, kept_for });
+        st.index.insert(t.id.clone(), Arc::new(Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, kept_for }));
         st.saved.push(t.id.clone());
         st.relink();
     }
     drop(_writing);
-    write_index();
+    write_index([t.id.as_str()]);
     Ok(path)
 }
 
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
 /// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
 pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    wait_ready();
+    anyhow::ensure!(ready(), "{}", crate::tr!("nav-downloads-unreadable"));
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = delete_held(video_id)?;
     drop(_writing);
     if path.is_some() {
-        write_index();
+        write_index([video_id]);
     }
     Ok(path)
 }
@@ -1449,14 +1570,14 @@ pub fn tag_kept(id: &str, path: &Path, lists: &[String]) {
     }
     let changed = match STATE.write().unwrap().index.get_mut(id) {
         Some(e) if e.path == path && e.kept_for != lists => {
-            e.kept_for = lists.to_vec();
+            Arc::make_mut(e).kept_for = lists.to_vec();
             true
         }
         _ => false,
     };
     drop(_writing);
     if changed {
-        write_index();
+        write_index([id]);
     }
 }
 
@@ -1467,7 +1588,7 @@ pub fn clear_kept(ids: &[String]) {
     let changed = {
         let mut st = STATE.write().unwrap();
         let State { index, by_video, .. } = &mut *st;
-        let mut changed = false;
+        let mut changed = Vec::new();
         for id in ids {
             let songs = by_video.get(id).into_iter().flatten().chain(index.contains_key(id).then_some(id));
             let songs: Vec<String> = songs.cloned().collect();
@@ -1475,17 +1596,15 @@ pub fn clear_kept(ids: &[String]) {
                 if let Some(e) = index.get_mut(&song)
                     && !e.kept_for.is_empty()
                 {
-                    e.kept_for.clear();
-                    changed = true;
+                    Arc::make_mut(e).kept_for.clear();
+                    changed.push(song);
                 }
             }
         }
         changed
     };
     drop(_writing);
-    if changed {
-        write_index();
-    }
+    write_index(changed.iter().map(String::as_str));
 }
 
 /// The playlists kept downloaded are `kept`, and `lists` the songs each lists, read whole.
@@ -1514,9 +1633,7 @@ pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, 
         }
     }
     drop(_writing);
-    if changed {
-        write_index();
-    }
+    write_index(changed.iter().map(String::as_str));
     if !deleted.is_empty() {
         log::info!("deleted {} songs no playlist kept downloaded lists any more", deleted.len());
     }
@@ -1525,26 +1642,28 @@ pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, 
 
 /// `relist`'s look through the index, with `lists` none when not all are there. Returns
 /// the songs no kept playlist wants any more, and whether anything changed.
-fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Option<&[(&str, HashSet<&str>)]>) -> (Vec<String>, bool) {
-    let (mut freed, mut changed) = (Vec::new(), false);
+fn relist_index(index: &mut Index, kept: &[String], lists: Option<&[(&str, HashSet<&str>)]>) -> (Vec<String>, Vec<String>) {
+    let (mut freed, mut changed) = (Vec::new(), Vec::new());
     for (id, e) in index.iter_mut().filter(|(_, e)| !e.kept_for.is_empty()) {
         if e.kept_for.iter().any(|l| !kept.contains(l)) {
-            e.kept_for.clear();
-            changed = true;
+            Arc::make_mut(e).kept_for.clear();
+            changed.push(id.clone());
             continue;
         }
         let Some(lists) = lists else { continue };
+        let mut edited = false;
         for (list, listed) in lists {
             let lists_it = listed.contains(id.as_str()) || e.stands_for.iter().chain(&e.videos).any(|v| listed.contains(v.as_str()));
             let had = e.kept_for.iter().any(|l| l == list);
             if lists_it && !had {
-                e.kept_for.push((*list).to_owned());
-                changed = true;
+                Arc::make_mut(e).kept_for.push((*list).to_owned());
+                edited = true;
             } else if !lists_it && had {
-                e.kept_for.retain(|l| l != list);
-                changed = true;
+                Arc::make_mut(e).kept_for.retain(|l| l != list);
+                edited = true;
             }
         }
+        if edited { changed.push(id.clone()); }
         if e.kept_for.is_empty() {
             freed.push(id.clone());
         }
@@ -1610,8 +1729,8 @@ fn list_dir(dirs: &HashSet<(PathBuf, Option<String>)>, root: &Path, list: &ListF
 }
 
 /// The folders songs are in, each with the list it's for (none: not a list's).
-fn folders(index: &HashMap<String, Entry>) -> HashSet<(PathBuf, Option<String>)> {
-    index.values().filter_map(|e| Some((e.path.parent()?.to_path_buf(), e.list.clone()))).collect()
+fn folders(index: &HashMap<String, impl std::borrow::Borrow<Entry>>) -> HashSet<(PathBuf, Option<String>)> {
+    index.values().map(|e| e.borrow()).filter_map(|e| Some((e.path.parent()?.to_path_buf(), e.list.clone()))).collect()
 }
 
 /// The same folder: on Windows, whatever the case of its letters.
@@ -1904,7 +2023,7 @@ mod tests {
     #[test]
     fn a_kept_song_goes_only_when_none_of_its_kept_playlists_lists_it() {
         let kept_for = |lists: &[&str]| Entry { kept_for: lists.iter().map(|l| (*l).to_owned()).collect(), ..entry(PathBuf::from("x.m4a"), None) };
-        let mut index = HashMap::from([
+        let index = HashMap::from([
             ("shared".to_owned(), kept_for(&["A", "B"])),
             ("only_a".to_owned(), kept_for(&["A"])),
             ("hand".to_owned(), kept_for(&[])),
@@ -1912,14 +2031,15 @@ mod tests {
             ("unkept".to_owned(), kept_for(&["C"])),
             ("joined".to_owned(), kept_for(&["A"])),
         ]);
-        let lists_of = |index: &HashMap<String, Entry>, id: &str| index[id].kept_for.clone();
+        let mut index: Index = index.into_iter().map(|(id, e)| (id, Arc::new(e))).collect();
+        let lists_of = |index: &Index, id: &str| index[id].kept_for.clone();
         let kept = ["A".to_owned(), "B".to_owned()];
         let set = |ids: &[&'static str]| ids.iter().copied().collect::<HashSet<&str>>();
 
         // A lets go of all but the music video whose song version this is; B, loaded too,
         // lists two of them.
         let (freed, changed) = relist_index(&mut index, &kept, Some(&[("A", set(&["video"])), ("B", set(&["shared", "joined"]))]));
-        assert!(changed);
+        assert_eq!(changed.len(), 4);
         assert_eq!(freed, ["only_a"]);
         assert_eq!(lists_of(&index, "shared"), ["B"], "B still lists it");
         assert_eq!(lists_of(&index, "joined"), ["B"], "B lists it too, so it's B's now");
@@ -1931,10 +2051,52 @@ mod tests {
 
         // Not all of them there: nothing's let go, as a song may have moved to the one missing.
         let (freed, changed) = relist_index(&mut index, &kept, None);
-        assert!(freed.is_empty() && !changed);
+        assert!(freed.is_empty() && changed.is_empty());
         // Then neither lists anything: each lets go of its own.
         let (freed, _) = relist_index(&mut index, &kept, Some(&[("A", set(&[])), ("B", set(&[]))]));
         assert_eq!(freed, ["joined", "shared", "song"], "only_a was let go before: it's the listener's or gone by now");
+    }
+
+    #[test]
+    fn only_a_missing_index_starts_empty() {
+        let dir = std::env::temp_dir().join(format!("groova-index-error-{}", std::process::id()));
+        let file = dir.join("downloads.json");
+        let journal = file.with_extension("journal");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(load_index(&file).unwrap().is_empty());
+        // A directory in place of the file also fails on hosts running as root.
+        std::fs::create_dir(&file).unwrap();
+        assert!(load_index(&file).is_err());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"{invalid").unwrap();
+        assert!(load_index(&file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"{invalid");
+        std::fs::write(&file, b"{}").unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        assert!(load_index(&file).is_err());
+        std::fs::remove_dir(&journal).unwrap();
+        std::fs::write(&journal, b"[1,2,3]\n").unwrap();
+        assert!(load_index(&file).is_err());
+        assert_eq!(std::fs::read(&journal).unwrap(), b"[1,2,3]\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_checkpoint_recovers_replacements_and_deletes() {
+        let dir = std::env::temp_dir().join(format!("groova-journal-{}", std::process::id()));
+        let file = dir.join("downloads.json");
+        let e = entry("track.mp3".into(), None);
+        crate::persist::json(&file, &HashMap::from([("delete", &e), ("stay", &e)])).unwrap();
+        let edit = serde_json::to_string(&("add", &e)).unwrap();
+        let journal = format!("\n{edit}\n[\"delete\",null]\n{edit}\n[\"stay\",nu");
+        std::fs::write(file.with_extension("journal"), journal).unwrap();
+        for _ in 0..2 {
+            let recovered = load_index(&file).unwrap();
+            assert!(recovered.contains_key("stay") && recovered.contains_key("add"));
+            assert_eq!(recovered.len(), 2);
+            crate::persist::json(&file, &recovered).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1954,7 +2116,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("groova-downloads-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        init(&dir, &dir.join("music").display().to_string(), false, FileLyrics::Synced, FileFormat::Aac, false);
+        init(&dir, &dir.join("music").display().to_string(), false, FileLyrics::Synced, FileFormat::Aac, false, || {});
+        wait_ready();
         let song = |id: &str, title: &str| Track { id: id.into(), title: title.into(), ..Default::default() };
         let from = saves();
 
@@ -1983,7 +2146,11 @@ mod tests {
         // Not an .m4a, so no cover, and nothing breaks.
         assert_eq!(cover("a"), None);
 
-        // Written to disk with every change, read back whole.
+        // A crash before the checkpoint still recovers the latest links.
+        let recovered = load_index(&dir.join("downloads.json")).unwrap();
+        assert_eq!(recovered["a"].videos, ["vb", "vc", "vd"]);
+        flush();
+        assert!(!dir.join("downloads.journal").exists());
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!(written["a"].videos, ["vb", "vc", "vd"]);
         assert!(written.contains_key("b"));
@@ -2004,6 +2171,7 @@ mod tests {
         assert_eq!((c.parent(), d.parent(), e.parent()), (Some(&*music.join("Mix")), Some(&*music.join("Mix (2)")), Some(&*music.join("Mix"))));
         assert!(has_list_folder("PL1") && has_list_folder("PL2") && !has_list_folder("PL3"));
         assert_eq!((path("a"), path("c")), (Some(a.clone()), Some(c.clone())));
+        flush();
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
@@ -2146,6 +2314,7 @@ mod tests {
         assert!(!b.exists());
         assert_eq!(path("b"), None);
         assert!(!is_listed(&song("b", "Same")));
+        flush();
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert!(!written.contains_key("b") && written.contains_key("a"));
         // Nothing left to delete the second time.
@@ -2180,6 +2349,7 @@ mod tests {
         tag_kept("hand", &k1, &kept(&["PLk"]));
         // Saved again, it's still on disk for the same playlists.
         save(&song("k2", "K2"), b"not mp4", 0, None, None, None, None).unwrap();
+        flush();
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["k2"].kept_for.clone(), written["hand"].kept_for.clone()), (kept(&["PLk"]), Vec::new()));
         // PLj not loaded: nothing goes, though PLk lets go of k1 and k2.
@@ -2203,7 +2373,8 @@ mod tests {
         assert!(relist(&both_kept, &[("PLk".into(), Vec::new()), ("PLj".into(), Vec::new())]).is_empty());
         assert!(both.exists());
         set_cleanup(false);
-
+        flush();
+        assert!(!dir.join("downloads.journal").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

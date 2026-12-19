@@ -442,6 +442,7 @@ impl App {
                 self.loading = false;
             }
             Resp::History(h) => {
+                self.find.invalidate_tracks();
                 self.history = Some(h);
                 self.loading = false;
             }
@@ -1027,6 +1028,7 @@ impl App {
         if self.selection.page == Some(Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
             self.selection.clear();
         }
+        self.find.invalidate_tracks();
         self.uploads = Some(t);
     }
 
@@ -1110,6 +1112,7 @@ impl App {
         let Some(list) = &mut self.downloads else { return };
         let Some(i) = list.iter().position(|t| t.id == id) else { return };
         list.remove(i);
+        self.find.invalidate_tracks();
         if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
             // Its row goes, so the picks below it move up a row with their songs.
             let shift = |r: usize| match r {
@@ -1122,33 +1125,65 @@ impl App {
         }
     }
 
-    /// Library › Downloads read whole: every file looked at (disk work, so on a visit,
-    /// not as each song lands).
+    /// Keep a previous listing usable during a rescan. Never inspect file metadata
+    /// or read legacy tags from the UI thread, even on the first visit.
     pub(super) fn read_downloads(&mut self) {
-        // Counted first: a song saved meanwhile is taken on again next time, not missed.
-        self.downloads_seen = crate::downloads::saves();
-        self.downloads = Some(crate::downloads::all());
+        if self.downloads_read.is_some() { return; }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.downloads_read = Some(rx);
+        let backend = self.backend.clone();
+        std::thread::spawn(move || {
+            crate::downloads::wait_ready();
+            let seen = crate::downloads::saves();
+            let _ = tx.send((seen, crate::downloads::all()));
+            backend.wake();
+        });
+    }
+
+    pub(super) fn poll_downloads(&mut self) {
+        let Some(read) = &self.downloads_read else { return };
+        let (seen, mut tracks) = match read.try_recv() {
+            Ok(result) => result,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                self.downloads_read = None;
+                return;
+            }
+        };
+        self.downloads_read = None;
+        // A delete or a save could have landed while this worker was scanning.
+        crate::downloads::retain_indexed(&mut tracks);
+        self.downloads_seen = seen;
+        let old = self.downloads.take().unwrap_or_default();
+        self.replace_listing(old, tracks, None);
+        self.reload_downloads();
+        if self.page == Page::Library(LibTab::Downloads) { self.loading = false; }
+        crate::perf::mark("downloads_list");
     }
 
     /// Library › Downloads takes on the songs saved since it was read, at the top, from
     /// the index (no look at the other files). New files come first, so the picked rows
     /// move: the same songs stay picked.
     fn reload_downloads(&mut self) {
-        let Some(old) = self.downloads.take() else { return self.read_downloads() };
-        let (seen, mut new) = crate::downloads::saved_since(self.downloads_seen);
+        if self.downloads.is_none() { return self.read_downloads(); }
+        let (seen, new) = crate::downloads::saved_since(self.downloads_seen);
         self.downloads_seen = seen;
-        if new.is_empty() {
-            self.downloads = Some(old);
-            return;
-        }
+        if new.is_empty() { return; }
         let fresh: HashSet<String> = new.iter().map(|t| t.id.clone()).collect();
-        new.extend(old.iter().filter(|t| !fresh.contains(&t.id)).cloned());
-        if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
-            let id = |i: usize| old.get(i).map(|t| t.id.as_str());
-            let at = |id: &str| new.iter().position(|t| t.id == id);
-            let picked: HashSet<&str> = self.selection.rows.iter().filter_map(|&i| id(i)).collect();
-            self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
-            self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
+        let old = self.downloads.take().unwrap();
+        self.replace_listing(old, new, Some(fresh));
+    }
+
+    fn replace_listing(&mut self, old: Vec<Track>, mut new: Vec<Track>, fresh: Option<HashSet<String>>) {
+        self.find.invalidate_tracks();
+        let selecting = self.selection.page == Some(Page::Library(LibTab::Downloads));
+        let id = |i: usize| old.get(i).map(|t| t.id.clone());
+        let picked: HashSet<_> = self.selection.rows.iter().filter(|_| selecting).filter_map(|&i| id(i)).collect();
+        let anchor = self.selection.anchor.and_then(id);
+        if let Some(fresh) = fresh { new.extend(old.into_iter().filter(|t| !fresh.contains(&t.id))); }
+        if selecting {
+            self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(&t.id)).map(|(i, _)| i).collect();
+            self.selection.anchor = anchor.and_then(|a| new.iter().position(|t| t.id == a));
         }
         self.downloads = Some(new);
     }
@@ -1337,6 +1372,7 @@ impl App {
         self.account_avatar = None;
         self.sidebar_cache = None;
         self.library = None;
+        self.find.invalidate_tracks();
         self.history = None;
         self.uploads = None;
         self.scoped.clear();
@@ -1351,6 +1387,10 @@ impl App {
         // The playlists kept downloaded are the last account's (or channel's), maybe its
         // private ones: they aren't loaded for this one. What's downloaded stays.
         self.kept_downloaded.clear();
+        self.kept_sync.clear();
+        self.syncing = None;
+        self.sync_wait = None;
+        self.home_deferred = None;
         for (_, pending) in self.kept_pending.drain() {
             pending.cancel();
         }
