@@ -1974,7 +1974,10 @@ impl Iterator for Bridge {
     type Item = rodio::Sample;
     fn next(&mut self) -> Option<Self::Item> {
         let channel = self.at;
-        self.at = (self.at + 1) % self.frame.len();
+        self.at += 1;
+        if self.at == self.frame.len() {
+            self.at = 0;
+        }
         if channel == 0 {
             for (c, s) in self.frame.iter_mut().enumerate() {
                 *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);

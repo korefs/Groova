@@ -749,8 +749,10 @@ fn to_image(yuv: &impl YUVSource, step: usize, m: &ToRgb, pixels: &mut [egui::Co
         for x in 0..w / 2 {
             let chroma = m.chroma(ur[x], vr[x]);
             let rgb = |l: u8| m.pixel(l as i32, chroma);
-            top[x] = a[x].map(rgb);
-            bottom[x] = b[x].map(rgb);
+            // Keep the four pixels explicit. Array::map here can leave two iterator
+            // calls per block in the innermost loop instead of vectorizing the math.
+            top[x] = [rgb(a[x][0]), rgb(a[x][1])];
+            bottom[x] = [rgb(b[x][0]), rgb(b[x][1])];
         }
     }
 }
@@ -1427,6 +1429,25 @@ mod tests {
                 let _ = pics.image(&yuv, 1, 1);
                 assert_eq!(pics.buffers.len(), 2);
                 assert_eq!(second.pixels, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn full_size_conversion_ignores_padding_in_each_plane() {
+        let (w, h) = (70, 10);
+        let (ys, us, vs) = (96, 48, 40);
+        let plane = |len, k| (0..len).map(|i: usize| (i * k + i / 3) as u8).collect::<Vec<_>>();
+        let (y, u, v) = (plane(ys * h, 37), plane(us * h / 2, 91), plane(vs * h / 2, 19));
+        let frame = openh264::formats::YUVSlices::new((&y, &u, &v), (w, h), (ys, us, vs));
+        for full_range in [false, true] {
+            for bt601 in [false, true] {
+                let m = Colors { full_range, bt601 }.to_rgb();
+                let mut expected = vec![egui::Color32::BLACK; w * h];
+                let mut got = vec![egui::Color32::TRANSPARENT; w * h];
+                scaled_image(&frame, 1, &m, &mut expected);
+                to_image(&frame, 1, &m, &mut got);
+                assert_eq!(got, expected);
             }
         }
     }
