@@ -307,6 +307,7 @@ pub enum Action {
     /// A song's Hide song (true) or Unhide song (false), by its id.
     Hide(String, bool),
     Share(Target),
+    ShareYouTubeMusic(String),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
@@ -1178,8 +1179,7 @@ pub struct App {
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
     done_adds: dialogs::DoneAdds,
     download_confirmations: dialogs::DownloadConfirmations,
-    /// Settings › General › Sharing: copy and share links as youtube.com rather than
-    /// music.youtube.com.
+    /// Settings › General › Sharing: use youtube.com instead of Groova or YouTube Music.
     youtube_links: bool,
     /// Home sections hidden from their ⋮ menu, by their title as shown.
     hidden_home: Vec<String>,

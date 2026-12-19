@@ -1,0 +1,12 @@
+{
+  "name": "groova-music-links",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "assets": { "directory": "./public" },
+  "routes": [
+    { "pattern": "music.groova.cc", "custom_domain": true }
+  ]
+}

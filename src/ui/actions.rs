@@ -367,6 +367,10 @@ impl App {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));
             }
+            Action::ShareYouTubeMusic(id) => {
+                self.share_pending = Some(format!("https://music.youtube.com/watch?v={id}"));
+                self.toast(crate::tr!("status-link-copied"));
+            }
             Action::Pin(id, on) => {
                 self.pinned.retain(|p| *p != id);
                 if on {
@@ -988,6 +992,7 @@ pub(super) fn shareable(target: &Target) -> bool {
 fn share_url(target: &Target, plain: bool) -> String {
     let host = if plain { "www.youtube.com" } else { "music.youtube.com" };
     match target {
+        Target::Song(t) if !plain => format!("https://music.groova.cc/watch?v={}", t.id),
         Target::Song(t) => format!("https://{host}/watch?v={}", t.id),
         Target::Playlist(id) => format!("https://{host}/playlist?list={}", crate::ytm::list_id(id)),
         Target::Album(id) => {
@@ -1337,9 +1342,11 @@ mod share_tests {
     use super::*;
 
     #[test]
-    fn shares_youtube_music_urls() {
-        let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
-        assert_eq!(share_url(&Target::Song(song), false), "https://music.youtube.com/watch?v=abc123");
+    fn shares_songs_via_groova_and_pages_via_youtube_music() {
+        let song = Track { id: "JUra-NLMIjg".into(), ..Default::default() };
+        let url = share_url(&Target::Song(song), false);
+        assert_eq!(url, "https://music.groova.cc/watch?v=JUra-NLMIjg");
+        assert_eq!(crate::link::parse(&url), Some(Link::Song { id: "JUra-NLMIjg".into(), list: None, start: None }));
         assert_eq!(share_url(&Target::Playlist("PL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
         // A podcast show is shared as its playlist.
         assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), false), "https://music.youtube.com/playlist?list=PL123");

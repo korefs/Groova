@@ -76,6 +76,12 @@ From `server/landing/`, run `node --test *.test.mjs` and `npx wrangler@4 dev` lo
 The page selects the newest complete set of Windows x64, macOS Apple Silicon, and macOS Intel ZIPs from [Groova releases](https://github.com/korefs/Groova/releases), including prereleases. It refreshes after five minutes on
 traffic and links back to Releases if GitHub is unavailable on a cold cache.
 
+## Song links
+
+The separate [music Worker](landing/music/wrangler.jsonc) serves `https://music.groova.cc/watch?v=JUra-NLMIjg` without room data or account access. On desktop it tries `groova://watch?v=JUra-NLMIjg` and falls back to YouTube Music after three seconds if the page stays active. Browsers may block the launch or ask for confirmation, so the page also offers both links. Mobile browsers go straight to YouTube Music. Only the video ID and optional start time in seconds (`&t=90`) are forwarded.
+
+Run `node --test server/landing/*.test.mjs` from the repository root. From `server/landing/music/`, use `npx wrangler@4 dev` for local checks and `npx wrangler@4 deploy --dry-run` to verify packaging. Publish this Worker with `npx wrangler@4 deploy` **before** releasing a desktop version that copies Groova links. Neither the relay nor the download page needs redeployment.
+
 ## Develop and test
 
 Install Rust, the `wasm32-unknown-unknown` target, and Node.js. From `server/`, run the unit tests and start a local Worker:

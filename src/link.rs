@@ -1,4 +1,4 @@
-//! Links to YouTube Music and YouTube, pasted into the app.
+//! Groova, YouTube Music and YouTube links, pasted or opened in the app.
 
 use crate::model::Target;
 
@@ -34,20 +34,30 @@ fn parse_one(word: &str) -> Option<Link> {
     if let Some(invite) = crate::deeplink::invite(word) {
         return Some(invite);
     }
-    let rest = match word.split_once("://") {
-        Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,
-        None => word,
-    };
+    let (scheme, rest) = word.split_once("://").unwrap_or(("https", word));
     let rest = rest.split('#').next()?;
     let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
+    let start = param("t").and_then(seconds);
+    if scheme.eq_ignore_ascii_case("groova") {
+        let route = address.strip_suffix('/').unwrap_or(address);
+        if !route.eq_ignore_ascii_case("watch") {
+            return None;
+        }
+    } else if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    if scheme.eq_ignore_ascii_case("groova") || address.eq_ignore_ascii_case("music.groova.cc/watch") {
+        let mut ids = query.split('&').filter_map(|p| p.strip_prefix("v="));
+        let id = ids.next()?;
+        return if ids.next().is_none() { song(id, None, start) } else { None };
+    }
     let (host, path) = address.split_once('/')?;
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").or(host.strip_prefix("m.")).unwrap_or(&host);
     let mut path = path.split('/');
     let (first, second) = (path.next()?, path.next().unwrap_or(""));
-    let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
     let list = param("list").filter(|id| is_id(id));
-    let start = param("t").and_then(seconds);
     match (host, first) {
         ("youtu.be", id) => song(id, list, start),
         ("youtube.com" | "music.youtube.com", "watch") if param("v").is_some() => song(param("v")?, list, start),
@@ -129,6 +139,20 @@ mod tests {
             "listen to this: https://youtu.be/lYBUbBu4W08, it's good",
         ] {
             assert_eq!(parse(url), song_link("lYBUbBu4W08", None), "{url}");
+        }
+    }
+
+    #[test]
+    fn groova_song_links_only_open_the_shared_song() {
+        for base in ["https://music.groova.cc/watch", "music.groova.cc/watch", "groova://watch", "GROOVA://WATCH/"] {
+            let url = format!("{base}?v=JUra-NLMIjg&t=90&list=PLabc");
+            assert_eq!(parse(&url), Some(Link::Song { id: "JUra-NLMIjg".into(), list: None, start: Some(90) }), "{url}");
+            for query in ["", "v=short", "v=JUra-NLMIj/", "v=JUra-NLMIjg&v=aaaaaaaaaaa", "list=PLabc"] {
+                assert_eq!(parse(&format!("{base}?{query}")), None, "{base}?{query}");
+            }
+        }
+        for base in ["groova://watch/extra", "groova://youtube.com/watch", "https://music.groova.cc.evil/watch", "https://music.groova.cc/playlist", "ftp://music.groova.cc/watch"] {
+            assert_eq!(parse(&format!("{base}?v=JUra-NLMIjg")), None, "{base}");
         }
     }
 

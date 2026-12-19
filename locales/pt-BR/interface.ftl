@@ -67,6 +67,7 @@ ui-remove = Remover
 ui-cancel = Cancelar
 ui-close = Fechar
 ui-copy-link = Copiar link
+ui-copy-youtube-music-link = Copiar link do YouTube Music
 ui-create = Criar
 ui-collaborate = Colaborar
 ui-song-info = Informações da música

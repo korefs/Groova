@@ -442,7 +442,7 @@ settings-song-info-country-desc = The country charts and recommendations are for
 
 settings-sharing = Sharing
 settings-youtube-links = Copy as YouTube links
-settings-youtube-links-desc = Copied and shared links point at youtube.com instead of music.youtube.com.
+settings-youtube-links-desc = Use youtube.com instead of Groova for songs and YouTube Music for other links.
 settings-hidden-home = Hidden on Home
 settings-hidden-home-none = Nothing is hidden. To hide a section on Home, use the ⋮ next to its title.
 settings-hidden-home-show = Show
