@@ -151,6 +151,22 @@ impl super::Mini {
     }
 
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
+        // A pill saved with the previous, narrower window needs the same
+        // anchor on its own monitor. Adjust once before showing, never on hover.
+        if self.cloaked && self.showing() && super::pill_now()
+            && let Some(old) = self.place
+            && old.w < super::PILL_WINDOW.x - 1.0
+            && let Some(outer) = ctx.input(|i| i.viewport().outer_rect)
+            && (outer.left() * ctx.pixels_per_point() - old.x).abs() < 2.0
+        {
+            let old_w = old.w * old.scale * old.zoom / ctx.pixels_per_point();
+            let align = work_area(ctx, frame).map_or(1.0, |area| {
+                let origins = corner_origins(area, vec2(old_w, outer.height()), super::MARGIN / ctx.zoom_factor());
+                egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
+            });
+            let delta = (old_w - super::PILL_WINDOW.x) * align;
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(outer.min + vec2(delta, 0.0)));
+        }
         // For the strip's Up next list, which keeps above the taskbar.
         self.work_area = (self.showing() && !super::pill_now() && !super::video_active()).then(|| work_area(ctx, frame)).flatten();
         if !self.showing() || super::moving() {
