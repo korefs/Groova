@@ -36,7 +36,9 @@ pub(in crate::ui) fn show(app: &mut App, ui: &mut Ui, width: f32) {
     let id = ui.scope_id().with("mini-jam");
     let open = widgets::named(ui.interact(body, id, Sense::click()), &name)
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_ui(|ui| details(app, ui, &name));
+        .on_hover_ui(|ui| {
+            egui::Frame::new().inner_margin(8).show(ui, |ui| details(app, ui, &name));
+        });
     let hide = crate::tr!("jam-mini-hide");
     let close = widgets::named(ui.interact(x, id.with("hide"), Sense::click()), hide)
         .on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hide);
