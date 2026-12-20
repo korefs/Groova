@@ -606,7 +606,12 @@ impl Queue {
         if self.entries.is_empty() {
             return;
         }
-        self.unshuffled = Some(self.entries.iter().map(|e| e.track.id.clone()).collect());
+        // A preserved request isn't a row of the playlist, even if they have
+        // the same ID. Keep the pending block beside the current song.
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let end = self.after_carried(from);
+        let requests: Vec<_> = self.entries.drain(from..end).collect();
+        self.unshuffled = Some(self.entries.iter().filter(|e| !e.carried).map(|e| e.track.id.clone()).collect());
         self.mixed.clear();
         let cur = self.index.filter(|&i| i < self.entries.len());
         if let Some(c) = cur {
@@ -622,6 +627,11 @@ impl Queue {
             history.append(&mut self.entries);
             history.append(&mut upcoming);
             self.entries = history;
+        }
+        if !requests.is_empty() {
+            let at = next;
+            next += requests.len();
+            self.entries.splice(at..at, requests);
         }
         let (done, rest) = self.entries.split_at_mut(next);
         super::shuffle(rest, done, |e| &e.track);
@@ -639,7 +649,9 @@ impl Queue {
         for (i, id) in order.iter().enumerate() {
             places.entry(id).or_default().push_back(i);
         }
-        let place: Vec<Option<usize>> = self.entries.iter().map(|e| places.get_mut(e.track.id.as_str()).and_then(|p| p.pop_front())).collect();
+        let place: Vec<Option<usize>> = self.entries.iter().map(|e| {
+            if e.carried { None } else { places.get_mut(e.track.id.as_str()).and_then(|p| p.pop_front()) }
+        }).collect();
         // Where the song playing goes: its place, or (one that joined) after the nearest
         // song before it that has one.
         let at = match cur {
@@ -1251,6 +1263,33 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<&str> {
         q.entries.iter().map(|e| e.track.id.as_str()).collect()
+    }
+
+    #[test]
+    fn carried_duplicates_never_take_a_playlist_slot_when_shuffle_changes() {
+        for already_shuffled in [true, false] {
+            let mut q = queue(&["old"], 0, Repeat::Off);
+            if already_shuffled {
+                q.toggle_shuffle();
+            }
+            q.enqueue(Entry::manual(track("X")));
+            q.play_next(Entry::manual(track("X")));
+            q.insert_at(2, Entry::manual(track("D")));
+            let requests = q.manual_to_come(true, false);
+            q.replace_keeping_shuffle(vec![track("X"), track("P")], 1, None);
+            q.add_many(requests, true);
+            if !already_shuffled {
+                q.toggle_shuffle();
+            }
+            assert_eq!(ids(&q), ["P", "X", "D", "X", "X"]);
+            q.toggle_shuffle();
+            assert_eq!(q.index, Some(1));
+            assert_eq!(ids(&q), ["X", "P", "X", "D", "X"]);
+            let requests = q.manual_to_come(true, false);
+            q.replace_keeping_shuffle(vec![track("new"), track("end")], 0, None);
+            q.add_many(requests, true);
+            assert_eq!(ids(&q), ["new", "X", "D", "X", "end"]);
+        }
     }
 
     #[test]
