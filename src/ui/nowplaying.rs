@@ -364,9 +364,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
-    if switch {
-        song_video_switch(app, ui, header);
-    }
+    let switch_rect = switch.then(|| song_video_switch_at(app, ui, header).0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
@@ -374,12 +372,27 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // With the app's own title bar these go in the notches. While now playing closes the
     // notch is the page's again (the account button): they don't come back to the header
     // meanwhile.
-    if super::titlebar::notch_shown(ui.ctx()) {
-        if app.np_open {
-            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode);
-        }
-        return;
+    let actions = if super::titlebar::notch_shown(ui.ctx()) {
+        if app.np_open { notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, switch_rect) } else { Rect::NOTHING }
+    } else {
+        classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, switch_rect)
+    };
+    if switch_rect.is_some_and(|r| !actions.intersects(r)) {
+        song_video_switch(app, ui, header);
     }
+}
+
+// With a switch present, only the menu opens the row. Its visible buttons remain
+// reachable until the pointer leaves, even when they take the switch's place.
+fn actions_hovered(pointer: Option<egui::Pos2>, near: Rect, menu: Rect, visible: Rect, switch: Option<Rect>) -> bool {
+    pointer.is_some_and(|p| match switch {
+        None => near.contains(p),
+        Some(r) => visible.contains(p) || (menu.contains(p) && !r.contains(p)),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch: Option<Rect>) -> Rect {
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // macOS: past the traffic lights, which stay over now playing.
@@ -396,35 +409,38 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
-        options_menu(app, ui, &heard, lyrics_menu, false);
+        let open = options_menu(app, ui, heard, lyrics_menu, false);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
         let id = egui::Id::unique("np-header-extras-state");
-        let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
+        let (full_w, focused, visible) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect)>(id)).unwrap_or((220.0, false, Rect::NOTHING));
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
+        let menu = Rect::from_min_max(pos2(ui.cursor().right(), header.top()), pos2(menu_right, header.bottom()));
+        let hovered = actions_hovered(ui.input(|i| i.pointer.hover_pos()), near, menu, visible, switch);
+        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused || (open && switch.is_some()), 0.2);
         if t <= 0.0 {
-            ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
-            return;
+            ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, Rect::NOTHING)));
+            return Rect::NOTHING;
         }
         ui.add_space(8.0);
+        let visible = Rect::from_min_max(pos2(ui.cursor().right() - full_w * t, header.top()), menu.max);
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
-        ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
-    });
+        ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused, visible)));
+        visible
+    }).inner
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
 /// ⋯ menu in the window buttons', and Lyrics, Up next and full screen sliding out beside
 /// it when the pointer comes near.
-fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool) {
+fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch: Option<Rect>) -> Rect {
     use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
     // Now playing's first pass only measures it and draws nothing: the notch would show
     // room for buttons that aren't there.
     if ui.is_sizing_pass() {
-        return;
+        return Rect::NOTHING;
     }
     if let Some(mut n) = notch_ui(ui, Side::Start, NOTCH_BUTTON.x)
         && notch_button(&mut n, icon::CHEVRON_DOWN, 16.0, crate::tr!("ui-close-now-playing"), false).clicked()
@@ -435,7 +451,9 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // they were last frame.
     let state_id = egui::Id::unique("np-notch-extras");
     let (full_w, focused, near, menu_open, shown) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool, f32)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false, 0.0));
-    let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
+    let hit = state_id.with("hit");
+    let (menu, visible) = ui.ctx().data(|d| d.get_temp::<(Rect, Rect)>(hit)).unwrap_or((Rect::NOTHING, Rect::NOTHING));
+    let hovered = actions_hovered(ui.input(|i| i.pointer.hover_pos()), near, menu, visible, switch);
     let want = hovered || focused || menu_open;
     // The notch makes room first and they fade in once it has; going, they fade out
     // first and then it closes up. Nothing shows half cut off by its edge.
@@ -444,7 +462,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // The ⋯ button, a gap, and as much room as the notch has made for them.
     const GAP: f32 = 6.0;
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
-    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
+    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return Rect::NOTHING };
     let slot = n.max_rect();
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
@@ -457,7 +475,13 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     } else {
         (full_w, false)
     };
-    ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
+    let menu = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x, slot.top()), slot.max);
+    let visible = if t > 0.0 { slot } else { Rect::NOTHING };
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(state_id, (full_w, focused, near, open, shown));
+        d.insert_temp(hit, (menu, visible));
+    });
+    visible
 }
 
 /// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
@@ -2883,5 +2907,26 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+}
+
+#[test]
+fn the_switch_does_not_open_actions_but_the_menu_and_visible_buttons_do() {
+    for zoom in [1.0, 1.5, 2.0] {
+        for height in [32.0, 56.0] {
+            let width = 1520.0 / zoom;
+            let row = |a, b| Rect::from_min_max(pos2(a, 0.0), pos2(b, height));
+            let switch = row(width / 2.0 - 85.0, width / 2.0 + 85.0);
+            let menu = row(width - 180.0, width - 146.0);
+            let near = row(menu.left() - 380.0, menu.right());
+            let actions = row(menu.left() - 340.0, menu.right());
+            let hover = |p, visible| actions_hovered(Some(p), near, menu, visible, Some(switch));
+            assert!(!hover(switch.center(), Rect::NOTHING));
+            assert!(hover(menu.center(), Rect::NOTHING));
+            assert!(hover(actions.center(), actions));
+            assert!(!hover(pos2(menu.left() - 10.0, 10.0), Rect::NOTHING));
+            assert!(actions_hovered(Some(near.center()), near, menu, Rect::NOTHING, None));
+            assert_eq!(actions.intersects(switch), zoom > 1.0);
+        }
     }
 }
