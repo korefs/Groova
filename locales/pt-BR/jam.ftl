@@ -112,7 +112,6 @@ jam-mini-show = Mostrar mini Jam
 
 jam-profile = Meu perfil na Jam
 jam-profile-desc = Seu apelido e status ficam visíveis para todos na sala.
-jam-profile-legacy = Este servidor só compartilha o apelido. Escolha antes de entrar.
 jam-status = Status
 jam-status-hint = Qual é a vibe de hoje?
 jam-status-beat = No ritmo
