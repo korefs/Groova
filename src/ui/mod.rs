@@ -923,6 +923,7 @@ pub struct App {
     /// Bright album art is darkened behind now playing and the pages, for the text over it.
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
+    always_show_scrollbars: bool,
     smooth_scroll: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
@@ -1689,6 +1690,7 @@ impl App {
             spectrum_running: false,
             spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            always_show_scrollbars: get("always_show_scrollbars").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2857,12 +2859,15 @@ impl eframe::App for App {
             self.chrome_applied = Some(String::new());
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        let chrome = format!("{}|{}|{}", self.always_show_scrollbars, look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
             theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
+            if self.always_show_scrollbars {
+                ctx.global_style_mut(|s| theme::show_scrollbars(&mut s.spacing.scroll));
+            }
             self.chrome_applied = Some(chrome);
         }
         let accent = self.accent_color();
@@ -3504,6 +3509,7 @@ impl App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("always_show_scrollbars", b(self.always_show_scrollbars));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
