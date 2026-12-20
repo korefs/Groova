@@ -183,7 +183,7 @@ impl App {
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
                 self.jam.record(ActivityKind::Next, &t.title);
-                let entry = super::jam::host_entry(self, t, true);
+                let entry = self.requested_entry(t, true);
                 let start = self.queue.play_next(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
@@ -195,7 +195,7 @@ impl App {
             }
             Action::Enqueue(t) => {
                 self.jam.record(ActivityKind::Add, &t.title);
-                let entry = super::jam::host_entry(self, t, false);
+                let entry = self.requested_entry(t, false);
                 let start = self.queue.enqueue(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
@@ -251,7 +251,7 @@ impl App {
                 self.jam.record(ActivityKind::Add, &track.title);
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let entry = super::jam::host_entry(self, track, false);
+                let entry = self.requested_entry(track, false);
                 self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
@@ -696,6 +696,10 @@ impl App {
         length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
     }
 
+    fn requested_entry(&mut self, track: Track, next: bool) -> super::queue::Entry {
+        if self.jam.active() { jam::host_entry(self, track, next) } else { super::queue::Entry::manual(track) }
+    }
+
     /// An album's or playlist's songs after the current one (`next`), in their order, or at
     /// the end of the queue. Nothing playing, they start.
     pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
@@ -706,7 +710,7 @@ impl App {
         }
         self.jam.record(ActivityKind::Edit, "");
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
-        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| self.requested_entry(t, next && i == 0)).collect();
         let start = self.queue.add_many(entries, next);
         jam::reorder(self);
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });

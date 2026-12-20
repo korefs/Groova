@@ -772,6 +772,7 @@ pub struct App {
     skip_streak: u32,
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
+    keep_queued: bool,
     autoplay: bool,
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
@@ -1542,6 +1543,7 @@ impl App {
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
+            keep_queued: get("keep_queued").is_some_and(|v| v == "1"),
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
@@ -3372,6 +3374,7 @@ impl App {
         };
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
+        storage.set_string("keep_queued", b(self.keep_queued));
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));

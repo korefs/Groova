@@ -306,6 +306,10 @@ impl App {
         self.backend.request(Req::Art { key, url });
     }
 
+    fn requests_before_list(&self) -> Vec<Entry> {
+        if self.jam.active() { super::jam::to_come(self) } else { self.queue.manual_to_come(self.keep_queued, false) }
+    }
+
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize) {
         self.play_list_filling(tracks, start, None);
     }
@@ -315,7 +319,7 @@ impl App {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
-        let queued = super::jam::to_come(self);
+        let queued = self.requests_before_list();
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
@@ -333,7 +337,7 @@ impl App {
 
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub(super) fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
-        let queued = super::jam::to_come(self);
+        let queued = self.requests_before_list();
         let played = self.queue.replace(tracks, start, None);
         if played {
             super::jam::requeue(self, queued);
@@ -343,7 +347,11 @@ impl App {
 
     /// Just `t`, for its radio to follow: the radio's order is its own, so shuffle goes off.
     pub(super) fn play_for_radio(&mut self, t: Track) {
+        let queued = self.queue.manual_to_come(self.keep_queued, self.jam.active());
         let played = self.queue.replace(vec![t], 0, None);
+        if played && !queued.is_empty() {
+            self.queue.add_many(queued, true);
+        }
         self.start_queue(played, Start::Usual);
     }
 
@@ -357,7 +365,11 @@ impl App {
         // was to come, as YouTube Music's Start radio does. Clicking its card (which
         // starts a song's radio) does the same rather than starting it over.
         let seed = if self.playing_song().is(&t.id) {
+            let queued = self.queue.manual_to_come(self.keep_queued, self.jam.active());
             let Some(cur) = self.queue.keep_current() else { return };
+            if !queued.is_empty() {
+                self.queue.add_many(queued, true);
+            }
             super::jam::queue_replaced(self);
             self.queue_source = None;
             self.queue_list = None;
@@ -387,7 +399,7 @@ impl App {
     pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
-        let queued = super::jam::to_come(self);
+        let queued = self.requests_before_list();
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
             super::jam::requeue(self, queued);

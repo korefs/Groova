@@ -59,6 +59,8 @@ settings-switching = Switching…
 
 ## Playback
 
+settings-keep-queued = Keep queued songs when starting something else
+settings-keep-queued-desc = Play the songs you added manually after your new pick, in queue order. Does not affect Jams.
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
 settings-pick-up-queue = Pick up the queue from other devices
