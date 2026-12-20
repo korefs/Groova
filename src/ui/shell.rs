@@ -2443,7 +2443,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
-        let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
+        let song_area = song_menu_rect(art, x + w + song_tail, below.then_some(bar_hit));
         let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
         // Between the art, the title and the artists, a click is on the bar's empty space.
         if song_menu.clicked() {
@@ -2974,6 +2974,17 @@ fn bar_right_buttons(fold: usize) -> f32 {
     (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
 }
 
+fn song_menu_rect(art: Rect, right: f32, seek_below: Option<Rect>) -> Rect {
+    let mut area = Rect::from_min_max(art.left_top(), pos2(right, art.bottom()));
+    // On narrow bars the empty space after the song can steal the start of the seek line.
+    if let Some(seek) = seek_below
+        && area.intersects(seek)
+    {
+        area.max.y = seek.top() - 1.0;
+    }
+    area
+}
+
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
 /// `size`, as the theme spreads (`look[0]`) and scales (`look[1]`) them.
 fn transport_button(center: egui::Pos2, dx: f32, size: f32, look: [f32; 2]) -> Rect {
@@ -3499,6 +3510,22 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
+
+    #[test]
+    fn jade_song_menu_leaves_the_start_of_the_seek_line_free() {
+        use egui::{Rect, pos2, vec2};
+        let art = Rect::from_min_size(pos2(16.0, 16.0), vec2(56.0, 56.0));
+        let fraction = crate::preset::get("spotify").chrome.progress_width_frac.unwrap();
+        for (width, right) in [(900.0, 330.0), (1200.0, 440.0), (1920.0, 620.0)] {
+            let seek = Rect::from_center_size(pos2(width / 2.0, 68.0), vec2(width * fraction, 14.0));
+            let menu = super::song_menu_rect(art, right, Some(seek));
+            assert!(!menu.intersects(seek), "{width}");
+            assert!(menu.contains(pos2(right, art.center().y)));
+            if right < seek.left() {
+                assert_eq!(menu, super::song_menu_rect(art, right, None));
+            }
+        }
+    }
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
