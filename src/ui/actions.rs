@@ -14,7 +14,25 @@ use super::undo::Undo;
 use crate::jam::ActivityKind;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
+/// Home cards can omit the length. Only borrow seconds for the exact same recording.
+fn with_local_duration<'a>(mut track: Track, known: impl Iterator<Item = &'a Track>, downloaded: impl FnOnce(&str) -> Option<u32>) -> Track {
+    if track.duration.is_none() && !track.id.is_empty() {
+        track.duration = downloaded(&track.id).filter(|&s| s > 0).or_else(|| {
+            known.filter(|t| t.id == track.id).find_map(|t| t.duration.filter(|&s| s > 0))
+        });
+    }
+    track
+}
+
 impl App {
+    fn queued_track(&self, track: Track) -> Track {
+        if self.jam.active() {
+            return track;
+        }
+        let known = self.queue.entries.iter().map(|e| &e.track).chain(self.lists.open_tracks());
+        with_local_duration(track, known, crate::downloads::duration)
+    }
+
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
     }
@@ -182,6 +200,7 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
+                let t = self.queued_track(t);
                 self.jam.record(ActivityKind::Next, &t.title);
                 let entry = super::jam::host_entry(self, t, true);
                 let start = self.queue.play_next(entry);
@@ -194,6 +213,7 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
+                let t = self.queued_track(t);
                 self.jam.record(ActivityKind::Add, &t.title);
                 let entry = super::jam::host_entry(self, t, false);
                 let start = self.queue.enqueue(entry);
@@ -248,6 +268,7 @@ impl App {
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                let track = self.queued_track(track);
                 self.jam.record(ActivityKind::Add, &track.title);
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
@@ -1415,5 +1436,40 @@ mod transfer_pick_tests {
         assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);
         assert_eq!(picked_track(&Action::Open(Target::Song(t))), None);
         assert_eq!(picked_track(&Action::Go(Page::Transfer)), None);
+    }
+}
+
+#[cfg(test)]
+mod local_duration_tests {
+    use super::{Track, with_local_duration};
+    use crate::ui::queue::{Queue, Repeat};
+
+    fn song(id: &str, duration: Option<u32>) -> Track {
+        Track { id: id.into(), title: "Same title".into(), duration, ..Default::default() }
+    }
+
+    #[test]
+    fn cards_use_only_positive_lengths_for_the_same_id() {
+        let open = [song("other", Some(88)), song("a", None), song("a", Some(125))];
+        let fill = |t| with_local_duration(t, open.iter(), |id| (id == "download").then_some(145));
+        assert_eq!(fill(song("a", None)).duration, Some(125));
+        assert_eq!(fill(song("download", None)).duration, Some(145));
+        assert_eq!(fill(song("unknown", None)).duration, None);
+        assert_eq!(with_local_duration(song("a", Some(43)), open.iter(), |_| panic!()).duration, Some(43));
+        assert_eq!(with_local_duration(song("", None), open.iter(), |_| panic!()).duration, None);
+        assert_eq!(with_local_duration(song("a", None), open.iter(), |_| Some(0)).duration, Some(125));
+    }
+
+    #[test]
+    fn duplicates_keep_their_turns_and_fill_only_the_new_card() {
+        let mut q = Queue::new(Repeat::Off);
+        q.enqueue(song("a", None));
+        q.enqueue(song("b", Some(90)));
+        q.enqueue(song("a", Some(130)));
+        let card = |q: &Queue| with_local_duration(song("a", None), q.entries.iter().map(|e| &e.track), |_| None);
+        q.play_next(card(&q));
+        q.enqueue(card(&q));
+        let lengths: Vec<_> = q.entries.iter().map(|e| e.track.duration).collect();
+        assert_eq!(lengths, [None, Some(130), Some(90), Some(130), Some(130)]);
     }
 }
