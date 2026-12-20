@@ -1651,7 +1651,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let resp = match app.link_preview.as_ref().filter(|(l, _)| *l == link).map(|(_, song)| song.as_ref()) {
         Some(Ok(t)) if !(app.hide_explicit && t.explicit) => {
             let c = Card { title: t.title.clone(), subtitle: String::new(), thumbs: t.thumbs.clone(), target: Target::Song(t.clone()), round: false, links: Vec::new(), album: None };
-            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true)
+            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true, true)
         }
         // Not looked up yet, or nothing to show for it.
         preview => {
@@ -1689,15 +1689,19 @@ fn pick(resp: &egui::Response) -> bool {
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
-fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> egui::Response {
+fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool, show_cover: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || lit, 0.1);
     ui.painter().rect_filled(r, item_radius, theme::glass(0.08 * h));
-    let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
-    let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
-    paint_cover(ui, art, &c.thumbs, radius, 1.0);
-    let x = art.right() + 12.0;
+    let x = if show_cover {
+        let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
+        let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
+        paint_cover(ui, art, &c.thumbs, radius, 1.0);
+        art.right() + 12.0
+    } else {
+        r.left() + 10.0
+    };
     let width = r.right() - x - 12.0;
     if let Target::Song(t) = &c.target {
         super::hook_preview::row(&resp, t, false);
@@ -1706,6 +1710,30 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
     resp
+}
+
+/// Keep the queue button outside the row that plays on press. A click on the
+/// button commits once on release, even if the pointer was held down.
+fn suggested_hit(ui: &mut Ui, item_radius: f32, c: &Card, lit: bool, in_jam: bool, actions: &mut Vec<Action>) -> egui::Response {
+    let line = hit_line(c);
+    let (true, Target::Song(track)) = (in_jam, &c.target) else {
+        return hit_row(ui, item_radius, c, &line, lit, true);
+    };
+    let size = vec2(ui.available_width(), 56.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(6.0);
+        let label = crate::tr!("ui-add-queue");
+        let button = if ui.available_width() >= widgets::pill_width(ui, label, None) + 200.0 {
+            widgets::pill(ui, label, None, false)
+        } else {
+            icon_button(ui, icon::LIST_PLUS, 18.0, label, false)
+        };
+        if button.clicked() {
+            actions.push(Action::Enqueue(track.clone()));
+        }
+        // Keep room for the title when the Jam shortcut also narrows the search box.
+        hit_row(ui, item_radius, c, &line, lit, ui.available_width() >= 160.0)
+    }).inner
 }
 
 /// Under the search terms, the songs, videos, artists and albums the typed words most
@@ -1726,7 +1754,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     // Whether a pick from a row's menu opens a page or a dialog.
     let mut acted = None;
     for (j, c) in hits.into_iter().enumerate() {
-        let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
+        let resp = suggested_hit(ui, item_radius, &c, app.suggest_sel == Some(first + j), app.jam.active(), &mut app.actions);
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
@@ -3653,6 +3681,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_in_a_jam_can_a_search_hit_be_queued_without_picking_it() {
+        use super::{Action, Card, Target, pick, suggested_hit};
+        use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+        let track = crate::model::Track { id: "song".into(), title: "Song".into(), ..Default::default() };
+        let card = Card { title: track.title.clone(), subtitle: "Artist".into(), thumbs: vec![], target: Target::Song(track.clone()), round: false, links: vec![], album: None };
+        // Both the labeled button and its compact icon.
+        for (width, in_jam) in [(460.0, true), (180.0, true), (460.0, false), (180.0, false)] {
+            let ctx = egui::Context::default();
+            let frame = |events| {
+                let mut actions = Vec::new();
+                let mut picked = false;
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 100.0));
+                ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                    let row = suggested_hit(ui, 6.0, &card, true, in_jam, &mut actions);
+                    picked = pick(&row);
+                }).textures_delta.clear();
+                (picked, actions)
+            };
+            let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let add = pos2(width - 24.0, 28.0);
+            frame(vec![Event::PointerMoved(add)]);
+            if !in_jam {
+                let (picked, actions) = frame(vec![press(add, true)]);
+                assert!(picked && actions.is_empty());
+                continue;
+            }
+            for events in [vec![press(add, true)], vec![], vec![]] {
+                let (picked, actions) = frame(events);
+                assert!(!picked && actions.is_empty());
+            }
+            let (picked, actions) = frame(vec![press(add, false)]);
+            assert!(!picked);
+            assert!(matches!(&actions[..], [Action::Enqueue(t)] if t == &track));
+
+            let body = pos2(40.0, 28.0);
+            let (picked, actions) = frame(vec![Event::PointerMoved(body), press(body, true)]);
+            assert!(picked && actions.is_empty());
         }
     }
 
