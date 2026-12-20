@@ -121,6 +121,8 @@ settings-ratings-hold-to-remove = Hold to remove like
 
 settings-sound = Sound
 settings-volume-normalization = Volume normalization
+settings-hide-disconnected-hdmi = Hide disconnected HDMI outputs
+settings-hide-disconnected-hdmi-desc = Hide HDMI outputs only when all displays on their sound card are disconnected. The selected output stays visible.
 settings-logarithmic-volume = Logarithmic volume
 settings-logarithmic-volume-desc = Space the volume slider out the way ears hear loudness, so quiet levels aren't squeezed into its first few pixels.
 settings-volume-step = Volume step
