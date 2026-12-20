@@ -128,4 +128,3 @@ ui-audio-origin-downloaded = Descărcată (.{ $ext })
 ui-audio-origin-podcast = Podcast
 ui-audio-origin-cached = Flux audio salvat pe disc
 ui-audio-origin-cached-premium = Flux Premium salvat pe disc
-ui-audio-more = Dă clic pentru detalii despre piesă

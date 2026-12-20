@@ -105,7 +105,6 @@ ui-audio-origin-downloaded = ダウンロード済み（.{ $ext }）
 ui-audio-origin-podcast = ポッドキャスト
 ui-audio-origin-cached = ストリーミング（キャッシュ済み）
 ui-audio-origin-cached-premium = Premium のストリーミング（キャッシュ済み）
-ui-audio-more = クリックして曲の情報を表示
 ui-duration-seconds = { $seconds } 秒
 ui-duration-minutes = { $minutes } 分
 ui-duration-minutes-seconds = { $minutes } 分 { $seconds } 秒
