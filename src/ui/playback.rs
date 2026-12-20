@@ -661,6 +661,53 @@ impl App {
         (self.video_on() || self.playing_as().is_some()).then_some(t)
     }
 
+    pub(super) fn sync_session_video(&mut self) {
+        if !self.session_video {
+            return;
+        }
+        if !self.remember_video || !self.show_video || self.jam.active() {
+            self.session_video = false;
+            return;
+        }
+        if let Some((id, Some(player))) = &self.video
+            && self.playing_id() == Some(id.as_str()) && player.failed()
+        {
+            self.restore_session_audio();
+            return;
+        }
+        // Only use a match already obtained for the visible switch. No prefetch,
+        // lookup on hidden pages, or substitution while staging the next song.
+        if self.np_open && !self.window_hidden && self.playing() && !self.buffering && !self.ended
+            && self.look().now_playing.show_video_switch
+            && let Some(track) = self.current()
+            && let Some(Some(found)) = self.music_videos.get(&track.id)
+            && session_match(track, &found.video, self.video_choice(), self.hide_explicit)
+        {
+            self.play_music_video();
+        }
+    }
+
+    /// The listed audio is still the fallback. Its per-play Song choice prevents
+    /// retrying a broken video every frame, without disarming the next song.
+    pub(super) fn restore_session_audio(&mut self) -> bool {
+        if !self.session_video || !self.remember_video || self.jam.active() {
+            return false;
+        }
+        // A listed video already has its own audio. Keep it running.
+        if self.current().is_some_and(Track::has_video) && self.playing_as().is_none() {
+            self.choose_video(false);
+            return false;
+        }
+        if self.video_choice() == Some(true)
+            && self.current().is_some_and(|t| !t.has_video())
+            && self.playing_as().is_some_and(Track::has_video)
+        {
+            self.play_listed_upload();
+            return true;
+        }
+        false
+    }
+
     /// What the Song/Video switch shows picked: on a song, whether its music video plays
     /// in its place; on a video, this play's Video choice (or the setting).
     pub(super) fn video_picked(&self) -> bool {
@@ -1513,6 +1560,27 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 fn should_park(finished: u64, current: u64, guest: bool, buffering: bool) -> bool {
     finished == current && !guest && !buffering
+}
+
+
+fn session_match(song: &Track, video: &Track, choice: Option<bool>, hide_explicit: bool) -> bool {
+    choice.is_none() && !song.has_video() && video.has_video() && !video.id.is_empty()
+        && video.id != song.id && !(hide_explicit && video.explicit)
+}
+
+#[test]
+fn remembered_video_respects_manual_audio_and_missing_or_filtered_matches() {
+    let song = Track { id: "song".into(), ..Default::default() };
+    let mut video = Track { id: "video".into(), video: true, ..Default::default() };
+    assert!(session_match(&song, &video, None, true));
+    assert!(!session_match(&song, &video, Some(false), false));
+    assert!(!session_match(&song, &video, Some(true), false));
+    assert!(!session_match(&video, &video, None, false));
+    video.explicit = true;
+    assert!(!session_match(&song, &video, None, true));
+    assert!(session_match(&song, &video, None, false));
+    video.id.clear();
+    assert!(!session_match(&song, &video, None, false));
 }
 
 #[cfg(test)]

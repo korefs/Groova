@@ -797,6 +797,7 @@ pub struct App {
     reveal_backup_setting: bool,
     backup_setting_highlight_until: f64,
     /// Play an official music video as its song version when one is found.
+    remember_video: bool,
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
@@ -847,6 +848,8 @@ pub struct App {
     /// The Song/Video switch's choice for the current play, apart from the "Show music
     /// videos" setting. A new play starts from the setting again.
     video_choice: Option<VideoChoice>,
+    /// Opt-in, armed by a Video click. Never restored with the queue.
+    session_video: bool,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -1558,6 +1561,7 @@ impl App {
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
             backup_setting_highlight_until: 0.0,
+            remember_video: get("remember_video").is_some_and(|v| v == "1"),
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_none_or(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
@@ -1583,6 +1587,7 @@ impl App {
             playing_as: None,
             song_lookup: None,
             video_choice: None,
+            session_video: false,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -2633,6 +2638,7 @@ impl eframe::App for App {
             self.resume_on_open();
         }
         jam::tick(self);
+        self.sync_session_video();
         self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
@@ -3399,6 +3405,7 @@ impl App {
         storage.set_string("audio_cache", b(self.audio_cache));
         storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
+        storage.set_string("remember_video", b(self.remember_video));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
         storage.set_string("video_quality", self.video_quality.to_string());

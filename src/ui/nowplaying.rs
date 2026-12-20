@@ -1577,7 +1577,10 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     } else {
         (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
     };
-    if (song && picked) || (video && !picked) {
+    if app.remember_video && app.show_video && ((song && !picked) || (video && picked)) {
+        // Selecting the already active side also expresses a session preference.
+        app.session_video = video;
+    } else if (song && picked) || (video && !picked) {
         // The switch is this play's choice: the "Show music videos" setting stays as it is.
         app.actions.push(Action::SongVideo(!picked));
     }
