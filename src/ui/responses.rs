@@ -284,6 +284,12 @@ impl App {
                 self.explore = Some(e);
                 self.loading = false;
             }
+            Resp::Similar { load, tracks } => {
+                if load == self.page_load && matches!(self.page, Page::Similar { .. }) {
+                    self.similar = Some(tracks);
+                    self.loading = false;
+                }
+            }
             Resp::Mood(m) => {
                 if self.page == Page::Mood(m.params.clone()) {
                     self.loading = false;

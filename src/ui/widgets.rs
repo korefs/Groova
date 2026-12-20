@@ -2038,6 +2038,9 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
     }
+    if menu_action(ui, Some(icon::MUSIC), crate::tr!("player-view-similar")) {
+        acts.push(Action::Go(super::Page::Similar { seed: t.id.clone(), title: t.title.clone() }));
+    }
     let album = go_to_album(t, album);
     if album.is_some() || t.first_artist_id().is_some() {
         menu_divider(ui);
@@ -2414,6 +2417,17 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
 }
 
 pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
+    track_row_inner(ui, t, o, video_id, false, acts)
+}
+
+pub(super) fn enqueue_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) {
+    let resp = track_row_inner(ui, t, o, None, true, acts).on_hover_text(crate::tr!("ui-add-queue"));
+    if resp.clicked() && !resp.double_clicked() {
+        acts.push(Action::Enqueue(t.clone()));
+    }
+}
+
+fn track_row_inner(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, enqueue: bool, acts: &mut Vec<Action>) -> Response {
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -2519,7 +2533,11 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             equalizer(ui, img.shrink(10.0), o.time, bars_on, Color32::WHITE);
         } else if h > 0.0 {
             ui.painter().rect_filled(img, tr, theme::shade(rl.image_dim * h));
-            play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));
+            if enqueue {
+                icon_at(ui, img.center(), icon::LIST_PLUS, 20.0, theme::with_alpha(Color32::WHITE, h));
+            } else {
+                play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));
+            }
         }
         x += rl.thumb_px + 14.0;
         img
@@ -4576,6 +4594,26 @@ mod double_click_tests {
         let mut h = Harness::new(false);
         assert!(h.click(Modifiers::NONE));
         assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn a_similar_song_only_queues_once_even_on_a_double_click() {
+        let ctx = egui::Context::default();
+        let track = Track { id: "suggestion".into(), title: "Song".into(), ..Track::default() };
+        let mut acts = Vec::new();
+        let mut frame = |events| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| super::enqueue_row(ui, &track, &opts(None), &mut acts));
+            output.textures_delta.clear();
+        };
+        frame(vec![]);
+        let pos = Pos2::new(200.0, 24.0);
+        let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for _ in 0..2 {
+            frame(vec![Event::PointerMoved(pos), press(true)]);
+            frame(vec![press(false)]);
+        }
+        assert!(matches!(acts.as_slice(), [super::Action::Enqueue(t)] if t.id == track.id));
     }
 
     #[test]

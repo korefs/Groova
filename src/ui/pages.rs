@@ -59,6 +59,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Explore => explore(app, ui, now),
             Page::NewReleases => new_releases(app, ui, now),
             Page::Mood(p) => mood(app, ui, p, now),
+            Page::Similar { title, .. } => similar(app, ui, title, now),
             Page::Search(q) => search(app, ui, q, now),
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
@@ -1066,6 +1067,31 @@ fn mood_button(ui: &mut Ui, m: &crate::ytm::Mood, w: f32) -> egui::Response {
     let y = rect.center().y - ui.fonts_mut(|f| f.row_height(&font)) / 2.0;
     widgets::text_at(ui, pos2(rect.left() + 20.0, y), title, font, theme::text(), w - 28.0);
     resp
+}
+
+/// Browse a song's radio without starting it or replacing the queue.
+fn similar(app: &mut App, ui: &mut Ui, title: &str, now: f64) {
+    page_title(ui, &crate::tr!("player-similar-title", title = title));
+    let Some(tracks) = &app.similar else {
+        placeholder(app, ui, now, 3, CARD);
+        return;
+    };
+    let rows = Rows::new(app, now).without_replay();
+    let mut visible = tracks.iter().filter(|t| rows.shows(t)).peekable();
+    if visible.peek().is_none() {
+        ui.label(RichText::new(crate::tr!("player-no-related")).color(theme::text_dim()));
+    }
+    for t in visible {
+        let o = rows.opts(&app.liked, t, None, true);
+        if rows.transfer_pick {
+            let resp = track_row(ui, t, &o, &mut app.actions);
+            if widgets::row_activated(ui, &resp, true) {
+                app.actions.push(Action::TransferPick(t.clone()));
+            }
+        } else {
+            widgets::enqueue_row(ui, t, &o, &mut app.actions);
+        }
+    }
 }
 
 /// A Moods & genres category: its shelves of playlists.
