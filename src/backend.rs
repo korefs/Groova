@@ -42,6 +42,7 @@ pub enum Req {
     Explore(Vec<String>),
     /// A Moods & genres category, by its browse params.
     Mood(String),
+    Similar { seed: String, load: u64 },
     Search(String),
     /// A search sent signed out even when signed in (the Spotify import's Search buttons).
     SearchSignedOut(String),
@@ -203,6 +204,7 @@ impl Req {
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
             Req::Explore(_) => crate::tr!("nav-explore"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
+            Req::Similar { .. } => crate::tr!("player-view-similar"),
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
@@ -608,6 +610,7 @@ pub enum Resp {
     QuickPicksMore { seed: String, tracks: Vec<Track> },
     Explore(Explore),
     Mood(ytm::MoodPage),
+    Similar { load: u64, tracks: Vec<Track> },
     Search(SearchResults),
     /// A search of your library or your uploads (`SearchResults::scope`).
     SearchIn(SearchResults),
@@ -1918,6 +1921,12 @@ impl Backend {
                 }
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
+                Req::Similar { seed, load } => {
+                    let mut tracks = self.radio(&seed, None, me).await?;
+                    let mut seen = std::collections::HashSet::new();
+                    tracks.retain(|t| seen.insert(t.id.clone()));
+                    Resp::Similar { load, tracks }
+                }
                 Req::Search(query) => self.search(query, me).await?,
                 Req::SearchSignedOut(query) => self.search(query, false).await?,
                 Req::SearchIn { query, scope } => Resp::SearchIn(search_in(ytm::search_in(api, &query, scope).await?, query, scope)),

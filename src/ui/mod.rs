@@ -90,6 +90,7 @@ pub enum Page {
     NewReleases,
     /// A Moods & genres category, by its browse params.
     Mood(String),
+    Similar { seed: String, title: String },
     Library(LibTab),
     Search(String),
     Album(String),
@@ -650,6 +651,7 @@ pub struct App {
     explore: Option<Explore>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
+    similar: Option<Vec<Track>>,
     search: Option<SearchResults>,
     /// The search tab picked (YT Music, Library, Uploads) and the search it was picked on:
     /// another search starts on YT Music.
@@ -1469,6 +1471,7 @@ impl App {
             home_stale: true,
             explore: None,
             mood: None,
+            similar: None,
             search: None,
             search_scope: Default::default(),
             scoped: Vec::new(),
@@ -1851,6 +1854,7 @@ impl App {
             Ok("jam") => app.go(Page::Jam),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("mood:") => app.go(Page::Mood(p[5..].to_owned())),
+            Ok(p) if p.starts_with("similar:") => app.go(Page::Similar { seed: p[8..].to_owned(), title: p[8..].to_owned() }),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
             Ok(p) if p.starts_with("playlist:") => app.go(Page::Playlist(p[9..].to_owned())),
             Ok(p) if p.starts_with("search:") => app.go(Page::Search(p[7..].to_owned())),
@@ -2055,7 +2059,12 @@ impl App {
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }
+        let page_load = self.next_load();
         let req = match &self.page.clone() {
+            Page::Similar { seed, .. } => {
+                self.similar = None;
+                Some(Req::Similar { seed: seed.clone(), load: page_load })
+            }
             Page::Home if self.home_due() => {
                 self.home_loading = true;
                 self.home_mood = false;
@@ -2115,7 +2124,7 @@ impl App {
         self.offline = false;
         // Its requests carry this load, so only their failure fails the page. An album's or
         // playlist's says so with its own load number (`Resp::CollectionMore`).
-        self.page_load = self.next_load();
+        self.page_load = page_load;
         match req {
             Some(Req::Home(params, _)) => self.request_home(params),
             Some(Req::Library) => {
