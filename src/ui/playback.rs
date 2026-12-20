@@ -18,6 +18,14 @@ use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam
 /// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
 const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
+pub(super) struct Prefetch {
+    generation: u64,
+    id: String,
+    song: bool,
+    high_quality: bool,
+    backup: bool,
+}
+
 enum Start {
     Usual,
     Swap,
@@ -505,13 +513,27 @@ impl App {
     /// starts it as a new play.
     fn hold_at_start(&mut self, track: &Track) {
         self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
-        self.audio.status.position_ms.store(0, Ordering::Relaxed);
-        self.resume_at = Some(Duration::ZERO);
-        self.resume_counts = true;
+        self.park_at_start();
         self.request_art();
         self.show_in_media(track);
         self.want_lyrics(track.clone());
         self.request_heatmap();
+    }
+
+    /// The player released this song. Play must load it again, and a seek first
+    /// moves the point to load from, just as for a restored session.
+    fn park_at_start(&mut self) {
+        self.audio.status.position_ms.store(0, Ordering::Relaxed);
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+    }
+
+    /// An automatic advance may find only hidden songs. Leave a new play
+    /// (even one still buffering) and playback controlled by a host alone.
+    pub(super) fn park_if_stopped(&mut self, finished: u64) {
+        if should_park(finished, self.generation, self.jam.guest(), self.buffering) && self.current().is_some() {
+            self.park_at_start();
+        }
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -755,7 +777,9 @@ impl App {
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
         let from = linked.unwrap_or(at);
         self.queue.started();
-        self.clear_staged();
+        // A manual skip can promote the staged stream. The playback request
+        // takes it from the backend, or releases it if the listener went elsewhere.
+        self.detach_staged();
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;
@@ -985,13 +1009,14 @@ impl App {
         self.queue.gapless_next(repeat_one, &self.hidden_tracks)
     }
 
+    /// Neither an A-B loop nor a stop at the song's end needs the next song.
+    fn holds_next(&self) -> bool {
+        self.sleep == Some(Sleep::SongEnd) || self.ab_stretch().is_some()
+    }
+
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
     pub(super) fn stage_next(&mut self, after: u64) {
-        if after != self.generation || !self.gapless || self.crossfade || self.jam.guest() || !self.audio.status.started(after) {
-            return;
-        }
-        // A-B repeat goes back before the end: no next song to fetch on every pass.
-        if self.ab_stretch().is_some() {
+        if after != self.generation || !self.gapless || self.crossfade || self.jam.guest() || !self.audio.status.started(after) || self.holds_next() {
             return;
         }
         let repeat_one = self.repeats_one();
@@ -1000,15 +1025,25 @@ impl App {
         let generation = self.alloc_generation();
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
+        self.prefetch = None; // the staged decoder takes ownership of that request
         self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
         self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms });
     }
 
-    /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
-    pub(super) fn clear_staged(&mut self) {
+    fn detach_staged(&mut self) {
         if self.staged.take().is_some() {
             self.audio.status.staged_gen.store(0, Ordering::Release);
             self.audio.send(AudioCmd::ClearNext);
+        }
+    }
+
+    /// The queue or settings changed. Unlike a skip, there's no play about to
+    /// take the staged stream, so also release the backend's handle.
+    pub(super) fn clear_staged(&mut self) {
+        if self.staged.is_some() {
+            self.detach_staged();
+            self.backend.clear_staged();
+            self.backend.cancel_prefetch();
         }
     }
 
@@ -1021,18 +1056,20 @@ impl App {
         let matches = self.gapless
             && !self.crossfade
             && !self.jam.guest()
+            && !self.holds_next()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
             && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
-        if !matches {
-            self.clear_staged();
-        }
+        if !matches { self.clear_staged(); }
     }
 
     /// Stop also invalidates a stream that hasn't started yet, so a late answer
     /// can't start it after the room has moved on or paused.
     pub(super) fn stop_pending_audio(&mut self) {
-        self.clear_staged();
+        self.detach_staged();
+        self.backend.clear_staged();
+        self.prefetch = None;
+        self.backend.cancel_prefetch();
         self.generation = self.alloc_generation();
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio.send(AudioCmd::Stop);
@@ -1044,6 +1081,7 @@ impl App {
     fn stop_untracked_gapless(&mut self) {
         self.stop_pending_audio();
         if !self.jam.guest() {
+            self.park_if_stopped(self.generation);
             self.ended = self.queue.at_end();
             if self.ended {
                 self.top_up();
@@ -1301,13 +1339,27 @@ impl App {
         }
     }
 
-    /// Fetch whatever plays after the current track so skipping is instant.
-    pub(super) fn prefetch_next(&self) {
-        if let Some(t) = self.queue.upcoming()
-            && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
-        {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+    /// Reconcile next-song work once per queue change. Comparing a borrowed ID also
+    /// catches repeat, smart shuffle and room changes that don't go through an action.
+    pub(super) fn prefetch_next(&mut self) {
+        // Play and gapless staging may be about to claim an existing ready buffer.
+        if self.buffering || self.staged.is_some() { return; }
+        let next = self.gapless_next(false).filter(|_| self.resume_at.is_none() && !self.holds_next());
+        let Some(t) = next else {
+            if self.prefetch.take().is_some() { self.backend.cancel_prefetch(); }
+            return;
+        };
+        let song = self.wants_song_version(t);
+        if self.prefetch.as_ref().is_some_and(|p| p.generation == self.generation && p.id == t.id && p.song == song
+            && p.high_quality == self.high_quality && p.backup == self.backup_stream) {
+            return;
         }
+        if !self.audio.status.started(self.generation) {
+            if self.prefetch.take().is_some() { self.backend.cancel_prefetch(); }
+            return;
+        }
+        self.backend.prefetch_next(t.id.clone(), self.song_of(t));
+        self.prefetch = Some(Prefetch { generation: self.generation, id: t.id.clone(), song, high_quality: self.high_quality, backup: self.backup_stream });
     }
 
     /// Advance the queue past hidden songs (`Queue::advance_past`).
@@ -1354,8 +1406,7 @@ impl App {
             self.note_where_left();
             self.left_from = None;
             self.stop_pending_audio();
-            self.resume_at = Some(Duration::ZERO);
-            self.resume_counts = true;
+            self.park_at_start();
             self.ended = true;
             self.top_up();
         }
@@ -1460,10 +1511,25 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
+fn should_park(finished: u64, current: u64, guest: bool, buffering: bool) -> bool {
+    finished == current && !guest && !buffering
+}
+
 #[cfg(test)]
 mod tests {
     use super::{as_song_version, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    #[test]
+    fn only_a_stopped_local_play_can_wait_at_zero() {
+        use super::should_park;
+        assert!(should_park(7, 7, false, false));
+        // A successor, a repeat and a gapless handoff all get a new generation.
+        assert!(!should_park(7, 8, false, false));
+        assert!(!should_park(7, 8, false, true));
+        assert!(!should_park(7, 7, false, true));
+        assert!(!should_park(7, 7, true, false));
+    }
 
     #[test]
     fn stream_details_hide_on_cast_airplay_and_for_a_jam_guest() {

@@ -1,7 +1,9 @@
 ### Options and descriptions used in Settings.
 
 extra-renderer-desc = Use { $api } (wgpu) instead of OpenGL. It takes about three times the memory and is useful if OpenGL draws incorrectly. Falls back to OpenGL if { $api } cannot start.
+extra-renderer-software = Groova is using software rendering for this session. Install or update your graphics driver, then reopen Groova to try hardware acceleration again. This setting applies the next time you open Groova.
 extra-channel-release-desc = Stable releases are ready for everyday listening. Nightly builds are experimental and may break.
+extra-channel-groova-desc = Stable receives official releases. Nightly also receives experimental prereleases, which may have issues. Switching to Stable won't downgrade your current version.
 extra-theme-accessible-name = Theme: { $name }
 extra-built-in = Built in
 extra-theme-author = by { $name }

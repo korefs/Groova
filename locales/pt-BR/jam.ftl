@@ -102,6 +102,7 @@ jam-activity-pause = { $name } pausou a reprodução
 jam-activity-resume = { $name } retomou a reprodução
 jam-activity-now = Agora
 jam-activity-minutes = Há { $count } min
+jam-activity-hours = Há { $hours }h{ $minutes } - { $time }
 jam-activity-show = Ver tudo
 jam-activity-hide = Ver menos
 
@@ -111,7 +112,6 @@ jam-mini-show = Mostrar mini Jam
 
 jam-profile = Meu perfil na Jam
 jam-profile-desc = Seu apelido e status ficam visíveis para todos na sala.
-jam-profile-legacy = Este servidor só compartilha o apelido. Escolha antes de entrar.
 jam-status = Status
 jam-status-hint = Qual é a vibe de hoje?
 jam-status-beat = No ritmo

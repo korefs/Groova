@@ -90,6 +90,7 @@ pub enum Page {
     NewReleases,
     /// A Moods & genres category, by its browse params.
     Mood(String),
+    Similar { seed: String, title: String },
     Library(LibTab),
     Search(String),
     Album(String),
@@ -307,6 +308,7 @@ pub enum Action {
     /// A song's Hide song (true) or Unhide song (false), by its id.
     Hide(String, bool),
     Share(Target),
+    ShareYouTubeMusic(String),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
@@ -520,6 +522,7 @@ pub struct App {
     discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Card>,
+    discord_source: Option<integrations::DiscordSource>,
     /// How the card looks: Settings › Connections › Discord.
     discord_prefs: crate::discord::Prefs,
     /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
@@ -648,6 +651,7 @@ pub struct App {
     explore: Option<Explore>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
+    similar: Option<Vec<Track>>,
     search: Option<SearchResults>,
     /// The search tab picked (YT Music, Library, Uploads) and the search it was picked on:
     /// another search starts on YT Music.
@@ -678,6 +682,12 @@ pub struct App {
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
+    offline_loading: Option<offline_playlists::Loading>,
+    downloads_read: Option<Receiver<(usize, Vec<Track>)>>,
+    kept_sync: std::collections::VecDeque<String>,
+    syncing: Option<String>,
+    sync_wait: Option<std::time::Instant>,
+    home_deferred: Option<std::time::Instant>,
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
@@ -754,6 +764,8 @@ pub struct App {
     gen_counter: u64,
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
+    /// Which next song was requested, including its song/video choice and stream settings.
+    prefetch: Option<playback::Prefetch>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -916,8 +928,7 @@ pub struct App {
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
-    /// Center the search box in the top bar when there is room.
-    centered_search_bar: Option<bool>,
+    centered_search: CenteredSearch,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1118,11 +1129,10 @@ pub struct App {
     autostart_error: Option<String>,
     /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
     start_hidden: Option<crate::autostart::Start>,
-    /// A left click on the tray icon plays or pauses instead of bringing the window back
+    /// A left click on the tray icon plays or pauses instead of showing or hiding the window
     /// (Windows and macOS: on Linux a click always opens the icon's menu).
     tray_click_plays: bool,
-    /// When a tray click that plays or pauses came, while it may still turn out a double-click.
-    tray_click: Option<std::time::Instant>,
+    tray_clicks: integrations::TrayClicks,
     /// Linux, Wayland session: an X11 window from the next start, so the mini player can
     /// stay above other windows.
     mini_x11: bool,
@@ -1136,6 +1146,7 @@ pub struct App {
     tray: Option<crate::tray::Tray>,
     /// The window's title as last set (`sync_title`).
     window_title: String,
+    song_labels: Option<integrations::SongLabels>,
     /// Settings › Window: a notification for each new song while the window is in the background.
     song_notifications: bool,
     /// Settings › Window: the song in the OS's media controls, which take play and pause from there.
@@ -1178,8 +1189,7 @@ pub struct App {
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
     done_adds: dialogs::DoneAdds,
     download_confirmations: dialogs::DownloadConfirmations,
-    /// Settings › General › Sharing: copy and share links as youtube.com rather than
-    /// music.youtube.com.
+    /// Settings › General › Sharing: use youtube.com instead of Groova or YouTube Music.
     youtube_links: bool,
     /// Home sections hidden from their ⋮ menu, by their title as shown.
     hidden_home: Vec<String>,
@@ -1203,6 +1213,59 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
         *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-crate::audio::eq::MAX_DB, crate::audio::eq::MAX_DB);
     }
     parts.next().is_none().then_some(out)
+}
+
+/// The full-width row above panes has room to center the search box. Keep its
+/// switch separate from the inline row beside the sidebar.
+struct CenteredSearch {
+    inline: bool,
+    full_width: bool,
+}
+
+impl CenteredSearch {
+    fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let saved = get("centered_search_bar").map(|v| v == "1");
+        let mut prefs = Self { inline: saved.unwrap_or(false), full_width: true };
+        if let Some(v) = get("centered_full_width_search_bar") {
+            prefs.full_width = v == "1";
+        } else if let (Some(centered), Some(id)) = (saved, get("theme")) {
+            // Older profiles have one switch. Honor it in the layout they last used.
+            *prefs.for_theme(crate::preset::get(&id)) = centered;
+        }
+        prefs
+    }
+
+    fn for_theme(&mut self, theme: &crate::preset::Preset) -> &mut bool {
+        if theme.app.pane_color.is_empty() { &mut self.inline } else { &mut self.full_width }
+    }
+}
+
+#[test]
+fn centered_search_keeps_the_two_layouts_independent() {
+    let inline = crate::preset::get("groova");
+    let jade = crate::preset::get("spotify");
+    let mut prefs = CenteredSearch::load(|_| None);
+    assert!(!*prefs.for_theme(inline));
+    assert!(*prefs.for_theme(jade));
+    *prefs.for_theme(jade) = false;
+    *prefs.for_theme(inline) = true;
+    assert!(!*prefs.for_theme(jade));
+    assert!(*prefs.for_theme(inline));
+}
+
+#[test]
+fn centered_search_honors_saved_choices_without_carrying_an_old_off_setting_into_jade() {
+    let jade = crate::preset::get("spotify");
+    let load = |theme: &str, full_width: Option<&str>| CenteredSearch::load(|key| match key {
+        "theme" => Some(theme.to_owned()),
+        "centered_search_bar" => Some("0".into()),
+        "centered_full_width_search_bar" => full_width.map(str::to_owned),
+        _ => None,
+    });
+    assert!(*load("groova", None).for_theme(jade));
+    assert!(!*load(&jade.id, None).for_theme(jade));
+    assert!(!*load("groova", Some("0")).for_theme(jade));
+    assert!(*load(&jade.id, Some("1")).for_theme(jade));
 }
 
 fn initial_theme(preview: Option<&str>, saved: Option<&str>, legacy_classic: bool) -> &'static crate::preset::Preset {
@@ -1281,7 +1344,7 @@ impl App {
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let offline_playlist_scope = backend.playlist_cache_scope();
-        let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
+        let (offline_playlists, offline_loading) = offline_playlists::Snapshots::start(&backend, offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
         // Updates reinstall the shortcuts with the classic icon.
@@ -1295,6 +1358,7 @@ impl App {
             crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
             crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
             get("download_opus_only").is_some_and(|v| v == "1"),
+            { let b = backend.clone(); move || b.wake() },
         );
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
@@ -1318,19 +1382,15 @@ impl App {
         let show_comments = get("comments").is_some_and(|v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None, home_videos), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
+        let home_first = start == Page::Home;
+        if home_first {
+            backend.request_load(Req::Home(None, home_videos), 1);
+        }
         // Opening on the Library asks for it below, as visiting the page does.
         let start_asks_library = matches!(start, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts));
-        if logged_in {
-            if !start_asks_library {
-                backend.request(Req::Library);
-            }
-            backend.request(Req::Account);
-            backend.warm_signed_in();
-        }
+        if logged_in { backend.warm_signed_in(); }
         let transfer_handle = {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
@@ -1345,6 +1405,7 @@ impl App {
             discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
+            discord_source: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
@@ -1406,10 +1467,11 @@ impl App {
             forgets_pending: 0,
             suggest_due: None,
             home: None,
-            home_loading: true,
+            home_loading: home_first,
             home_stale: true,
             explore: None,
             mood: None,
+            similar: None,
             search: None,
             search_scope: Default::default(),
             scoped: Vec::new(),
@@ -1426,6 +1488,12 @@ impl App {
             downloads: None,
             downloads_seen: 0,
             offline_playlists,
+            offline_loading,
+            downloads_read: None,
+            kept_sync: Default::default(),
+            syncing: None,
+            sync_wait: None,
+            home_deferred: (!home_first).then(std::time::Instant::now),
             offline_playlist_scope,
             offline_playlist: None,
             offline_play_pending: None,
@@ -1470,6 +1538,7 @@ impl App {
             generation: 0,
             gen_counter: 0,
             staged: None,
+            prefetch: None,
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
@@ -1539,13 +1608,14 @@ impl App {
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
                 .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
-            tray_click: None,
+            tray_clicks: Default::default(),
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
             wgpu_renderer,
             disable_rtss,
             app_icon,
             tray: None,
             window_title: crate::APP_NAME.to_owned(),
+            song_labels: None,
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -1622,7 +1692,7 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
-            centered_search_bar: get("centered_search_bar").map(|v| v == "1"),
+            centered_search: CenteredSearch::load(get),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -1737,14 +1807,18 @@ impl App {
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        app.request_liked(false);
-        app.load_kept_downloaded();
         // Settings › Open on: in place, not a visit (nothing to go back to), and without
         // the page transition.
         if start != Page::Home {
             app.page = start;
             app.page_loaded();
             app.page_changed = 0.0;
+        }
+        if logged_in {
+            if !start_asks_library { app.backend.request(Req::Library); }
+            app.backend.request(Req::Account);
+            app.request_liked(false);
+            app.load_kept_downloaded();
         }
         // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
         // plays that video; with YTM_VIDEO, shown as a video); YTM_SEARCH
@@ -1780,6 +1854,7 @@ impl App {
             Ok("jam") => app.go(Page::Jam),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("mood:") => app.go(Page::Mood(p[5..].to_owned())),
+            Ok(p) if p.starts_with("similar:") => app.go(Page::Similar { seed: p[8..].to_owned(), title: p[8..].to_owned() }),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
             Ok(p) if p.starts_with("playlist:") => app.go(Page::Playlist(p[9..].to_owned())),
             Ok(p) if p.starts_with("search:") => app.go(Page::Search(p[7..].to_owned())),
@@ -1984,7 +2059,12 @@ impl App {
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }
+        let page_load = self.next_load();
         let req = match &self.page.clone() {
+            Page::Similar { seed, .. } => {
+                self.similar = None;
+                Some(Req::Similar { seed: seed.clone(), load: page_load })
+            }
             Page::Home if self.home_due() => {
                 self.home_loading = true;
                 self.home_mood = false;
@@ -2039,12 +2119,12 @@ impl App {
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
-        self.loading = (req.is_some() || coming) && !cached;
+        self.loading = ((req.is_some() || coming) && !cached) || (self.page == Page::Library(LibTab::Downloads) && self.downloads.is_none());
         self.load_failed = false;
         self.offline = false;
         // Its requests carry this load, so only their failure fails the page. An album's or
         // playlist's says so with its own load number (`Resp::CollectionMore`).
-        self.page_load = self.next_load();
+        self.page_load = page_load;
         match req {
             Some(Req::Home(params, _)) => self.request_home(params),
             Some(Req::Library) => {
@@ -2073,6 +2153,7 @@ impl App {
 
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
     pub(super) fn request_home(&mut self, params: Option<String>) {
+        self.home_deferred = None;
         self.home_stale = true;
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
@@ -2471,9 +2552,25 @@ impl eframe::App for App {
             self.request_liked(false);
         }
         self.sync_look();
+        self.poll_snapshots(false);
+        self.poll_downloads();
         self.pump(ctx, now);
+        self.poll_kept_sync(ctx);
+        if let Some(since) = self.home_deferred {
+            // Let the chosen page and any automatic resume go first. Visiting
+            // Home explicitly bypasses this grace period in request_home.
+            let elapsed = since.elapsed();
+            if elapsed >= Duration::from_secs(7) || (elapsed >= Duration::from_secs(2) && !self.loading && !self.buffering && !self.backend.foreground_busy()) {
+                crate::perf::mark("deferred_home");
+                self.home_loading = true;
+                self.request_home(None);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(2).saturating_sub(since.elapsed()).max(Duration::from_millis(250)));
+            }
+        }
         self.sync_sleep();
         self.sync_staged();
+        self.prefetch_next();
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -2602,8 +2699,11 @@ impl eframe::App for App {
             self.occlusion.recheck();
         }
         self.occlusion.poll(ctx, frame, shown);
-        self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
+        // Off-screen rendering probes must exercise the actual lists and video player.
+        let measure_ui = crate::perf::enabled() && dev_var("YTM_DATA_DIR").is_some() && dev_var("YTM_PERF_DRAW").is_some();
+        self.occluded = !measure_ui && shown && ctx.input(|i| i.viewport().occluded == Some(true));
         self.window_hidden = self.in_tray || minimized || self.occluded;
+        if crate::perf::enabled() { self.dev_perf(ctx, wall, minimized); }
         self.save_hidden(ctx, frame);
         self.trim_hidden(ctx);
         comments::sweep_gifs();
@@ -2700,6 +2800,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let timing = crate::perf::enabled().then(std::time::Instant::now);
         let ctx = ui.ctx().clone();
         // Linux: links asked for this frame are opened with the session's own environment (see `open`).
         let _links = crate::open::DrainLinks(ctx.clone());
@@ -3130,6 +3231,10 @@ impl eframe::App for App {
         pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
+        if let Some(start) = timing {
+            let home = self.page == Page::Home && !self.np_open && !self.mini.busy() && self.home.as_ref().is_some_and(|h| !h.shelves.is_empty());
+            crate::perf::frame(start, ctx.cumulative_frame_nr(), home);
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3196,15 +3301,21 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        self.poll_snapshots(true);
+        offline_playlists::flush();
+        crate::downloads::flush();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
         }
+        // A settings import is applied on restart. Don't install an update prepared
+        // under the old channel or an automatic-update preference being switched off.
+        let install_update = imported_update_allowed(self.imported.as_ref(), self.update_nightly);
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).
-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+        let update_ready = install_update && self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
         if let Some(u) = &self.updater
-            && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
+            && install_update && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
         {
             u.install(self.restart_for_update || self.restart_app);
         }
@@ -3212,6 +3323,10 @@ impl eframe::App for App {
             relaunch();
         }
     }
+}
+
+fn imported_update_allowed(settings: Option<&std::collections::BTreeMap<String, String>>, nightly: bool) -> bool {
+    settings.is_none_or(|s| s.get("update_channel").is_none_or(|v| (v == "nightly") == nightly) && s.get("auto_update").is_none_or(|v| v != "0"))
 }
 
 /// How often what the app keeps is saved.
@@ -3392,9 +3507,8 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
-        if let Some(centered) = self.centered_search_bar {
-            storage.set_string("centered_search_bar", b(centered));
-        }
+        storage.set_string("centered_search_bar", b(self.centered_search.inline));
+        storage.set_string("centered_full_width_search_bar", b(self.centered_search.full_width));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
@@ -3899,6 +4013,23 @@ mod home_due_tests {
         // Nothing to show: asked for.
         assert!(home_due(false, false, None));
         assert!(home_due(false, false, Some(0)));
+    }
+}
+
+#[cfg(test)]
+mod imported_update_tests {
+    use super::imported_update_allowed;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn settings_import_never_installs_a_staged_update_from_the_wrong_channel() {
+        let values = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>();
+        assert!(imported_update_allowed(None, true));
+        assert!(imported_update_allowed(Some(&values(&[("update_channel", "nightly")])), true));
+        assert!(!imported_update_allowed(Some(&values(&[("update_channel", "stable")])), true));
+        assert!(!imported_update_allowed(Some(&values(&[("update_channel", "nightly")])), false));
+        assert!(!imported_update_allowed(Some(&values(&[("auto_update", "0")])), true));
+        assert!(imported_update_allowed(Some(&values(&[("theme", "groova")])), false));
     }
 }
 

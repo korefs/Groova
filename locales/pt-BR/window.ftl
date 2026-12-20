@@ -1,6 +1,9 @@
 ### App interface.
 
 window-update-ready = Atualização pronta
+window-startup-error-title = Não foi possível abrir o Groova
+window-startup-error-graphics = O Groova não conseguiu iniciar o sistema gráfico. Instale ou atualize o driver de vídeo pelo Windows Update ou pelo site do fabricante da placa de vídeo e abra o Groova novamente.
+window-startup-error-log = Os detalhes foram gravados em { $path }.
 
 ui-off = Desativado
 ui-none = Nenhum

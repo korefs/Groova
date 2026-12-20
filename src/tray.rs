@@ -20,9 +20,9 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// A left click on the icon: brings the window back, or plays/pauses if the setting says
+    /// A left click on the icon: shows or hides the window, or plays/pauses if the setting says
     /// so. A double-click is two of these (on Windows, its own event between them is ignored).
-    Click,
+    Click(std::time::Instant),
     /// The menu's "Show"/"Hide" item: whichever it says.
     Toggle,
     PlayPause,
@@ -94,7 +94,7 @@ impl Tray {
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
                 match e {
                     TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
-                        push(Cmd::Click, &w);
+                        push(Cmd::Click(std::time::Instant::now()), &w);
                     }
                     TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. } => interact(&w),
                     _ => {}
@@ -134,17 +134,17 @@ impl Tray {
     }
 
     /// The song (title and artists) in the menu and the tooltip, and "Pause" while it plays.
-    pub fn set_now(&mut self, song: Option<(&str, &str)>, playing: bool) {
-        let song = song.map(|(title, artist)| if artist.is_empty() { title.to_owned() } else { format!("{title} — {artist}") });
-        let now = Now { song, playing };
-        if now == self.now {
+    pub fn set_now(&mut self, song: Option<&str>, playing: bool) {
+        if self.now.song.as_deref() != song {
+            self.now.song = song.map(str::to_owned);
+        } else if self.now.playing == playing {
             return;
         }
-        self.now = now.clone();
+        self.now.playing = playing;
         #[cfg(not(target_os = "linux"))]
-        self.icon.set_now(&now);
+        self.icon.set_now(&self.now);
         #[cfg(target_os = "linux")]
-        gtk_thread::set_now(now);
+        gtk_thread::set_now(self.now.clone());
     }
 }
 

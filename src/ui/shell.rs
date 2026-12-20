@@ -1278,7 +1278,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             reserve,
             (narrowest, sl.max_px),
             tb.capsule_px,
-            app.centered_search_bar.unwrap_or(!app.look().app.pane_color.is_empty()),
+            *app.centered_search.for_theme(app.look()),
         );
         if lead > 0.0 {
             ui.add_space(lead);
@@ -1651,7 +1651,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let resp = match app.link_preview.as_ref().filter(|(l, _)| *l == link).map(|(_, song)| song.as_ref()) {
         Some(Ok(t)) if !(app.hide_explicit && t.explicit) => {
             let c = Card { title: t.title.clone(), subtitle: String::new(), thumbs: t.thumbs.clone(), target: Target::Song(t.clone()), round: false, links: Vec::new(), album: None };
-            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true)
+            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true, true)
         }
         // Not looked up yet, or nothing to show for it.
         preview => {
@@ -1689,15 +1689,19 @@ fn pick(resp: &egui::Response) -> bool {
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
-fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> egui::Response {
+fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool, show_cover: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || lit, 0.1);
     ui.painter().rect_filled(r, item_radius, theme::glass(0.08 * h));
-    let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
-    let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
-    paint_cover(ui, art, &c.thumbs, radius, 1.0);
-    let x = art.right() + 12.0;
+    let x = if show_cover {
+        let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
+        let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
+        paint_cover(ui, art, &c.thumbs, radius, 1.0);
+        art.right() + 12.0
+    } else {
+        r.left() + 10.0
+    };
     let width = r.right() - x - 12.0;
     if let Target::Song(t) = &c.target {
         super::hook_preview::row(&resp, t, false);
@@ -1706,6 +1710,30 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
     resp
+}
+
+/// Keep the queue button outside the row that plays on press. A click on the
+/// button commits once on release, even if the pointer was held down.
+fn suggested_hit(ui: &mut Ui, item_radius: f32, c: &Card, lit: bool, in_jam: bool, actions: &mut Vec<Action>) -> egui::Response {
+    let line = hit_line(c);
+    let (true, Target::Song(track)) = (in_jam, &c.target) else {
+        return hit_row(ui, item_radius, c, &line, lit, true);
+    };
+    let size = vec2(ui.available_width(), 56.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(6.0);
+        let label = crate::tr!("ui-add-queue");
+        let button = if ui.available_width() >= widgets::pill_width(ui, label, None) + 200.0 {
+            widgets::pill(ui, label, None, false)
+        } else {
+            icon_button(ui, icon::LIST_PLUS, 18.0, label, false)
+        };
+        if button.clicked() {
+            actions.push(Action::Enqueue(track.clone()));
+        }
+        // Keep room for the title when the Jam shortcut also narrows the search box.
+        hit_row(ui, item_radius, c, &line, lit, ui.available_width() >= 160.0)
+    }).inner
 }
 
 /// Under the search terms, the songs, videos, artists and albums the typed words most
@@ -1726,7 +1754,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     // Whether a pick from a row's menu opens a page or a dialog.
     let mut acted = None;
     for (j, c) in hits.into_iter().enumerate() {
-        let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
+        let resp = suggested_hit(ui, item_radius, &c, app.suggest_sel == Some(first + j), app.jam.active(), &mut app.actions);
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
@@ -2415,7 +2443,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
-        let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
+        let song_area = song_menu_rect(art, x + w + song_tail, below.then_some(bar_hit));
         let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
         // Between the art, the title and the artists, a click is on the bar's empty space.
         if song_menu.clicked() {
@@ -2452,7 +2480,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // The thumbnail as a little record. Frames for it come from the player's own
             // pace; paused, it holds still.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
+            widgets::paint_disc(ui, art.center(), art.width() / 2.0, t, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
             ui.painter().circle_stroke(art.center(), art.width() / 2.0, egui::Stroke::new(1.0, theme::glass(0.2)));
         } else {
@@ -2944,6 +2972,17 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 /// 40 apart. Volume and speed aside.
 fn bar_right_buttons(fold: usize) -> f32 {
     (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+}
+
+fn song_menu_rect(art: Rect, right: f32, seek_below: Option<Rect>) -> Rect {
+    let mut area = Rect::from_min_max(art.left_top(), pos2(right, art.bottom()));
+    // On narrow bars the empty space after the song can steal the start of the seek line.
+    if let Some(seek) = seek_below
+        && area.intersects(seek)
+    {
+        area.max.y = seek.top() - 1.0;
+    }
+    area
 }
 
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
@@ -3472,6 +3511,22 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
 
+    #[test]
+    fn jade_song_menu_leaves_the_start_of_the_seek_line_free() {
+        use egui::{Rect, pos2, vec2};
+        let art = Rect::from_min_size(pos2(16.0, 16.0), vec2(56.0, 56.0));
+        let fraction = crate::preset::get("spotify").chrome.progress_width_frac.unwrap();
+        for (width, right) in [(900.0, 330.0), (1200.0, 440.0), (1920.0, 620.0)] {
+            let seek = Rect::from_center_size(pos2(width / 2.0, 68.0), vec2(width * fraction, 14.0));
+            let menu = super::song_menu_rect(art, right, Some(seek));
+            assert!(!menu.intersects(seek), "{width}");
+            assert!(menu.contains(pos2(right, art.center().y)));
+            if right < seek.left() {
+                assert_eq!(menu, super::song_menu_rect(art, right, None));
+            }
+        }
+    }
+
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
     fn bars_follow_a_flat_background() {
@@ -3653,6 +3708,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_in_a_jam_can_a_search_hit_be_queued_without_picking_it() {
+        use super::{Action, Card, Target, pick, suggested_hit};
+        use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+        let track = crate::model::Track { id: "song".into(), title: "Song".into(), ..Default::default() };
+        let card = Card { title: track.title.clone(), subtitle: "Artist".into(), thumbs: vec![], target: Target::Song(track.clone()), round: false, links: vec![], album: None };
+        // Both the labeled button and its compact icon.
+        for (width, in_jam) in [(460.0, true), (180.0, true), (460.0, false), (180.0, false)] {
+            let ctx = egui::Context::default();
+            let frame = |events| {
+                let mut actions = Vec::new();
+                let mut picked = false;
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 100.0));
+                ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                    let row = suggested_hit(ui, 6.0, &card, true, in_jam, &mut actions);
+                    picked = pick(&row);
+                }).textures_delta.clear();
+                (picked, actions)
+            };
+            let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let add = pos2(width - 24.0, 28.0);
+            frame(vec![Event::PointerMoved(add)]);
+            if !in_jam {
+                let (picked, actions) = frame(vec![press(add, true)]);
+                assert!(picked && actions.is_empty());
+                continue;
+            }
+            for events in [vec![press(add, true)], vec![], vec![]] {
+                let (picked, actions) = frame(events);
+                assert!(!picked && actions.is_empty());
+            }
+            let (picked, actions) = frame(vec![press(add, false)]);
+            assert!(!picked);
+            assert!(matches!(&actions[..], [Action::Enqueue(t)] if t == &track));
+
+            let body = pos2(40.0, 28.0);
+            let (picked, actions) = frame(vec![Event::PointerMoved(body), press(body, true)]);
+            assert!(picked && actions.is_empty());
         }
     }
 

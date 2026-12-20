@@ -92,3 +92,36 @@ ui-custom-order = カスタム順
 ui-newest-first = 新しい順
 ui-oldest-first = 古い順
 ui-recent = 最近
+
+ui-play-all = すべて再生
+ui-resume = 再開
+ui-resume-from = 「{ $title }」から再開
+ui-audio-quality = 音質
+ui-audio-kbps = { $kbps } kbps
+ui-audio-khz = { $khz } kHz
+ui-audio-origin-stream = ストリーミング
+ui-audio-origin-premium = Premium のストリーミング
+ui-audio-origin-downloaded = ダウンロード済み（.{ $ext }）
+ui-audio-origin-podcast = ポッドキャスト
+ui-audio-origin-cached = ストリーミング（キャッシュ済み）
+ui-audio-origin-cached-premium = Premium のストリーミング（キャッシュ済み）
+ui-duration-seconds = { $seconds } 秒
+ui-duration-minutes = { $minutes } 分
+ui-duration-minutes-seconds = { $minutes } 分 { $seconds } 秒
+ui-duration-hours = { $hours } 時間
+ui-duration-hours-minutes = { $hours } 時間 { $minutes } 分
+ui-duration-days = { $days ->
+    [one] 1 日
+   *[other] { $days } 日
+}
+ui-duration-days-hours = { $days ->
+    [one] 1 日
+   *[other] { $days } 日
+} { $hours } 時間
+ui-suggested-songs = おすすめの曲
+ui-suggested-refresh = 更新
+ui-suggested-add = このプレイリストに追加
+ui-hide-song = 曲を非表示
+ui-unhide-song = 曲の非表示を解除
+ui-export-playlist = エクスポート
+ui-preview-album-cover = アルバムのカバー画像を表示

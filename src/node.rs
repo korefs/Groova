@@ -173,13 +173,22 @@ fn extract(archive: &[u8], top: &str, zip: bool) -> anyhow::Result<Vec<u8>> {
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
         z.by_name(&format!("{top}/node.exe"))?.read_to_end(&mut out)?;
     } else {
-        let want = format!("{top}/bin/node");
-        let mut tar = tar::Archive::new(liblzma::read::XzDecoder::new(archive));
-        let mut entry = tar.entries()?.filter_map(Result::ok).find(|e| e.path().is_ok_and(|p| p.to_string_lossy() == want)).ok_or_else(|| anyhow::anyhow!("no {want} in the archive"))?;
-        entry.read_to_end(&mut out)?;
+        #[cfg(all(windows, not(test)))]
+        anyhow::bail!("expected a Node ZIP on Windows");
+        #[cfg(any(not(windows), test))]
+        extract_tar(archive, top, &mut out)?;
     }
     anyhow::ensure!(out.len() > 10_000_000, "node binary looks truncated ({} bytes)", out.len());
     Ok(out)
+}
+
+#[cfg(any(not(windows), test))]
+fn extract_tar(archive: &[u8], top: &str, out: &mut Vec<u8>) -> anyhow::Result<()> {
+    let want = format!("{top}/bin/node");
+    let mut tar = tar::Archive::new(liblzma::read::XzDecoder::new(archive));
+    let mut entry = tar.entries()?.filter_map(Result::ok).find(|e| e.path().is_ok_and(|p| p.to_string_lossy() == want)).ok_or_else(|| anyhow::anyhow!("no {want} in the archive"))?;
+    entry.read_to_end(out)?;
+    Ok(())
 }
 
 #[cfg(test)]

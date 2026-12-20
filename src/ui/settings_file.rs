@@ -35,7 +35,7 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "time_left", "sidebar_collapsed", "np_art",
+    "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "centered_full_width_search_bar", "time_left", "sidebar_collapsed", "np_art",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
@@ -245,6 +245,16 @@ mod tests {
         }
         let back = parse(&text).unwrap();
         assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned())]));
+    }
+
+    #[test]
+    fn update_channel_survives_settings_export_and_import() {
+        for channel in ["stable", "nightly"] {
+            let text = export(|key| (key == "update_channel").then(|| channel.to_owned()));
+            let saved = parse(&text).unwrap();
+            assert_eq!(saved.get("update_channel").map(String::as_str), Some(channel));
+            assert_eq!(crate::update::launch_nightly(saved.get("update_channel").map(String::as_str), None, "0.9.0", false), channel == "nightly");
+        }
     }
 
     #[test]

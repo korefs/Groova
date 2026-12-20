@@ -109,9 +109,13 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
     audio_magic(&data[start..]).then_some((header, start))
 }
 
-fn read(data_dir: &Path, video_id: &str) -> Option<(PathBuf, Header, Vec<u8>)> {
+fn read(data_dir: &Path, video_id: &str) -> Option<(PathBuf, Header, Arc<Shared>)> {
+    use std::io::Read;
     let path = path(data_dir, video_id)?;
-    let mut data = std::fs::read(&path).ok()?;
+    let mut file = std::fs::File::open(&path).ok()?;
+    let mut data = Vec::new();
+    // Enough to check the magic after even the largest valid header.
+    (&mut file).take((TAG.len() + 4 + MAX_HEADER + 8) as u64).read_to_end(&mut data).ok()?;
     let Some((h, start)) = decode(&data) else {
         log::warn!("{video_id}: the kept copy isn't readable; dropping it");
         let _ = std::fs::remove_file(&path);
@@ -120,15 +124,15 @@ fn read(data_dir: &Path, video_id: &str) -> Option<(PathBuf, Header, Vec<u8>)> {
     if h.video_id != video_id {
         return None;
     }
-    data.drain(..start);
-    Some((path, h, data))
+    let shared = Shared::from_file(file, start as u64, h.duration_ms, h.loudness_db).ok()?;
+    Some((path, h, shared))
 }
 
 /// Only a standard copy can require a network check. A miss goes straight to stream
 /// resolution, and a Premium copy is always playable, even offline.
 pub async fn open(data_dir: &Path, video_id: &str, want_premium: impl Future<Output = bool>) -> anyhow::Result<Option<Arc<Shared>>> {
     let (dir, id) = (data_dir.to_owned(), video_id.to_owned());
-    let Some((path, h, data)) = tokio::task::spawn_blocking(move || read(&dir, &id)).await? else {
+    let Some((path, h, shared)) = tokio::task::spawn_blocking(move || read(&dir, &id)).await? else {
         return Ok(None);
     };
     if !h.premium && want_premium.await {
@@ -144,7 +148,6 @@ pub async fn open(data_dir: &Path, video_id: &str, want_premium: impl Future<Out
         sample_rate: h.sample_rate,
         origin: Origin::Cached { premium: h.premium },
     };
-    let shared = Shared::from_bytes(data, h.duration_ms, h.loudness_db);
     shared.set_info(info);
     Ok(Some(shared))
 }
@@ -169,7 +172,7 @@ pub enum Skip {
 }
 
 /// A finished stream's audio, whole, if it's worth keeping.
-pub fn whole(shared: &Shared) -> Result<Vec<u8>, Skip> {
+fn whole(shared: &Shared) -> Result<Vec<bytes::Bytes>, Skip> {
     if shared.error().is_some() {
         return Err(Skip::Failed);
     }
@@ -185,17 +188,18 @@ pub fn whole(shared: &Shared) -> Result<Vec<u8>, Skip> {
     if shared.total > crate::stream::WINDOWED_FROM {
         return Err(Skip::Windowed);
     }
-    let bytes = shared.bytes().ok_or(Skip::Incomplete)?;
-    check(shared.total, &bytes)?;
-    Ok(bytes)
+    let blocks = shared.complete_blocks().ok_or(Skip::Incomplete)?;
+    check(shared.total, &blocks)?;
+    Ok(blocks)
 }
 
-/// Every byte there, and audio.
-fn check(total: u64, bytes: &[u8]) -> Result<(), Skip> {
-    if bytes.is_empty() || (total > 0 && bytes.len() as u64 != total) {
+/// Every byte there, and audio. The first file block alone contains the signature.
+fn check(total: u64, blocks: &[bytes::Bytes]) -> Result<(), Skip> {
+    let size = blocks.iter().map(|b| b.len() as u64).sum::<u64>();
+    if size == 0 || size != total {
         return Err(Skip::WrongLength);
     }
-    if !audio_magic(bytes) {
+    if !audio_magic(&blocks[0]) {
         return Err(Skip::NotAudio);
     }
     Ok(())
@@ -258,14 +262,14 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
         video_id: video_id.to_owned(),
         codec: codec_name(info.map_or(if shared.opus { Codec::Opus } else { Codec::Aac }, |i| i.codec)).to_owned(),
         itag: info.and_then(|i| i.itag),
-        kbps: info.and_then(|i| i.kbps).or_else(|| crate::quality::kbps(audio.len() as u64, shared.duration_ms, None)),
+        kbps: info.and_then(|i| i.kbps).or_else(|| crate::quality::kbps(shared.total, shared.duration_ms, None)),
         sample_rate: info.and_then(|i| i.sample_rate),
         duration_ms: shared.duration_ms,
         loudness_db: shared.loudness_db,
         premium,
         saved_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
     };
-    let file = encode(&header, &audio);
+    let prefix = encode(&header, &[]);
     let now = epochs();
     if now.as_ref().and_then(|m| m.get(data_dir).copied()).unwrap_or(0) != epoch {
         return Err(Skip::Cleared);
@@ -273,12 +277,21 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
     if downloaded() {
         return Err(Skip::Downloaded);
     }
-    if let Err(e) = crate::cache::write_atomic(&path, &file) {
+    if let Err(e) = crate::cache::write_with(&path, |file| {
+        use std::io::Write;
+        file.write_all(&prefix)?;
+        for block in audio {
+            if shared.cancelled() { return Err(std::io::ErrorKind::Interrupted.into()); }
+            file.write_all(&block)?;
+        }
+        Ok(())
+    }) {
+        if shared.cancelled() { return Err(Skip::Stopped); }
         log::warn!("{video_id}: couldn't keep the stream on disk: {e}");
         return Err(Skip::NotAudio);
     }
     drop(now);
-    log::info!("{video_id}: kept on disk ({} bytes)", audio.len());
+    log::info!("{video_id}: kept on disk ({} bytes)", shared.total);
     Ok(())
 }
 
@@ -367,9 +380,10 @@ mod tests {
         // Not audio: an error page, say.
         assert_eq!(whole(&Shared::from_bytes(b"<html>nope</html>".to_vec(), 1000, None)), Err(Skip::NotAudio));
         // Fewer bytes than the stream said.
-        assert_eq!(check(2000, &mp4(1000)), Err(Skip::WrongLength));
+        let blocks = [mp4(1000).into()];
+        assert_eq!(check(2000, &blocks), Err(Skip::WrongLength));
         assert_eq!(check(0, &[]), Err(Skip::WrongLength));
-        assert_eq!(check(1000, &mp4(1000)), Ok(()));
+        assert_eq!(check(1000, &blocks), Ok(()));
     }
 
     #[tokio::test]
@@ -389,6 +403,26 @@ mod tests {
         // No name that reaches out of the folder.
         assert_eq!(store(&d, "../escape", &s, epoch(&d), || false), Err(Skip::NotAudio));
         assert!(open(&d, "../song1", async { false }).await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn multiple_blocks_roundtrip_without_copying_the_payload_or_playing_the_prefix() {
+        use std::io::Read;
+        let d = data_dir("blocks");
+        let mut data = mp4(1_234_567);
+        for (i, b) in data[8..].iter_mut().enumerate() { *b = (i % 251) as u8; }
+        let s = finished(data.clone(), Origin::Stream);
+        let blocks = whole(&s).unwrap();
+        let same = whole(&s).unwrap();
+        assert!(blocks.len() > 2);
+        assert!(blocks.iter().zip(same).all(|(a, b)| a.as_ptr() == b.as_ptr()));
+        store(&d, "blocks", &s, epoch(&d), || false).unwrap();
+        let copy = open(&d, "blocks", async { false }).await.unwrap().unwrap();
+        assert!(copy.complete_blocks().is_none());
+        let mut bytes = Vec::new();
+        crate::stream::StreamReader::new(copy).read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, data);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -468,6 +468,7 @@ struct Meter<S> {
     bass: Vec<f32>,
     bass_alpha: f32,
     gate: Option<GaplessGate>,
+    first_sample: bool,
     aborted: bool,
     /// The pause fade's gain, how far it moves each sample (with the fade on, and off),
     /// and `silenced` as last seen.
@@ -495,7 +496,7 @@ impl<S: rodio::Source> Meter<S> {
         let bass_alpha = 1.0 - (-std::f32::consts::TAU * BASS_CUTOFF_HZ / inner.sample_rate().get() as f32).exp();
         let mut m = Self {
             inner, status, norm: Arc::new(AtomicU32::new(1f32.to_bits())), cur_norm: 1.0, norm_alpha: 1.0,
-            fade_out, seen_out: 0, ramp: None, bass, bass_alpha, gate: None, aborted: false,
+            fade_out, seen_out: 0, ramp: None, bass, bass_alpha, gate: None, first_sample: crate::perf::enabled(), aborted: false,
             pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None, tail: None, phase: 0,
         };
         m.pause_step = 1.0 / m.samples(PAUSE_FADE_MS) as f32;
@@ -589,6 +590,10 @@ impl<S: rodio::Source> Iterator for Meter<S> {
             self.status.active_norm.store(self.cur_norm.to_bits(), Ordering::Relaxed);
         }
         let mut s = self.raw()? * self.cur_norm;
+        if self.first_sample {
+            self.first_sample = false;
+            crate::perf::first_sample();
+        }
         if let Some(ramp) = &mut self.ramp {
             let gain = ramp.gains();
             let mut bass = 0.0;
@@ -2270,12 +2275,9 @@ fn run(
                     && queued.is_none())
                     .then(|| shared.as_ref().map(|c| c.failed_flag()))
                     .flatten();
-                let Some(prev_failed) = prev_failed else {
-                    if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
-                        s.cancel();
-                    }
-                    continue;
-                };
+                // Drop only this decoder. The backend may already have handed
+                // its buffer to a new play or to a stage after a pause.
+                let Some(prev_failed) = prev_failed else { continue };
                 let gain = norm_gain(&status, Some(&s));
                 let (next_fade_out, next_norm) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(gain.to_bits())));
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
@@ -2299,9 +2301,7 @@ fn run(
                 if status.wanted_gen.compare_exchange(current, q.generation, Ordering::AcqRel, Ordering::Relaxed).is_err() {
                     log::debug!("audio: dropping gapless generation {generation}, wanted_gen moved on");
                     clear(&mut player, &output);
-                    if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &q.shared)) {
-                        q.shared.cancel();
-                    }
+                    // The new play may be using the same staged stream.
                     current = 0;
                     continue;
                 }

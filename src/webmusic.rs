@@ -21,6 +21,25 @@ use crate::jsc::Solver;
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VERSION: &str = "1.20260707.12.00";
 
+/// A fixed-size body even if the underlying file grows during the request. A
+/// truncation is an error rather than a successful finalize of a shorter song.
+async fn upload_body(path: &Path, name: &str) -> anyhow::Result<(u64, reqwest::Body)> {
+    use tokio::io::AsyncReadExt;
+    let file = tokio::fs::File::open(path).await?;
+    let meta = file.metadata().await?;
+    let len = meta.len();
+    anyhow::ensure!(meta.is_file() && len > 0, "{name} isn't a non-empty file");
+    anyhow::ensure!(len <= 300 * 1024 * 1024, "{name} is larger than 300 MB");
+    let chunks = futures_util::stream::try_unfold((file, len), |(mut file, left)| async move {
+        if left == 0 { return Ok::<_, std::io::Error>(None); }
+        let n = left.min(64 * 1024);
+        let mut bytes = vec![0; n as usize];
+        file.read_exact(&mut bytes).await?;
+        Ok(Some((bytes, (file, left - n))))
+    });
+    Ok((len, reqwest::Body::wrap_stream(chunks)))
+}
+
 /// `resp` if it succeeded; otherwise its status with the start of what the server said,
 /// which says why (a bare status doesn't).
 async fn checked(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
@@ -323,9 +342,7 @@ impl Session {
     /// music.youtube.com.
     pub async fn upload(&self, http: &reqwest::Client, path: &Path) -> anyhow::Result<()> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let p = path.to_owned();
-        let bytes = tokio::task::spawn_blocking(move || std::fs::read(p)).await??;
-        anyhow::ensure!(bytes.len() <= 300 * 1024 * 1024, "{name} is larger than 300 MB");
+        let bytes = upload_body(path, &name).await?;
         let start = format!("https://upload.youtube.com/upload/usermusic/http?authuser={}", self.session_index);
         self.resumable(http, &start, "https://music.youtube.com/", format!("filename={name}"), bytes, 600).await?;
         Ok(())
@@ -335,14 +352,14 @@ impl Session {
     /// music.youtube.com: the id of the uploaded image, for `ytm::set_playlist_cover`.
     pub async fn upload_playlist_cover(&self, http: &reqwest::Client, playlist_id: &str, jpeg: Vec<u8>) -> anyhow::Result<String> {
         let referer = format!("https://music.youtube.com/playlist?list={playlist_id}");
-        let done = self.resumable(http, "https://music.youtube.com/playlist_image_upload/playlist_custom_thumbnail", &referer, String::new(), jpeg, 60).await?;
+        let done = self.resumable(http, "https://music.youtube.com/playlist_image_upload/playlist_custom_thumbnail", &referer, String::new(), (jpeg.len() as u64, jpeg.into()), 60).await?;
         let answer: Value = done.json().await?;
         answer["encryptedBlobId"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't take the picture"))
     }
 
     /// A resumable upload, started at `start` and then sent in one go, with the web
     /// client's headers and the visitor ID on both requests. The finishing response.
-    async fn resumable(&self, http: &reqwest::Client, start: &str, referer: &str, start_body: String, bytes: Vec<u8>, send_secs: u64) -> anyhow::Result<reqwest::Response> {
+    async fn resumable(&self, http: &reqwest::Client, start: &str, referer: &str, start_body: String, (len, bytes): (u64, reqwest::Body), send_secs: u64) -> anyhow::Result<reqwest::Response> {
         const ORIGIN: &str = "https://music.youtube.com";
         let req = |url: &str| -> anyhow::Result<reqwest::RequestBuilder> {
             let mut req = http
@@ -355,7 +372,7 @@ impl Session {
                 .header("X-YouTube-Client-Version", VERSION)
                 .header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
                 .header("X-Goog-Upload-Protocol", "resumable")
-                .header("X-Goog-Upload-Header-Content-Length", bytes.len().to_string());
+                .header("X-Goog-Upload-Header-Content-Length", len);
             if let Some(v) = &self.visitor_data {
                 req = req.header("X-Goog-Visitor-Id", v);
             }
@@ -370,7 +387,7 @@ impl Session {
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| anyhow::anyhow!("YouTube Music didn't accept the upload"))?
             .to_owned();
-        let send = req(&url)?.header("X-Goog-Upload-Command", "upload, finalize").header("X-Goog-Upload-Offset", "0").body(bytes);
+        let send = req(&url)?.header("X-Goog-Upload-Command", "upload, finalize").header("X-Goog-Upload-Offset", "0").header(reqwest::header::CONTENT_LENGTH, len).body(bytes);
         checked(send.timeout(std::time::Duration::from_secs(send_secs)).send().await?).await
     }
 
@@ -524,6 +541,59 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn uploading_validates_size_before_reading_and_streams_the_announced_bytes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let path = std::env::temp_dir().join(format!("groova-upload-{}.mp3", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        assert!(upload_body(&path, "empty").await.is_err());
+        file.set_len(300 * 1024 * 1024 + 1).unwrap();
+        assert!(upload_body(&path, "big").await.is_err());
+        drop(file);
+        let data: Vec<u8> = (0..150_001).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let body = upload_body(&path, "test").await.unwrap();
+        assert_eq!(body.0, data.len() as u64);
+        // A later append must not alter either the protocol or the body.
+        std::fs::File::options().write(true).open(&path).unwrap().set_len(body.0 + 1).unwrap();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let target = url.clone();
+        let listener = tokio::spawn(async move {
+            for command in ["start", "upload, finalize"] {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") { header.push(socket.read_u8().await.unwrap()); }
+                let header = String::from_utf8(header).unwrap().to_lowercase();
+                assert!(header.contains(&format!("x-goog-upload-command: {command}\r\n")));
+                assert!(header.contains("x-goog-upload-header-content-length: 150001\r\n"));
+                let want = if command == "start" { b"filename=test".as_slice() } else { &data };
+                assert!(header.contains(&format!("\r\ncontent-length: {}\r\n", want.len())));
+                let mut buf = vec![0; want.len()];
+                socket.read_exact(&mut buf).await.unwrap();
+                assert_eq!(buf, want);
+                let answer = format!("HTTP/1.1 200 OK\r\nX-Goog-Upload-URL: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let session = Session::new("SAPISID=test".into(), 0, None);
+        session.resumable(&http, &url, &url, "filename=test".into(), body, 5).await.unwrap();
+        listener.await.unwrap();
+        // Both readers own their handles. Cancel one before dispatch, and truncate
+        // the other before the first block; neither may send a successful short upload.
+        let (first, second) = tokio::join!(upload_body(&path, "cancel"), upload_body(&path, "truncate"));
+        drop(first.unwrap());
+        let (len, bytes) = second.unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_len(1).unwrap();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let request = http.post(url).header(reqwest::header::CONTENT_LENGTH, len).body(bytes);
+        let error = request.timeout(std::time::Duration::from_secs(5)).send().await.unwrap_err();
+        assert!(!error.is_timeout() && !error.is_connect());
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn a_session_needs_a_sapisid_with_a_value() {

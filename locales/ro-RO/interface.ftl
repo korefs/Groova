@@ -118,3 +118,13 @@ ui-oldest-first = Cele mai vechi întâi
 ui-recent = Recente
 
 ui-preview-album-cover = Previzualizează coperta albumului
+
+ui-audio-quality = Audio
+ui-audio-kbps = { $kbps } kbps
+ui-audio-khz = { $khz } kHz
+ui-audio-origin-stream = Flux audio
+ui-audio-origin-premium = Flux Premium
+ui-audio-origin-downloaded = Descărcată (.{ $ext })
+ui-audio-origin-podcast = Podcast
+ui-audio-origin-cached = Flux audio salvat pe disc
+ui-audio-origin-cached-premium = Flux Premium salvat pe disc

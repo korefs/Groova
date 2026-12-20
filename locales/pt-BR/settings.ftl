@@ -386,6 +386,12 @@ settings-listenbrainz-server-invalid = o servidor deve ser um endereço web, com
 # After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
 settings-listenbrainz-not-a-server = esse endereço de servidor não responde como a API do ListenBrainz
 
+## Sharing
+
+settings-sharing = Compartilhamento
+settings-youtube-links = Copiar como links do YouTube
+settings-youtube-links-desc = Usar youtube.com em vez do Groova para músicas e do YouTube Music para os demais links.
+
 ## Language
 
 # { $language } is the system's language, in its own name.
@@ -409,7 +415,7 @@ settings-open-on = Abrir em
 settings-open-on-desc = A página em que o app inicia. As abas da Biblioteca exigem login, exceto Downloads; desconectado, o app abre na página Início.
 settings-home = Início
 settings-close-to-tray-desc-linux = Mantém um ícone na bandeja. Clicar em × esconde a janela lá e a música continua. O menu do ícone traz de volta, esconde ou sai. Clicar na música nos controles de mídia do sistema também traz de volta, e Ctrl+Q sai.
-settings-close-to-tray-desc = Mantém um ícone na bandeja. Clicar em × esconde a janela lá e a música continua. Clique no ícone para trazer de volta, ou clique com o botão direito para esconder, mostrar ou sair.
+settings-close-to-tray-desc = Mantém um ícone na bandeja. Clicar em × esconde a janela lá e a música continua. Clique no ícone para mostrar ou ocultar a janela. Clique com o botão direito para mostrar, ocultar ou sair.
 settings-close-to-tray = Fechar para a bandeja
 settings-autostart = Abrir ao entrar no sistema
 settings-autostart-desc = Inicia o app quando você entra no computador. “Na bandeja” também ativa “Fechar para a bandeja”.
@@ -419,7 +425,7 @@ settings-autostart-minimized = Minimizado
 settings-autostart-tray = Na bandeja
 settings-autostart-failed = Não foi possível alterar o que inicia com o computador: { $error }
 settings-tray-click-plays = Clicar no ícone da bandeja para reproduzir ou pausar
-settings-tray-click-plays-desc = Um clique no ícone reproduz ou pausa, um instante depois, em vez de trazer a janela de volta. Um clique duplo traz a janela de volta, assim como um clique quando não há nada para reproduzir.
+settings-tray-click-plays-desc = Um clique no ícone reproduz ou pausa após um instante. Um clique duplo mostra ou oculta a janela, assim como um clique simples quando não há nada para reproduzir.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-tray-no-gtk = O ícone da bandeja precisa do GTK, que não pôde iniciar ({ $error }).
 settings-tray-no-appindicator = O ícone da bandeja precisa da biblioteca AppIndicator, que não está instalada: libayatana-appindicator3-1 no Debian e Ubuntu, libayatana-appindicator-gtk3 no Fedora (no Bazzite, Silverblue e outros sistemas atômicos: rpm-ostree install libayatana-appindicator-gtk3 e reinicie o computador), libayatana-appindicator no Arch.

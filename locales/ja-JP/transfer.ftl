@@ -158,3 +158,73 @@ transfer-error-no-songs = その Spotify プレイリストには曲がありま
 transfer-error-library-sign-in = Spotify からライブラリが返されませんでした。Spotify にもう一度サインインしてください
 transfer-error-liked-sign-in = Spotify からお気に入りの曲が返されませんでした。Spotify にもう一度サインインしてください
 transfer-error-expired = Spotify のサインイン期限が切れました。Spotify にもう一度サインインしてください
+
+transfer-start-batch = { $count } 件の移行を開始
+transfer-batch-destination = 各プレイリストは個別の非公開プレイリストとして作成されます。移行元の「お気に入りの曲」は移行先の「高く評価した曲」に追加されます。
+transfer-batch-sequence = 移行は1件ずつ実行され、候補の確認が必要になると一時停止します。
+transfer-batch-pending = { $count ->
+    [one] 待機中の移行：1 件
+   *[other] 待機中の移行：{ $count } 件
+    }
+transfer-paste-sp-dc = sp_dc Cookie を貼り付け
+transfer-sp-dc-hint = sp_dc Cookie の値
+transfer-pick-song = 使用する曲をクリックしてください。
+transfer-open-playlist-part = プレイリスト { $part } を開く
+transfer-batch-complete = 一括移行完了
+sync-title = 同期対象のプレイリスト
+sync-keep = 同期を維持
+sync-keep-desc = 後から移行元に追加した曲も、このプレイリストに自動で追加します。
+sync-check-now = 今すぐ確認
+sync-open-playlist = プレイリストを開く
+sync-stop = 同期を停止
+sync-review = 確認
+sync-use-sign-in = 現在のアカウントで同期
+sync-other-sign-in = 移行先の別のアカウントで作成
+sync-checking = 移行元を確認中…
+sync-up-to-date = 最新の状態です
+sync-never-checked = まだ確認していません
+sync-checked-now = たった今確認しました
+sync-checked-minutes = { $count } 分前に確認
+sync-checked-hours = { $count ->
+    [one] 1 時間前に確認
+   *[other] { $count } 時間前に確認
+}
+sync-checked-days = { $count ->
+    [one] 昨日確認
+   *[other] { $count } 日前に確認
+}
+sync-added = { $count ->
+    [one] 1 曲を追加しました
+   *[other] { $count } 曲を追加しました
+}
+sync-to-review = { $count ->
+    [one] 新たに1曲の確認が必要です
+   *[other] 新たに { $count } 曲の確認が必要です
+}
+sync-nothing-to-review = 確認が必要な曲はありません
+sync-error-other-account = このプレイリストは移行先の別のアカウントで同期されています
+sync-paused-sign-in = 一時停止中 · 移行元に再ログインしてください
+sync-unreadable = 移行元のプレイリストが削除されたか非公開になったため、読み込めません
+sync-playlist-gone = 移行先のプレイリストが削除されました
+sync-needs-you = 要確認
+sync-notice = { $count ->
+    [one] 「{ $name }」に1曲追加しました
+   *[other] 「{ $name }」に { $count } 曲追加しました
+}
+sync-auto = 同期対象のプレイリストを確認
+sync-auto-desc = アプリが開いている間、移行元に新しく追加された曲がないか確認します。
+sync-auto-off = オフ
+sync-auto-start = アプリの起動時
+sync-auto-hours = 6時間ごと
+sync-remove = 移行元で削除された曲も削除
+sync-removed = { $count ->
+    [one] 1 曲を削除しました
+   *[other] { $count } 曲を削除しました
+}
+sync-notice-removed = { $count ->
+    [one] 「{ $name }」から1曲削除しました
+   *[other] 「{ $name }」から { $count } 曲削除しました
+}
+sync-error-empty = 移行元から空のプレイリストが返されたため、曲は削除しませんでした
+sync-error-remove = 移行先のプレイリストから曲を削除できませんでした
+sync-tag = 移行元から同期

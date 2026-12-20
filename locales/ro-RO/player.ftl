@@ -86,3 +86,6 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = La sfârșitul piesei
 player-search-lyrics = Caută versuri…
 player-reset-lyrics = Revino la versurile alese automat
+
+player-most-replayed = Cel mai redat fragment
+player-most-replayed-at = Cel mai redat fragment · { $time }
