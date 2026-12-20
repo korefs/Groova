@@ -677,10 +677,7 @@ impl Queue {
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
-        let entry = entry.into();
-        self.note_added(&entry.track.id);
-        self.picks_inserted(at);
-        self.entries.insert(at, entry);
+        self.insert_at(at, entry);
         if self.index.is_some() {
             return false;
         }
@@ -859,7 +856,12 @@ impl Queue {
     /// first). The song playing goes on playing.
     pub fn insert_at(&mut self, gap: usize, entry: impl Into<Entry>) {
         let gap = gap.min(self.entries.len());
-        let entry = entry.into();
+        let mut entry = entry.into();
+        // A request inserted ahead of or inside a transferred block belongs
+        // to that block too, even if a playlist row shares its track ID.
+        if entry.manual && self.entries.get(gap).is_some_and(|e| e.carried) {
+            entry.carried = true;
+        }
         self.note_added(&entry.track.id);
         self.picks_inserted(gap);
         self.entries.insert(gap, entry);
@@ -1289,6 +1291,40 @@ mod tests {
             q.replace_keeping_shuffle(vec![track("new"), track("end")], 0, None);
             q.add_many(requests, true);
             assert_eq!(ids(&q), ["new", "X", "D", "X", "end"]);
+        }
+    }
+
+    #[test]
+    fn play_next_stays_ahead_of_carried_requests_across_shuffle_and_the_next_pick() {
+        for already_shuffled in [false, true] {
+            for next in ["N", "X", "P"] {
+                let mut q = queue(&["old"], 0, Repeat::Off);
+                if already_shuffled {
+                    q.toggle_shuffle();
+                }
+                q.enqueue(Entry::manual(track("X")));
+                q.play_next(Entry::manual(track("X")));
+                q.insert_at(2, Entry::manual(track("D")));
+                let requests = q.manual_to_come(true, false);
+                q.replace_keeping_shuffle(vec![track("X"), track("P")], 1, None);
+                q.add_many(requests, true);
+                q.play_next(Entry::manual(track(next)));
+                for _ in 0..2 {
+                    if !q.shuffled() {
+                        assert_eq!(ids(&q), ["X", "P", next, "X", "D", "X"]);
+                        q.toggle_shuffle();
+                    }
+                    assert_eq!(ids(&q), ["P", next, "X", "D", "X", "X"]);
+                    q.toggle_shuffle();
+                    assert_eq!(q.index, Some(1));
+                    assert_eq!(ids(&q), ["X", "P", next, "X", "D", "X"]);
+                    assert!(q.entries[2..].iter().all(|e| e.manual));
+                }
+                let requests = q.manual_to_come(true, false);
+                q.replace_keeping_shuffle(vec![track("new"), track("end")], 0, None);
+                q.add_many(requests, true);
+                assert_eq!(ids(&q), ["new", next, "X", "D", "X", "end"]);
+            }
         }
     }
 
