@@ -2035,6 +2035,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
         icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        if active_lyrics {
+            // Match the player bar's active mark, below the focus ring.
+            ui.painter().circle_filled(center + vec2(0.0, 18.0), 2.0, color.gamma_multiply(reveal));
+        }
         if resp.clicked() {
             match key {
                 "prev" if enabled => app.prev(),
