@@ -307,6 +307,9 @@ impl App {
                     if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
+                        if self.playing_id() == Some(video_id.as_str()) {
+                            self.restore_session_audio();
+                        }
                         self.toast(crate::tr!("status-video-unavailable"));
                     }
                 }
@@ -1321,6 +1324,9 @@ impl App {
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
         if generation == self.generation {
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
+                return;
+            }
+            if account_block(&msg, self.logged_in).is_none() && self.buffering && self.restore_session_audio() {
                 return;
             }
             self.buffering = false;

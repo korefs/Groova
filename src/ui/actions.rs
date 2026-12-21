@@ -298,6 +298,7 @@ impl App {
             // Settings › Music videos › Show music videos: the default for new plays, not
             // the switch's choice for this one.
             Action::ToggleVideo => {
+                self.session_video = false;
                 self.show_video = !self.show_video;
                 // Its song is playing: a video only stays in time with its own audio. A
                 // song's music video goes with Video off; Video on leaves a song be.
@@ -312,6 +313,7 @@ impl App {
             // The Song/Video switch, on a song's music video or a music video itself. The
             // choice is for this play only: the setting stays as it was.
             Action::SongVideo(video) => {
+                self.session_video = video && self.remember_video && self.show_video && !self.jam.active();
                 if video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
                 } else if video {

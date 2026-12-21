@@ -3382,6 +3382,10 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-remember-video"), Some(tr!("settings-remember-video-desc")), |ui| {
+            toggle(ui, &mut app.remember_video, tr!("settings-remember-video"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-video-quality"), Some(tr!("settings-video-quality-desc")), |ui| {
             let label = |h: u32| format!("{h}p");
             let btn = dropdown_button(ui, &label(app.video_quality), 120.0, tr!("settings-video-quality"));
