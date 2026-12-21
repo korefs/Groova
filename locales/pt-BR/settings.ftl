@@ -52,6 +52,8 @@ settings-switching = Alternando…
 
 ## Playback
 
+settings-keep-queued = Manter músicas da fila ao iniciar outra reprodução
+settings-keep-queued-desc = Depois da nova música, toque as que você adicionou manualmente, na ordem da fila. Não afeta as Jams.
 settings-autoplay = Reprodução automática
 settings-autoplay-desc = Continua tocando músicas parecidas quando a fila acaba.
 settings-pick-up-queue = Retomar a fila de outros dispositivos

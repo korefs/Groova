@@ -3147,6 +3147,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-keep-queued"), Some(tr!("settings-keep-queued-desc")), |ui| {
+            toggle(ui, &mut app.keep_queued, tr!("settings-keep-queued"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
             toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
         });
