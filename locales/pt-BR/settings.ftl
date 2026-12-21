@@ -107,6 +107,8 @@ settings-ratings-hold-to-remove = Segure para remover a curtida
 
 settings-sound = Som
 settings-volume-normalization = Normalização de volume
+settings-hide-disconnected-hdmi = Ocultar saídas HDMI desconectadas
+settings-hide-disconnected-hdmi-desc = Oculte saídas HDMI apenas quando todas as telas da placa de som estiverem desconectadas. A saída selecionada continua visível.
 settings-logarithmic-volume = Volume logarítmico
 settings-logarithmic-volume-desc = Espaça o controle de volume como o ouvido percebe o volume, para que os níveis baixos não fiquem comprimidos nos primeiros pixels.
 settings-fade-when-pausing = Reduzir o som gradualmente ao pausar

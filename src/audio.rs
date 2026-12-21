@@ -1868,6 +1868,60 @@ pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
     offered(all, picked)
 }
 
+// ALSA's HDMI DEV index is not an ELD pin number. Never guess which port
+// is live on a mixed card. Only use unanimous, complete reports on menu open.
+#[cfg(target_os = "linux")]
+pub fn hide_disconnected_hdmi(outputs: &mut Vec<OutputDevice>, picked: Option<&str>) {
+    filter_hdmi(outputs, picked, |card| {
+        let path = std::path::Path::new("/proc/asound").join(card);
+        if std::fs::read_to_string(path.join("id")).ok()?.trim() != card {
+            return None;
+        }
+        let mut reports = Vec::new();
+        for entry in std::fs::read_dir(path).ok()? {
+            let entry = entry.ok()?;
+            if entry.file_name().to_str()?.starts_with("eld#") {
+                reports.push(std::fs::read_to_string(entry.path()).ok()?);
+            }
+        }
+        Some(reports)
+    });
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn filter_hdmi(outputs: &mut Vec<OutputDevice>, picked: Option<&str>, mut read: impl FnMut(&str) -> Option<Vec<String>>) {
+    fn disconnected(report: &str) -> bool {
+        let zero = |key| {
+            let mut rows = report.lines().map(str::split_whitespace).filter(|r| r.clone().next() == Some(key));
+            rows.next().is_some_and(|r| r.eq([key, "0"])) && rows.next().is_none()
+        };
+        zero("monitor_present") && zero("eld_valid")
+    }
+    let hdmi = |d: &OutputDevice| {
+        let (card, dev) = d.id.strip_prefix("alsa:hdmi:CARD=")?.split_once(",DEV=")?;
+        if card.is_empty() || !card.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+            return None;
+        }
+        Some((card.to_owned(), dev.parse::<usize>().ok()?))
+    };
+    let mut ports = std::collections::HashMap::<String, usize>::new();
+    for (card, dev) in outputs.iter().filter_map(hdmi) {
+        let last = ports.entry(card).or_default();
+        *last = (*last).max(dev);
+    }
+    let mut cards = std::collections::HashMap::new();
+    outputs.retain(|d| {
+        if picked == Some(&d.id) {
+            return true;
+        }
+        let Some((card, _)) = hdmi(d) else { return true };
+        let last = ports[&card];
+        *cards.entry(card.clone()).or_insert_with(|| {
+            read(&card).is_none_or(|reports| reports.len() <= last || !reports.iter().all(|s| disconnected(s)))
+        })
+    });
+}
+
 /// What of `all` to offer, by name. Linux's ALSA lists each output many ways (#337): its
 /// card's default, front, the surround layouts, S/PDIF, plughw and hw, all under the
 /// output's one name; and plugins that aren't outputs at all. Each output is offered
@@ -3065,6 +3119,31 @@ mod tests {
 
     fn ids(list: &[OutputDevice]) -> Vec<&str> {
         list.iter().map(|d| d.id.as_str()).collect()
+    }
+
+    #[test]
+    fn only_confirmed_disconnected_hdmi_is_hidden() {
+        let absent = "monitor_present  0\neld_valid\t0\n".to_owned();
+        let mut devices = offered(alsa_listing(), None);
+        let all = devices.clone();
+        let selected = "alsa:hdmi:CARD=HDMI,DEV=1";
+        for reports in [None, Some(vec![]), Some(vec![absent.clone()]), Some(vec![absent.clone(), "monitor_present 1\neld_valid 0".into()]),
+            Some(vec![absent.clone(), "monitor_present 0".into()]), Some(vec![absent.clone(), "monitor_present 0\neld_valid 1".into()])] {
+            super::filter_hdmi(&mut devices, None, |_| reports.clone());
+            assert!(devices == all);
+        }
+        let mut reads = 0;
+        super::filter_hdmi(&mut devices, Some(selected), |card| {
+            assert_eq!(card, "HDMI");
+            reads += 1;
+            Some(vec![absent.clone(), absent.clone()])
+        });
+        assert_eq!(reads, 1);
+        assert!(ids(&devices).contains(&selected));
+        assert_eq!(devices.len(), all.len() - 1);
+        super::filter_hdmi(&mut devices, None, |_| Some(vec![absent.clone(); 2]));
+        assert_eq!(devices.len(), all.len() - 2);
+        assert!(devices.iter().all(|d| !d.id.starts_with("alsa:hdmi:")));
     }
 
     #[test]

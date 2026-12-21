@@ -3364,6 +3364,12 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        if cfg!(target_os = "linux") {
+            setting_row(ui, tr!("settings-hide-disconnected-hdmi"), Some(tr!("settings-hide-disconnected-hdmi-desc")), |ui| {
+                toggle(ui, &mut app.hide_disconnected_hdmi, tr!("settings-hide-disconnected-hdmi"));
+            });
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-logarithmic-volume"), Some(tr!("settings-logarithmic-volume-desc")), |ui| {
             if toggle(ui, &mut app.log_volume, tr!("settings-logarithmic-volume")).changed() {
                 app.audio.set_log_volume(app.log_volume);
@@ -5287,6 +5293,10 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             Destination::Remote { .. } => None,
         };
         app.output_devices = crate::audio::output_devices(card);
+        #[cfg(target_os = "linux")]
+        if app.hide_disconnected_hdmi {
+            crate::audio::hide_disconnected_hdmi(&mut app.output_devices, card);
+        }
         destination::discover();
         // The time first: reading it inside `data_mut` would wait on the lock it holds.
         let now = popup.ctx().input(|i| i.time);
