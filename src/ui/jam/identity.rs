@@ -39,6 +39,15 @@ impl Session {
     fn mood(&self, m: &Member) -> Option<Mood> {
         self.moods.get(&m.id).filter(|(_, at)| at.elapsed() < Duration::from_secs(4)).map(|(mood, _)| *mood)
     }
+
+    fn edit_profile(&mut self) {
+        self.draft.get_or_insert_with(|| (self.nickname.as_ref().unwrap_or(&self.name).clone(), self.profile.clone()));
+        self.scroll_to_profile = true;
+    }
+
+    pub(super) fn member_profile<'a>(&'a self, member: &'a Member) -> &'a Profile {
+        if !self.profiles && member.id == self.you { &self.profile } else { &member.profile }
+    }
 }
 
 pub(super) fn publish(app: &App) {
@@ -77,6 +86,10 @@ pub(super) fn editor(ui: &mut Ui, name: &mut String, profile: &mut Profile, acco
         field(ui, &mut profile.status, crate::tr!("jam-status-hint"), 48);
     });
     divider(ui);
+    avatar_choices(ui, profile);
+}
+
+fn avatar_choices(ui: &mut Ui, profile: &mut Profile) {
     ui.add_space(10.0);
     ui.label(RichText::new(crate::tr!("jam-avatar")).font(theme::semibold(14.5)).color(theme::text()));
     ui.add_space(6.0);
@@ -112,7 +125,11 @@ fn reactions(ui: &mut Ui, s: &mut Session) {
         }
         ui.add_space(8.0);
         if widgets::icon_chip(ui, icon::CIRCLE_USER, crate::tr!("jam-profile"), s.draft.is_some()).clicked() {
-            s.draft = if s.draft.is_some() { None } else { Some((s.nickname.as_ref().unwrap_or(&s.name).clone(), s.profile.clone())) };
+            if s.draft.is_some() {
+                s.draft = None;
+            } else {
+                s.edit_profile();
+            }
         }
     });
 }
@@ -131,19 +148,27 @@ pub(super) fn people(app: &mut App, ui: &mut Ui) {
     }
     section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = s.members.len())));
     let mut publish_now = false;
+    let mut edit_avatar = false;
     settings_card(ui, |ui| {
         ui.add_space(6.0);
-        if s.profiles && ready {
-            reactions(ui, s);
+        if ready && (s.profiles || s.draft.is_some()) {
+            if s.profiles { reactions(ui, s); }
             if let Some((name, profile)) = &mut s.draft {
-                editor(ui, name, profile, app.account_name.as_deref());
+                if s.profiles {
+                    editor(ui, name, profile, app.account_name.as_deref());
+                } else {
+                    avatar_choices(ui, profile);
+                }
+                if std::mem::take(&mut s.scroll_to_profile) {
+                    ui.scroll_to_cursor(Some(egui::Align::Center));
+                }
                 let mut cancel = false;
                 ui.horizontal(|ui| {
                     publish_now = pill(ui, crate::tr!("ui-done"), Some(icon::CHECK), true).clicked();
                     cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
                 });
                 if publish_now && let Some((name, profile)) = s.draft.take() {
-                    s.nickname = Some(name);
+                    if s.profiles { s.nickname = Some(name); }
                     s.profile = profile;
                 }
                 if cancel { s.draft = None; }
@@ -155,8 +180,15 @@ pub(super) fn people(app: &mut App, ui: &mut Ui) {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
             let y = r.center().y;
             let avatar = Rect::from_center_size(pos2(r.left() + 21.0, y), vec2(40.0, 40.0));
-            let profile = if !s.profiles && m.id == s.you { &s.profile } else { &m.profile };
+            let profile = s.member_profile(m);
             cat::paint(ui, avatar, profile, s.mood(m), playing);
+            if ready && m.id == s.you {
+                let label = crate::tr!("jam-profile");
+                let button = widgets::named(ui.interact(avatar, ui.scope_id().with("my-jam-avatar"), Sense::click()), label)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label);
+                widgets::focus_ring(ui, &button, avatar, avatar.width() / 2.0);
+                edit_avatar = button.clicked();
+            }
             let name = if m.id == s.you { crate::tr!("jam-yourself", name = m.name.as_str()) } else { m.name.clone() };
             let mut end = r.right() - 4.0;
             if m.id == s.host {
@@ -177,7 +209,22 @@ pub(super) fn people(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     });
+    if edit_avatar { s.edit_profile(); }
     if publish_now { publish(app); }
+}
+
+#[test]
+fn reopening_my_avatar_keeps_unsaved_choices_until_done() {
+    let mut s = Session { nickname: Some("Sam".into()), ..Default::default() };
+    s.edit_profile();
+    let (name, profile) = s.draft.as_mut().unwrap();
+    assert_eq!(name, "Sam");
+    profile.cat = 2;
+    profile.color = 5;
+    s.edit_profile();
+    let (_, draft) = s.draft.as_ref().unwrap();
+    assert_eq!((draft.cat, draft.color), (2, 5));
+    assert_eq!(s.profile, Profile::default());
 }
 
 #[test]

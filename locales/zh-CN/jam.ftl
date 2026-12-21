@@ -2,6 +2,7 @@
 
 jam-start = 开始即兴表演
 jam-end = 结束堵塞
+jam-confirm-end = 要为所有人结束一起听吗？
 jam-leave = 离开果酱
 jam-intro = 开始即兴演奏，朋友们会同时听到您演奏的内容。每个人都在自己的Groova上收听，任何人都可以添加歌曲。
 jam-guest = 客人

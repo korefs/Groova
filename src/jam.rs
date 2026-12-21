@@ -26,6 +26,7 @@ mod direct;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
 pub const SERVER: &str = "wss://jam.groova.cc";
+#[cfg(test)]
 pub const SECONDARY_SERVER: &str = "wss://jam-2.axurion.co";
 
 /// The UI accepts a secure origin, not a room link or a URL containing credentials.

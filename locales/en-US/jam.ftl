@@ -1,7 +1,10 @@
 ### App interface.
 
 jam-start = Start a jam
+jam-quick-start = Start Jam
+jam-link-copied = Link copied to clipboard
 jam-end = End the jam
+jam-confirm-end = End the jam for everyone?
 jam-leave = Leave the jam
 jam-intro = Start a jam and friends hear what you play, at the same moment. Everyone listens on their own Groova, and anyone can add songs.
 jam-guest = Guest
@@ -9,7 +12,6 @@ jam-invite-prompt = You’ve been invited to join a party
 jam-invite-accept = Accept
 jam-invite-decline = Decline
 jam-yourself = { $name } (you)
-jam-direct-desc = Jams automatically try a direct connection (P2P). The host and guests may see each other’s IP addresses. With a proxy or if P2P fails, the jam uses the relay.
 jam-direct-count = Direct connections: { $count }
 jam-relay = Connected through the relay
 jam-name = Your name
@@ -107,6 +109,7 @@ jam-activity-show = Show all
 jam-activity-hide = Show less
 
 jam-mini-title = { $name }’s jam
+jam-mini-picked-by = Picked by { $name }
 jam-mini-hide = Hide mini jam
 jam-mini-show = Show mini jam
 

@@ -254,6 +254,7 @@ pub enum Action {
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
+    StartJam(Target),
     /// An album's or playlist's songs after the current one (`true`), or at the end of the queue.
     QueueCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
@@ -393,6 +394,7 @@ enum Dialog {
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmJamList(jam::ListProposal),
+    ConfirmEndJam,
     TransferJam(crate::jam::Member),
     ConfirmDelete { id: String, title: String },
     /// Deleting an uploaded song (`Track::upload`), asked about first.
@@ -579,9 +581,9 @@ pub struct App {
     queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
-    /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
+    /// Asked to play before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
-    play_pending: Option<(Target, bool)>,
+    play_pending: Option<(Target, collections::CollectionPlay)>,
     /// Albums and playlists asked to go next (`true`) or into the queue before their songs
     /// are here (`Req::PlayCollection`), in the order asked.
     queue_pending: Vec<(Target, bool)>,
@@ -772,11 +774,13 @@ pub struct App {
     skip_streak: u32,
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
+    keep_queued: bool,
     autoplay: bool,
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
+    hide_disconnected_hdmi: bool,
     log_volume: bool,
     /// How far a notch of the wheel, or Volume up / down, moves the volume, in percent.
     volume_step: u32,
@@ -797,6 +801,7 @@ pub struct App {
     reveal_backup_setting: bool,
     backup_setting_highlight_until: f64,
     /// Play an official music video as its song version when one is found.
+    remember_video: bool,
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
@@ -847,6 +852,8 @@ pub struct App {
     /// The Song/Video switch's choice for the current play, apart from the "Show music
     /// videos" setting. A new play starts from the setting again.
     video_choice: Option<VideoChoice>,
+    /// Opt-in, armed by a Video click. Never restored with the queue.
+    session_video: bool,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -923,6 +930,7 @@ pub struct App {
     /// Bright album art is darkened behind now playing and the pages, for the text over it.
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
+    always_show_scrollbars: bool,
     smooth_scroll: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
@@ -1183,6 +1191,7 @@ pub struct App {
     /// eframe's saved window geometry ("window") from the last time it was visible.
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
+    hide_sidebar_settings: bool,
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
@@ -1542,9 +1551,11 @@ impl App {
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
+            keep_queued: get("keep_queued").is_some_and(|v| v == "1"),
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
+            hide_disconnected_hdmi: get("hide_disconnected_hdmi").is_some_and(|v| v == "1"),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
@@ -1558,6 +1569,7 @@ impl App {
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
             backup_setting_highlight_until: 0.0,
+            remember_video: get("remember_video").is_some_and(|v| v == "1"),
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_none_or(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
@@ -1583,6 +1595,7 @@ impl App {
             playing_as: None,
             song_lookup: None,
             video_choice: None,
+            session_video: false,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -1632,6 +1645,7 @@ impl App {
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
+            hide_sidebar_settings: get("hide_sidebar_settings").is_some_and(|v| v == "1"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
             update_checked: None,
             update_announced: false,
@@ -1689,6 +1703,7 @@ impl App {
             spectrum_running: false,
             spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            always_show_scrollbars: get("always_show_scrollbars").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2633,6 +2648,7 @@ impl eframe::App for App {
             self.resume_on_open();
         }
         jam::tick(self);
+        self.sync_session_video();
         self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
@@ -2813,6 +2829,7 @@ impl eframe::App for App {
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("jam-active"), self.jam.active()));
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
@@ -2857,12 +2874,15 @@ impl eframe::App for App {
             self.chrome_applied = Some(String::new());
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        let chrome = format!("{}|{}|{}", self.always_show_scrollbars, look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
             theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
+            if self.always_show_scrollbars {
+                ctx.global_style_mut(|s| theme::show_scrollbars(&mut s.spacing.scroll));
+            }
             self.chrome_applied = Some(chrome);
         }
         let accent = self.accent_color();
@@ -3372,6 +3392,7 @@ impl App {
         };
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
+        storage.set_string("keep_queued", b(self.keep_queued));
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
@@ -3387,6 +3408,7 @@ impl App {
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
+        storage.set_string("hide_disconnected_hdmi", b(self.hide_disconnected_hdmi));
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("volume_step", self.volume_step.to_string());
         storage.set_string("pause_fade", b(self.pause_fade));
@@ -3399,6 +3421,7 @@ impl App {
         storage.set_string("audio_cache", b(self.audio_cache));
         storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
+        storage.set_string("remember_video", b(self.remember_video));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
         storage.set_string("video_quality", self.video_quality.to_string());
@@ -3461,6 +3484,7 @@ impl App {
         storage.set_string("media_controls", b(self.media_controls));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
+        storage.set_string("hide_sidebar_settings", b(self.hide_sidebar_settings));
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
@@ -3504,6 +3528,7 @@ impl App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("always_show_scrollbars", b(self.always_show_scrollbars));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));

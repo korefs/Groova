@@ -53,10 +53,12 @@ const CREDIT_SECS: f64 = 6.0;
 /// would take the clicks meant for what's around the pill.
 pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
-const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
+const PILL_WIDE: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
+// Keep the same title column while the controls slide in.
+const PILL_OPEN: f32 = PILL_REST + 126.0 + 26.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
-/// As wide as the open pill, so it only grows up or down.
-const CARD_SIZE: Vec2 = vec2(PILL_OPEN, 252.0);
+/// The card and extended lyrics retain their original width.
+const CARD_SIZE: Vec2 = vec2(PILL_WIDE, 252.0);
 const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
@@ -309,9 +311,9 @@ fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
 
 /// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
 /// its bottom.
-fn card_rect(r: Rect, up: bool) -> Rect {
+fn card_rect(r: Rect, up: bool, alignment: f32) -> Rect {
     let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
-    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, top), CARD_SIZE)
+    Rect::from_min_size(pos2(pill_rect(r, CARD_SIZE.x, alignment).left(), top), CARD_SIZE)
 }
 
 /// The room above and below this mini player in its window, in points: the pill's.
@@ -392,12 +394,16 @@ impl Place {
     /// The window's place now, once the platform has said. Wayland never tells apps
     /// where their windows are (nor lets them move them): there only the size counts.
     fn current(ctx: &egui::Context) -> Option<Place> {
+        Self::read(ctx, Some(Pos2::ZERO))
+    }
+
+    fn read(ctx: &egui::Context, fallback: Option<Pos2>) -> Option<Place> {
         let ppp = ctx.pixels_per_point();
         let size = ctx.content_rect().size();
         let zoom = ctx.zoom_factor();
         ctx.input(|i| {
             let vp = i.viewport();
-            let pos = vp.outer_rect.map_or(Pos2::ZERO, |r| r.min * ppp);
+            let pos = vp.outer_rect.map(|r| r.min * ppp).or(fallback)?;
             Some(Place { x: pos.x, y: pos.y, w: size.x, h: size.y, scale: vp.native_pixels_per_point?, zoom })
         })
     }
@@ -700,12 +706,12 @@ impl Mini {
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
             place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-                // A pill saved narrower (before it had the card's button) keeps its right
-                // edge, so one in the corner doesn't reopen partly off the screen.
-                let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                // Saved as the pill's own corner, whatever room its window has around it.
-                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
-                clamp_size(Place { x, y, ..p })
+                // Keep the old width until we know the saved monitor's bounds.
+                if pill_active() {
+                    Place { y: p.y - (PILL_PAD * p.scale * p.zoom).round(), ..p }
+                } else {
+                    clamp_size(p)
+                }
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
@@ -950,6 +956,13 @@ impl Mini {
     /// This mini player's last place.
     fn place(&self) -> Option<Place> {
         if video_active() { self.video_place } else { self.place }
+    }
+
+    /// During a switch the corner can be missing for a frame. Only native Wayland
+    /// never reports one: keep saving its size without losing a corner saved on X11.
+    fn mini_place(&self, ctx: &egui::Context, wayland: bool) -> Option<Place> {
+        let fallback = wayland.then(|| self.place().map_or(Pos2::ZERO, |p| pos2(p.x, p.y)));
+        Place::read(ctx, fallback)
     }
 
     fn set_place(&mut self, p: Place) {
@@ -1213,7 +1226,7 @@ impl Mini {
         if self.showing()
             && !minimized
             && !maximized
-            && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
+            && let Some(p) = self.mini_place(ctx, crate::wayland_window()).filter(|p| p.w >= width_limits().0 - 1.0)
         {
             let p = self.unlifted(ctx, clamp_size(p));
             self.set_place(p);
@@ -1373,7 +1386,7 @@ impl Mini {
 
     /// Move and size the window for the new mode; the step to wait in after.
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
-        let now_place = Place::current(ctx);
+        let now_place = if to_mini { Place::current(ctx) } else { self.mini_place(ctx, crate::wayland_window()) };
         let full_frame = frame(ctx);
         let hide_frame = cfg!(target_os = "macos") || pill_now();
         let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
@@ -1797,9 +1810,9 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let credit = app.mini.lyrics && pill_credit(app).is_some();
     let open = theme::anim_bool(&ctx, "pill-open", active || toast.is_some() || extended || credit, 0.18);
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
-    let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
+    let width = egui::lerp(PILL_REST..=PILL_WIDE, open) + (PILL_OPEN - PILL_WIDE) * reveal;
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up));
+    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up, alignment));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -1897,6 +1910,27 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     }
 }
 
+/// A popup in this short window would cover the playback buttons. Show
+/// the complete text in its own row, scrolling only while the tip is open.
+fn pill_tip(ui: &Ui, row: Rect, text: &str, font: egui::FontId, now: f64) {
+    let id = ui.scope_id().with(("pill-tip", text, row.top() as i32));
+    let resp = ui.interact(row, id, Sense::hover());
+    if !resp.hovered() || !egui::Tooltip::should_show_tooltip(&resp, false) {
+        ui.ctx().data_mut(|d| d.remove::<f64>(id));
+        return;
+    }
+    let start = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
+    let painter = ui.painter().with_clip_rect(row);
+    let color = ui.visuals().text_color();
+    let g = painter.layout_no_wrap(text.to_owned(), font, color);
+    let overflow = (g.size().x - row.width()).max(0.0);
+    let elapsed = (now - start) as f32;
+    let offset = ((elapsed % (overflow / 38.0 + 2.0) - 0.7) * 38.0).clamp(0.0, overflow);
+    painter.rect_filled(row, 0.0, ui.visuals().window_fill());
+    painter.galley(row.min - vec2(offset, 0.0), g, color);
+    ui.ctx().request_repaint();
+}
+
 /// A pill button's id, the same wherever it's asked for (the pill's focus check, its row).
 fn pill_btn(key: &str) -> egui::Id {
     egui::Id::unique(("pill-btn", key))
@@ -1955,7 +1989,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let lyrics_show = lyrics_on && !active && toast.is_none() && app.mini.pill_lyric_live && credit.is_none();
     let lyrics_k = theme::anim_bool(&ctx, "pill-lyrics", lyrics_show, 0.22).clamp(0.0, 1.0);
     // With the wide lyrics pill the line gets the extended text area even at rest.
-    let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_OPEN } else { PILL_REST };
+    let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_WIDE } else { PILL_REST };
     let lyric_area = Rect::from_min_max(pos2(rect.right() - lyric_rest + 57.0, rect.top() + 1.0), pos2(rect.right() - 14.0, rect.bottom() - 1.0));
     if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
         let shifted = lyric_area.translate(vec2(0.0, (1.0 - lyrics_k) * 18.0));
@@ -1981,8 +2015,23 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             let track = app.queue.current();
             let (title, artists) = display_text(track, &mut app.mini.artist_buf);
             let explicit = track.is_some_and(|t| t.explicit);
-            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, theme::semibold(13.0), theme::text(), text_w);
-            text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), artists, theme::regular(11.5), theme::text_dim(), text_w);
+            let top = pos2(x0, cy - 17.0 + dy);
+            let bottom = pos2(x0, cy + 2.0 + dy);
+            if in_card {
+                widgets::title_at(&detail_ui, top, title, explicit, theme::semibold(13.0), theme::text(), text_w);
+                text_at(&detail_ui, bottom, artists, theme::regular(11.5), theme::text_dim(), text_w);
+            } else {
+                let (r, short) = widgets::title_at_elided(&detail_ui, top, title, explicit, theme::semibold(13.0), theme::text(), text_w);
+                if short && active {
+                    let mut label = r;
+                    if explicit { label.max.x -= (13.0 * 0.8 * ctx.pixels_per_point()).round().max(9.0) * 1.4 / ctx.pixels_per_point(); }
+                    pill_tip(&detail_ui, label, title, theme::semibold(13.0), now);
+                }
+                let (r, short) = widgets::text_at_elided(&detail_ui, bottom, artists, theme::regular(11.5), theme::text_dim(), text_w);
+                if short && active {
+                    pill_tip(&detail_ui, r, artists, theme::regular(11.5), now);
+                }
+            }
         }
     }
 
@@ -2024,6 +2073,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
         icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        if active_lyrics {
+            // Match the player bar's active mark, below the focus ring.
+            ui.painter().circle_filled(center + vec2(0.0, 18.0), 2.0, color.gamma_multiply(reveal));
+        }
         if resp.clicked() {
             match key {
                 "prev" if enabled => app.prev(),
@@ -3171,6 +3224,20 @@ mod tests {
     }
 
     #[test]
+    fn pill_controls_leave_the_collapsed_title_width_intact() {
+        let buttons = 126.0 + 26.0 + if CARD { 26.0 } else { 0.0 };
+        let win = Rect::from_min_size(Pos2::ZERO, PILL_WINDOW);
+        for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let width = egui::lerp(PILL_REST..=PILL_WIDE, amount) + (PILL_OPEN - PILL_WIDE) * amount;
+            assert_eq!(width - buttons * amount, PILL_REST);
+            for align in [0.0, 0.5, 1.0] {
+                let r = pill_rect(win, width, align);
+                assert_eq!(r.left() + align * width, 1.0 + align * PILL_OPEN);
+            }
+        }
+    }
+
+    #[test]
     fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
         let shape = |width, alignment| region(pill_rect(win, width, alignment), PILL_HEIGHT / 2.0, ppp);
@@ -3189,7 +3256,7 @@ mod tests {
         // end: the window is the same for both.
         let pill = pill_rect(win, PILL_OPEN, 1.0);
         assert_eq!(pill.top() - win.top(), win.bottom() - pill.bottom());
-        let (up, down) = (card_rect(win, true), card_rect(win, false));
+        let (up, down) = (card_rect(win, true, 1.0), card_rect(win, false, 1.0));
         assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
         if CARD {
             assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
@@ -3277,6 +3344,46 @@ mod tests {
         };
         raw.viewports.insert(egui::ViewportId::ROOT, info);
         raw
+    }
+
+    #[test]
+    fn missing_outer_rect_keeps_the_last_mini_corner() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_| None);
+        mini.on = true;
+        mini.screens = Screens { on_a_monitor: |_| true, work_area: || None };
+        for pos in [pos2(1504.0, 912.0), pos2(-419.0, 760.0), Pos2::ZERO] {
+            let outer = Rect::from_min_size(pos, SIZE);
+            ctx.run_ui(at(outer, SIZE), |ui| mini.tick(ui.ctx(), 0.0, false)).textures_delta.clear();
+            let mut missing = at(outer, SIZE);
+            missing.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = None;
+            ctx.run_ui(missing.clone(), |ui| mini.tick(ui.ctx(), 0.1, false)).textures_delta.clear();
+            let p = mini.place().unwrap();
+            assert_eq!(pos2(p.x, p.y), pos);
+            ctx.run_ui(missing, |ui| { mini.resize(ui.ctx(), false); }).textures_delta.clear();
+            assert_eq!(mini.place(), Some(p));
+            let mut out = ctx.run_ui(at(outer, vec2(1200.0, 780.0)), |ui| { mini.resize(ui.ctx(), true); });
+            out.textures_delta.clear();
+            assert_eq!(moves(&out), [pos]);
+        }
+    }
+
+    #[test]
+    fn wayland_keeps_the_size_even_without_a_corner() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_| None);
+        let size = SIZE + vec2(70.0, 0.0);
+        let mut input = at(Rect::from_min_size(Pos2::ZERO, size), size);
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = None;
+        ctx.run_ui(input, |ui| {
+            assert_eq!(mini.mini_place(ui.ctx(), false), None);
+            let p = mini.mini_place(ui.ctx(), true).unwrap();
+            assert_eq!(p.size(), size);
+            mini.set_place(Place { x: -420.0, y: 80.0, w: SIZE.x, ..p });
+            let resized = mini.mini_place(ui.ctx(), true).unwrap();
+            assert_eq!(resized.size(), size);
+            assert_eq!(pos2(resized.x, resized.y), pos2(-420.0, 80.0));
+        }).textures_delta.clear();
     }
 
     fn moves(out: &egui::FullOutput) -> Vec<Pos2> {
