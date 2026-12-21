@@ -1827,6 +1827,13 @@ pub fn sync_window_theme(ctx: &egui::Context, light: bool) {
     }
 }
 
+/// Keep the floating bar's footprint and any stronger opacity set by the theme.
+pub fn show_scrollbars(bar: &mut egui::style::ScrollStyle) {
+    bar.dormant_handle_opacity = bar.dormant_handle_opacity.max(0.35);
+    bar.active_handle_opacity = bar.active_handle_opacity.max(bar.dormant_handle_opacity).max(0.6);
+    bar.interact_handle_opacity = bar.interact_handle_opacity.max(bar.active_handle_opacity).max(0.9);
+}
+
 pub fn install_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     // egui's theme is always Dark: the app draws light or dark itself (`Appearance`). Left
@@ -2134,5 +2141,22 @@ mod tests {
         .textures_delta
         .clear();
         assert_eq!(ctx.fonts(|f| f.font_image_size())[0], 4096);
+    }
+}
+
+#[test]
+fn visible_scrollbars_keep_the_themes_width_and_stronger_colors() {
+    for opacity in [0.0, 0.2, 0.85] {
+        let mut bar = egui::style::ScrollStyle::floating();
+        bar.bar_width = 7.0;
+        bar.dormant_handle_opacity = opacity;
+        bar.active_handle_opacity = opacity;
+        bar.interact_handle_opacity = opacity;
+        let width = bar.allocated_width();
+        show_scrollbars(&mut bar);
+        assert!(bar.dormant_handle_opacity > 0.0 && bar.dormant_handle_opacity >= opacity);
+        assert!(bar.active_handle_opacity >= bar.dormant_handle_opacity);
+        assert!(bar.interact_handle_opacity >= bar.active_handle_opacity);
+        assert_eq!((bar.bar_width, bar.allocated_width()), (7.0, width));
     }
 }
