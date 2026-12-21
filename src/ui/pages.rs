@@ -5358,6 +5358,16 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
+/// On a pale filled track a white knob would disappear. Outlined tracks keep
+/// their own background, regardless of the accent.
+fn switch_knob(accent: Color32, t: f32, look: crate::preset::ToggleLook) -> Color32 {
+    if t < 0.5 {
+        return if look.outline { theme::text_dim() } else { Color32::WHITE };
+    }
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    if pale && !look.on_outline { Color32::from_gray(24) } else { Color32::WHITE }
+}
+
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
 /// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
 fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
@@ -5382,7 +5392,8 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
+    let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
+    ui.painter().circle_filled(knob, 7.0, switch_knob(accent, t, Default::default()));
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
@@ -5898,10 +5909,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
     let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    // On a pale accent a white knob would vanish into its track.
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
-    let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
-    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
+    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(switch_knob(accent, t, tl), fade));
     resp
 }
 
@@ -6062,6 +6070,52 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     resp.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(tr!("extra-theme-source", source = p.source.as_str())).font(theme::regular(12.0)).color(theme::text_dim())).extend());
     })
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    #[test]
+    fn outlines_keep_their_knob_colors() {
+        let look = crate::preset::ToggleLook { outline: true, on_outline: true, ..Default::default() };
+        for accent in [Color32::WHITE, Color32::BLACK] {
+            assert_eq!(switch_knob(accent, 0.49, look), theme::text_dim());
+            assert_eq!(switch_knob(accent, 0.5, look), Color32::WHITE);
+        }
+    }
+
+    #[test]
+    fn output_thumb_contrasts_with_the_on_track() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        let regular = fonts.families[&egui::FontFamily::Proportional].clone();
+        fonts.families.insert(theme::icon_font(15.0).family, regular);
+        ctx.set_fonts(fonts);
+        for (i, (accent, on, expected)) in [
+            (Color32::WHITE, false, Color32::WHITE),
+            (Color32::BLACK, true, Color32::WHITE),
+            (Color32::from_rgb(220, 200, 200), true, Color32::WHITE),
+            (Color32::WHITE, true, Color32::from_gray(24)),
+            (Color32::from_rgb(221, 200, 200), true, Color32::from_gray(24)),
+        ].into_iter().enumerate() {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.push_id(i, |ui| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
+                    let mut value = on;
+                    let response = switch_row(ui, theme::icon::AIRPLAY, &mut value, "Test", None);
+                    assert!(!response.changed());
+                    assert_eq!(value, on);
+                });
+            });
+            out.textures_delta.clear();
+            let thumb = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 7.0 => Some(c.fill),
+                _ => None,
+            });
+            assert_eq!(thumb, Some(expected), "{accent:?} on={on}");
+        }
+    }
 }
 
 #[cfg(test)]
