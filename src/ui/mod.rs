@@ -254,6 +254,7 @@ pub enum Action {
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
+    StartJam(Target),
     /// An album's or playlist's songs after the current one (`true`), or at the end of the queue.
     QueueCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
@@ -393,6 +394,7 @@ enum Dialog {
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmJamList(jam::ListProposal),
+    ConfirmEndJam,
     TransferJam(crate::jam::Member),
     ConfirmDelete { id: String, title: String },
     /// Deleting an uploaded song (`Track::upload`), asked about first.
@@ -579,9 +581,9 @@ pub struct App {
     queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
-    /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
+    /// Asked to play before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
-    play_pending: Option<(Target, bool)>,
+    play_pending: Option<(Target, collections::CollectionPlay)>,
     /// Albums and playlists asked to go next (`true`) or into the queue before their songs
     /// are here (`Req::PlayCollection`), in the order asked.
     queue_pending: Vec<(Target, bool)>,
@@ -772,6 +774,7 @@ pub struct App {
     skip_streak: u32,
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
+    keep_queued: bool,
     autoplay: bool,
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
@@ -1545,6 +1548,7 @@ impl App {
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
+            keep_queued: get("keep_queued").is_some_and(|v| v == "1"),
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
@@ -2819,6 +2823,7 @@ impl eframe::App for App {
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("jam-active"), self.jam.active()));
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
@@ -3378,6 +3383,7 @@ impl App {
         };
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
+        storage.set_string("keep_queued", b(self.keep_queued));
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));

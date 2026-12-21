@@ -2,6 +2,7 @@
 
 jam-start = Rozpocznij sesję
 jam-end = Zakończ sesję
+jam-confirm-end = Zakończyć sesję dla wszystkich?
 jam-leave = Opuść sesję
 jam-intro = Rozpocznij sesję, aby słuchać razem ze znajomymi. Każdy korzysta z własnego Groova i może dodawać utwory.
 jam-guest = Gość

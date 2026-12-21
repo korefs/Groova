@@ -705,18 +705,15 @@ impl App {
             // Unless something else was asked to play meanwhile; shuffled as last asked. A Play
             // asked first takes the first answer, and a queue ask after it the next.
             Resp::PlayQueue { target, title, tracks } => {
-                if let Some((p, shuffled)) = &self.play_pending
+                if let Some((p, mode)) = &self.play_pending
                     && *p == target
                 {
-                    let shuffled = *shuffled;
+                    let mode = *mode;
+                    self.play_pending = None;
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
-                    if shuffled {
-                        self.play_shuffled(tracks, None);
-                    } else {
-                        self.play_list(tracks, 0);
-                    }
+                    self.play_collection_tracks(tracks, None, mode);
                 } else if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
                     let (_, next) = self.queue_pending.remove(i);
                     self.queue_tracks(tracks, next);

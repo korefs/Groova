@@ -59,6 +59,8 @@ settings-switching = Switching…
 
 ## Playback
 
+settings-keep-queued = Keep queued songs when starting something else
+settings-keep-queued-desc = Play the songs you added manually after your new pick, in queue order. Does not affect Jams.
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
 settings-pick-up-queue = Pick up the queue from other devices
@@ -531,8 +533,7 @@ settings-no-opus-skip = Skip it
 settings-network = Network
 settings-jam-server = Listen together server
 settings-jam-server-desc = Everyone in the room must use the same server.
-settings-jam-server-default = Cloudflare (default)
-settings-jam-server-secondary = VPS (secondary)
+settings-jam-server-default = Groova (default)
 settings-jam-server-custom = Custom server
 settings-jam-server-locked = Leave the room to change servers.
 settings-jam-server-env = Set by YTM_JAM_SERVER. Remove the override and restart to change servers.

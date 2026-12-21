@@ -52,6 +52,8 @@ settings-switching = Alternando…
 
 ## Playback
 
+settings-keep-queued = Manter músicas da fila ao iniciar outra reprodução
+settings-keep-queued-desc = Depois da nova música, toque as que você adicionou manualmente, na ordem da fila. Não afeta as Jams.
 settings-autoplay = Reprodução automática
 settings-autoplay-desc = Continua tocando músicas parecidas quando a fila acaba.
 settings-pick-up-queue = Retomar a fila de outros dispositivos
@@ -478,8 +480,7 @@ settings-no-opus-skip = Pular
 settings-network = Rede
 settings-jam-server = Servidor do Ouvir juntos
 settings-jam-server-desc = Todos na sala precisam usar o mesmo servidor.
-settings-jam-server-default = Cloudflare (padrão)
-settings-jam-server-secondary = VPS (secundário)
+settings-jam-server-default = Groova (padrão)
 settings-jam-server-custom = Servidor personalizado
 settings-jam-server-locked = Saia da sala para trocar de servidor.
 settings-jam-server-env = Definido por YTM_JAM_SERVER. Remova a variável e reinicie o app para trocar de servidor.

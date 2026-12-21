@@ -2,6 +2,7 @@
 
 jam-start = Mulai sesi Jam
 jam-end = Akhiri sesi Jam
+jam-confirm-end = Akhiri sesi Jam untuk semua orang?
 jam-leave = Keluar dari sesi Jam
 jam-intro = Mulai sesi Jam, dan teman-teman Anda dapat mendengarkan lagu yang Anda putar secara bersamaan. Semua orang mendengarkan melalui Groova masing-masing, dan siapa pun dapat menambahkan lagu.
 jam-guest = Tamu

@@ -177,6 +177,11 @@ pub struct Lists {
 }
 
 impl Lists {
+    /// Tracks already in memory, most recently opened collection first.
+    pub fn open_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.opened.iter().flat_map(|o| &o.c.tracks)
+    }
+
     pub fn get(&self, id: &str) -> Option<&Opened> {
         self.opened.iter().find(|o| o.c.id == id)
     }

@@ -1551,6 +1551,11 @@ pub struct Side {
     pub hidden: bool,
 }
 
+pub(super) fn start_jam_item(ui: &mut Ui) -> bool {
+    !ui.data(|d| d.get_temp::<bool>(egui::Id::unique("jam-active")).unwrap_or_default())
+        && menu_action(ui, Some(icon::USERS), crate::tr!("jam-quick-start"))
+}
+
 /// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     match &c.target {
@@ -1570,6 +1575,9 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                 if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
                     acts.push(Action::QueueCollection(t.clone(), false));
                 }
+            }
+            if start_jam_item(ui) {
+                acts.push(Action::StartJam(t.clone()));
             }
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
@@ -2034,6 +2042,9 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
                 acts.push(Action::Enqueue(t.clone()));
             }
         }
+    }
+    if start_jam_item(ui) {
+        acts.push(Action::StartJam(Target::Song(t.clone())));
     }
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
