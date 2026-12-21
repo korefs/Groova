@@ -3095,7 +3095,10 @@ fn paint_break(painter: &egui::Painter, glow: &mut Glow, cfg: &Cfg, b: &Block, x
                 let fill = ((p * 3.0 - i as f32).clamp(0.0, 1.0) * lit).max(0.0);
                 let color = theme::with_alpha(cfg.active, dim + (1.0 - dim) * fill);
                 if let Some((tex, rect, uv)) = dot {
-                    painter.image(tex, Rect::from_center_size(c, rect.size() * xf.scale), uv, color);
+                    // Let the edge fade dim each dot as a unit. An image mesh would be split
+                    // into narrow strips every frame even when the mask hasn't changed.
+                    let to = Rect::from_center_size(c, rect.size() * xf.scale);
+                    painter.add(egui::epaint::RectShape::filled(to, 0, color).with_texture(tex, uv).with_round_to_pixels(false));
                 } else {
                     painter.circle_filled(c, r * xf.scale, color);
                 }
@@ -3331,16 +3334,19 @@ impl Glow {
         let sigma = (blur * pixels).max(0.3);
         let half = radius.ceil() + (3.0 * sigma).ceil() + 2.0;
         // The same four-million-pixel limit as rasterize_glow.
-        if !(1.0..=1000.0).contains(&half) || pixels <= 0.0 {
+        if !(1.0..=1000.0).contains(&half) || pixels <= 0.0 || radius <= 0.0 {
             return None;
         }
         let side = 2 * half as usize;
         let Scratch { img, blur: work } = &mut self.scratch;
+        // Only the disk needs coverage samples. Leave its Gaussian padding transparent.
         img.clear();
-        for y in 0..side {
-            for x in 0..side {
+        img.resize(side * side, 0.0);
+        let pad = (half - radius.ceil()) as usize;
+        for y in pad..side - pad {
+            for x in pad..side - pad {
                 let d = vec2(x as f32 + 0.5 - half, y as f32 + 0.5 - half).length();
-                img.push((radius + 0.5 - d).clamp(0.0, 1.0));
+                img[y * side + x] = (radius + 0.5 - d).clamp(0.0, 1.0);
             }
         }
         gaussian(img, side, side, sigma, work);
@@ -4221,10 +4227,36 @@ mod tests {
                     assert_eq!(circles, if blurred { 0 } else { 3 });
                     if blurred {
                         let id = view.glow.lines.values().next().unwrap().0.tex.id();
-                        assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape, Shape::Mesh(m) if m.texture_id == id)).count(), 3);
+                        let dots: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.brush.as_ref().is_some_and(|b| b.fill_texture_id == id) => Some(r),
+                            _ => None,
+                        }).collect();
+                        assert_eq!(dots.len(), 3);
+                        assert!(dots.iter().all(|r| r.round_to_pixels == Some(false)));
+                        assert!(dots.windows(2).all(|pair| pair[0].rect.center().x < pair[1].rect.center().x));
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn skipping_transparent_padding_keeps_the_full_dot_mask() {
+        let ctx = egui::Context::default();
+        let mut glow = Glow::default();
+        for (r, blur, scale) in [(7.42, 4.5, 0.98), (7.42, 2.25, 0.98), (4.0, 0.5, 1.5), (3.1, 8.0, 1.0)] {
+            let (_, rect, _) = glow.blurred_dot(&ctx, 0, r, blur, scale).unwrap();
+            let side = (rect.width() * scale).round() as usize;
+            let center = Vec2::splat(side as f32 * 0.5);
+            let mut reference = Vec::new();
+            for y in 0..side {
+                for x in 0..side {
+                    let distance = (vec2(x as f32 + 0.5, y as f32 + 0.5) - center).length();
+                    reference.push((r * scale + 0.5 - distance).clamp(0.0, 1.0));
+                }
+            }
+            gaussian(&mut reference, side, side, blur * scale, &mut Blur::default());
+            assert_eq!(glow.scratch.img, reference);
         }
     }
 
