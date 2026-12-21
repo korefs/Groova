@@ -3988,6 +3988,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-hide-sidebar-settings"), Some(tr!("settings-hide-sidebar-settings-desc")), |ui| {
+            toggle(ui, &mut app.hide_sidebar_settings, tr!("settings-hide-sidebar-settings"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
             toggle(ui, app.centered_search.for_theme(app.look()), tr!("settings-centered-search-bar"));
         });

@@ -1191,6 +1191,7 @@ pub struct App {
     /// eframe's saved window geometry ("window") from the last time it was visible.
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
+    hide_sidebar_settings: bool,
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
@@ -1644,6 +1645,7 @@ impl App {
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
+            hide_sidebar_settings: get("hide_sidebar_settings").is_some_and(|v| v == "1"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
             update_checked: None,
             update_announced: false,
@@ -3482,6 +3484,7 @@ impl App {
         storage.set_string("media_controls", b(self.media_controls));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
+        storage.set_string("hide_sidebar_settings", b(self.hide_sidebar_settings));
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
