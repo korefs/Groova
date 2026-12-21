@@ -33,7 +33,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
     let insets = app.page_insets;
-    if page == Page::Home && app.look().app.scrollbar_home_hidden {
+    if page == Page::Home && !app.always_show_scrollbars && app.look().app.scrollbar_home_hidden {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
@@ -1827,6 +1827,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
                             }
+                            if widgets::start_jam_item(ui) {
+                                acts.push(Action::StartJam(target.clone()));
+                            }
                         }
                         if !is_album && !c.is_show() {
                             widgets::menu_submenu(ui, None, tr!("ui-export-playlist"), |ui| {
@@ -3144,6 +3147,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-keep-queued"), Some(tr!("settings-keep-queued-desc")), |ui| {
+            toggle(ui, &mut app.keep_queued, tr!("settings-keep-queued"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
             toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
         });
@@ -3753,12 +3760,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                 netease_enabled |= p.is_netease() && enabled;
             }
             row.add_space(10.0);
-            let kind = match p.sync() {
-                crate::lyrics::SyncKind::Syllable => "syllable",
-                crate::lyrics::SyncKind::Word => "word",
-                crate::lyrics::SyncKind::Line => "line",
-                crate::lyrics::SyncKind::Unsynced => "plain",
-            };
+            let kind = super::nowplaying::sync_label(p.sync());
             row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
             row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
             row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4006,6 +4008,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-always-show-scrollbars"), Some(tr!("settings-always-show-scrollbars-desc")), |ui| {
+            toggle(ui, &mut app.always_show_scrollbars, tr!("settings-always-show-scrollbars"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
@@ -4881,8 +4887,8 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
 }
 
 /// Settings › Network: the stream fallback, proxy, and connection test.
-pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
-    use crate::jam::{SERVER, SECONDARY_SERVER, server_origin};
+fn jam_server(app: &mut App, ui: &mut Ui) {
+    use crate::jam::{SERVER, server_origin};
     let locked = app.jam.active();
     let server = &mut app.jam_server;
     let label = tr!("settings-jam-server");
@@ -4891,13 +4897,12 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
         return;
     }
     let note = if locked { tr!("settings-jam-server-locked") } else { tr!("settings-jam-server-desc") };
-    let desc = format!("{}\n{note}", server.saved);
-    let choices = [(SERVER, tr!("settings-jam-server-default")), (SECONDARY_SERVER, tr!("settings-jam-server-secondary")), ("", tr!("settings-jam-server-custom"))];
+    let choices = [(SERVER, tr!("settings-jam-server-default")), ("", tr!("settings-jam-server-custom"))];
     let mut visible = false;
-    setting_row(ui, label, Some(&desc), |ui| {
+    setting_row(ui, label, Some(note), |ui| {
         visible = true;
-        let selected = if server.custom && !locked { "" } else { &server.saved };
-        let title = choices.iter().find(|(url, _)| *url == selected).unwrap_or(&choices[2]).1;
+        let custom = if locked { server.saved != SERVER } else { server.custom };
+        let (selected, title) = choices[usize::from(custom)];
         let btn = ui.add_enabled_ui(!locked, |ui| dropdown_button(ui, title, 220.0, label)).inner;
         if locked { return; }
         let mut pick = None;
@@ -4919,12 +4924,13 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
     });
     if visible && !locked && server.custom {
         super::text_field(ui, tr!("settings-address"), &mut server.draft, false, "wss://jam.example.com");
+        ui.add_space(10.0);
         let origin = server_origin(&server.draft);
         let saved = origin.as_ref() == Some(&server.saved);
         let enabled = origin.is_some() && !saved;
         if pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, enabled).clicked() && enabled {
             server.saved = origin.unwrap();
-            server.custom = !matches!(server.saved.as_str(), SERVER | SECONDARY_SERVER);
+            server.custom = server.saved != SERVER;
         } else if origin.is_none() && !server.draft.is_empty() {
             widgets::note(ui, tr!("settings-jam-server-invalid"), theme::regular(12.5), theme::RED);
         }
@@ -5364,6 +5370,16 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
+/// On a pale filled track a white knob would disappear. Outlined tracks keep
+/// their own background, regardless of the accent.
+fn switch_knob(accent: Color32, t: f32, look: crate::preset::ToggleLook) -> Color32 {
+    if t < 0.5 {
+        return if look.outline { theme::text_dim() } else { Color32::WHITE };
+    }
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    if pale && !look.on_outline { Color32::from_gray(24) } else { Color32::WHITE }
+}
+
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
 /// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
 fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
@@ -5388,7 +5404,8 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
+    let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
+    ui.painter().circle_filled(knob, 7.0, switch_knob(accent, t, Default::default()));
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
@@ -5904,10 +5921,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
     let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    // On a pale accent a white knob would vanish into its track.
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
-    let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
-    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
+    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(switch_knob(accent, t, tl), fade));
     resp
 }
 
@@ -6068,6 +6082,52 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     resp.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(tr!("extra-theme-source", source = p.source.as_str())).font(theme::regular(12.0)).color(theme::text_dim())).extend());
     })
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    #[test]
+    fn outlines_keep_their_knob_colors() {
+        let look = crate::preset::ToggleLook { outline: true, on_outline: true, ..Default::default() };
+        for accent in [Color32::WHITE, Color32::BLACK] {
+            assert_eq!(switch_knob(accent, 0.49, look), theme::text_dim());
+            assert_eq!(switch_knob(accent, 0.5, look), Color32::WHITE);
+        }
+    }
+
+    #[test]
+    fn output_thumb_contrasts_with_the_on_track() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        let regular = fonts.families[&egui::FontFamily::Proportional].clone();
+        fonts.families.insert(theme::icon_font(15.0).family, regular);
+        ctx.set_fonts(fonts);
+        for (i, (accent, on, expected)) in [
+            (Color32::WHITE, false, Color32::WHITE),
+            (Color32::BLACK, true, Color32::WHITE),
+            (Color32::from_rgb(220, 200, 200), true, Color32::WHITE),
+            (Color32::WHITE, true, Color32::from_gray(24)),
+            (Color32::from_rgb(221, 200, 200), true, Color32::from_gray(24)),
+        ].into_iter().enumerate() {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.push_id(i, |ui| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
+                    let mut value = on;
+                    let response = switch_row(ui, theme::icon::AIRPLAY, &mut value, "Test", None);
+                    assert!(!response.changed());
+                    assert_eq!(value, on);
+                });
+            });
+            out.textures_delta.clear();
+            let thumb = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 7.0 => Some(c.fill),
+                _ => None,
+            });
+            assert_eq!(thumb, Some(expected), "{accent:?} on={on}");
+        }
+    }
 }
 
 #[cfg(test)]

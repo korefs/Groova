@@ -12,6 +12,9 @@ use crate::model::{Link, Track};
 #[derive(Clone, Default)]
 pub struct Entry {
     pub track: Track,
+    // Per occurrence: a playlist may contain the same recording as a request.
+    manual: bool,
+    carried: bool,
     pub jam: Option<Arc<JamEntry>>,
     /// A base playlist row shared in a room needs an identity, but isn't a
     /// listener request (`jam`), so it doesn't count toward the guest cap.
@@ -62,15 +65,19 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 }
 
 impl Entry {
+    pub fn manual(track: Track) -> Self {
+        Self { track, manual: true, ..Default::default() }
+    }
+
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), room_row: None, row: None }
+        Self { track, jam: jam.map(Arc::new), ..Default::default() }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, room_row: None, row }
+        Self { track, row, ..Default::default() }
     }
 
     pub fn occurrence_id(&self) -> Option<&str> {
@@ -334,6 +341,21 @@ impl Queue {
         self.entries.iter().skip(from).filter(|e| e.jam.is_some()).cloned().collect()
     }
 
+    pub fn manual_to_come(&self, keep: bool, jam: bool) -> Vec<Entry> {
+        if !keep || jam {
+            return Vec::new();
+        }
+        let from = self.index.map_or(0, |i| i + 1);
+        self.entries.iter().skip(from)
+            .filter(|e| e.manual && e.occurrence_id().is_none() && !(self.hide_explicit && e.track.explicit))
+            .map(|e| Entry { carried: true, ..e.clone() }).collect()
+    }
+
+    // Later playlist pages and smart shuffle must not split the preserved block.
+    fn after_carried(&self, from: usize) -> usize {
+        from + self.entries[from..].iter().take_while(|e| e.carried).count()
+    }
+
     /// The song playing is the last one.
     pub fn at_end(&self) -> bool {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
@@ -584,7 +606,12 @@ impl Queue {
         if self.entries.is_empty() {
             return;
         }
-        self.unshuffled = Some(self.entries.iter().map(|e| e.track.id.clone()).collect());
+        // A preserved request isn't a row of the playlist, even if they have
+        // the same ID. Keep the pending block beside the current song.
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let end = self.after_carried(from);
+        let requests: Vec<_> = self.entries.drain(from..end).collect();
+        self.unshuffled = Some(self.entries.iter().filter(|e| !e.carried).map(|e| e.track.id.clone()).collect());
         self.mixed.clear();
         let cur = self.index.filter(|&i| i < self.entries.len());
         if let Some(c) = cur {
@@ -600,6 +627,11 @@ impl Queue {
             history.append(&mut self.entries);
             history.append(&mut upcoming);
             self.entries = history;
+        }
+        if !requests.is_empty() {
+            let at = next;
+            next += requests.len();
+            self.entries.splice(at..at, requests);
         }
         let (done, rest) = self.entries.split_at_mut(next);
         super::shuffle(rest, done, |e| &e.track);
@@ -617,7 +649,9 @@ impl Queue {
         for (i, id) in order.iter().enumerate() {
             places.entry(id).or_default().push_back(i);
         }
-        let place: Vec<Option<usize>> = self.entries.iter().map(|e| places.get_mut(e.track.id.as_str()).and_then(|p| p.pop_front())).collect();
+        let place: Vec<Option<usize>> = self.entries.iter().map(|e| {
+            if e.carried { None } else { places.get_mut(e.track.id.as_str()).and_then(|p| p.pop_front()) }
+        }).collect();
         // Where the song playing goes: its place, or (one that joined) after the nearest
         // song before it that has one.
         let at = match cur {
@@ -643,10 +677,7 @@ impl Queue {
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
-        let entry = entry.into();
-        self.note_added(&entry.track.id);
-        self.picks_inserted(at);
-        self.entries.insert(at, entry);
+        self.insert_at(at, entry);
         if self.index.is_some() {
             return false;
         }
@@ -825,7 +856,12 @@ impl Queue {
     /// first). The song playing goes on playing.
     pub fn insert_at(&mut self, gap: usize, entry: impl Into<Entry>) {
         let gap = gap.min(self.entries.len());
-        let entry = entry.into();
+        let mut entry = entry.into();
+        // A request inserted ahead of or inside a transferred block belongs
+        // to that block too, even if a playlist row shares its track ID.
+        if entry.manual && self.entries.get(gap).is_some_and(|e| e.carried) {
+            entry.carried = true;
+        }
         self.note_added(&entry.track.id);
         self.picks_inserted(gap);
         self.entries.insert(gap, entry);
@@ -844,7 +880,7 @@ impl Queue {
         // Songs land in among the ones to come: the picks would follow them across.
         self.sel.clear();
         let mut have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
-        let mut at = i + 1;
+        let mut at = self.after_carried(i + 1);
         for t in tracks.into_iter().filter(|t| !(self.hide_explicit && t.explicit) && have.insert(t.id.clone())) {
             at += MIX_EVERY;
             if at > self.entries.len() {
@@ -922,6 +958,7 @@ impl Queue {
             self.sel.clear();
             // Mixed into what's still to come, past the next song (it may be loading already).
             let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.entries.len());
+            let from = self.after_carried(from);
             let (done, rest) = self.entries.split_at_mut(from);
             super::shuffle(rest, done, |e| &e.track);
         }
@@ -1228,6 +1265,91 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<&str> {
         q.entries.iter().map(|e| e.track.id.as_str()).collect()
+    }
+
+    #[test]
+    fn carried_duplicates_never_take_a_playlist_slot_when_shuffle_changes() {
+        for already_shuffled in [true, false] {
+            let mut q = queue(&["old"], 0, Repeat::Off);
+            if already_shuffled {
+                q.toggle_shuffle();
+            }
+            q.enqueue(Entry::manual(track("X")));
+            q.play_next(Entry::manual(track("X")));
+            q.insert_at(2, Entry::manual(track("D")));
+            let requests = q.manual_to_come(true, false);
+            q.replace_keeping_shuffle(vec![track("X"), track("P")], 1, None);
+            q.add_many(requests, true);
+            if !already_shuffled {
+                q.toggle_shuffle();
+            }
+            assert_eq!(ids(&q), ["P", "X", "D", "X", "X"]);
+            q.toggle_shuffle();
+            assert_eq!(q.index, Some(1));
+            assert_eq!(ids(&q), ["X", "P", "X", "D", "X"]);
+            let requests = q.manual_to_come(true, false);
+            q.replace_keeping_shuffle(vec![track("new"), track("end")], 0, None);
+            q.add_many(requests, true);
+            assert_eq!(ids(&q), ["new", "X", "D", "X", "end"]);
+        }
+    }
+
+    #[test]
+    fn play_next_stays_ahead_of_carried_requests_across_shuffle_and_the_next_pick() {
+        for already_shuffled in [false, true] {
+            for next in ["N", "X", "P"] {
+                let mut q = queue(&["old"], 0, Repeat::Off);
+                if already_shuffled {
+                    q.toggle_shuffle();
+                }
+                q.enqueue(Entry::manual(track("X")));
+                q.play_next(Entry::manual(track("X")));
+                q.insert_at(2, Entry::manual(track("D")));
+                let requests = q.manual_to_come(true, false);
+                q.replace_keeping_shuffle(vec![track("X"), track("P")], 1, None);
+                q.add_many(requests, true);
+                q.play_next(Entry::manual(track(next)));
+                for _ in 0..2 {
+                    if !q.shuffled() {
+                        assert_eq!(ids(&q), ["X", "P", next, "X", "D", "X"]);
+                        q.toggle_shuffle();
+                    }
+                    assert_eq!(ids(&q), ["P", next, "X", "D", "X", "X"]);
+                    q.toggle_shuffle();
+                    assert_eq!(q.index, Some(1));
+                    assert_eq!(ids(&q), ["X", "P", next, "X", "D", "X"]);
+                    assert!(q.entries[2..].iter().all(|e| e.manual));
+                }
+                let requests = q.manual_to_come(true, false);
+                q.replace_keeping_shuffle(vec![track("new"), track("end")], 0, None);
+                q.add_many(requests, true);
+                assert_eq!(ids(&q), ["new", next, "X", "D", "X", "end"]);
+            }
+        }
+    }
+
+    #[test]
+    fn only_future_manual_occurrences_survive_a_new_pick_in_queue_order() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("old"), track("same"), track("auto")], 0, None);
+        q.enqueue(Entry::manual(track("same")));
+        q.play_next(Entry::manual(track("next")));
+        q.insert_at(2, Entry::manual(track("drag")));
+        q.insert_at(0, Entry::manual(track("past")));
+        q.add_radio("old", vec![track("radio")]);
+        assert!(q.manual_to_come(false, false).is_empty());
+        assert!(q.manual_to_come(true, true).is_empty());
+        let requests = q.manual_to_come(true, false);
+        q.replace(vec![track("first"), track("pick"), track("last")], 1, None);
+        q.add_many(requests, true);
+        assert_eq!(ids(&q), ["first", "pick", "next", "drag", "same", "last"]);
+        let requests = q.manual_to_come(true, false);
+        q.replace_shuffled(vec![track("new")], filling("page", 1));
+        q.add_many(requests, true);
+        q.fill_from("page", 1, vec![track("a"), track("b")], false, true);
+        assert_eq!(&ids(&q)[..4], ["new", "next", "drag", "same"]);
+        q.clear();
+        assert!(q.manual_to_come(true, false).is_empty());
     }
 
     fn filling(id: &str, load: u64) -> Option<QueueFill> {

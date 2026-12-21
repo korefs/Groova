@@ -757,12 +757,8 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
                 app.np_open = true;
                 app.toggle_fullscreen(ctx);
             }
-            Act::Jam if app.jam.active() => jam::leave(app),
-            Act::Jam => {
-                jam::start(app);
-                // Its code and link are there, to share.
-                app.actions.push(Action::Go(Page::Jam));
-            }
+            Act::Jam if app.jam.active() => jam::request_leave(app),
+            Act::Jam => jam::start(app),
             Act::NewPlaylist => app.actions.push(Action::NewPlaylist(Vec::new())),
             Act::Recognize => super::recognize::start(app),
             Act::AddToPlaylist | Act::Dislike | Act::Artist | Act::Album | Act::CopyLink | Act::SongInfo | Act::Download | Act::Radio => {
