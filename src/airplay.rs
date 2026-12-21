@@ -431,7 +431,8 @@ impl Rtsp {
 
     /// Sends a request and waits for the answer, which has to be 200 OK.
     fn request(&mut self, method: &str, uri: Option<&str>, headers: &[(&str, String)], body: Option<(&str, &[u8])>) -> anyhow::Result<Response> {
-        let res = self.exchange(method, uri, headers, body)?;
+        self.send_request(method, uri, headers, body)?;
+        let res = self.response().with_context(|| method.to_owned())?;
         log::debug!("airplay: {method} {} → {} {:?}", uri.unwrap_or(""), res.status, res.headers);
         match res.status {
             200 => Ok(res),
@@ -442,9 +443,8 @@ impl Rtsp {
         }
     }
 
-    /// Sends a request and waits for the answer, whatever it says: an error only when the
-    /// connection failed.
-    fn exchange(&mut self, method: &str, uri: Option<&str>, headers: &[(&str, String)], body: Option<(&str, &[u8])>) -> anyhow::Result<Response> {
+    /// Buffered audio can keep sending blocks between this and reading the reply.
+    fn send_request(&mut self, method: &str, uri: Option<&str>, headers: &[(&str, String)], body: Option<(&str, &[u8])>) -> anyhow::Result<()> {
         self.cseq += 1;
         // Apple TVs answer a sender that doesn't call itself "AirPlay/…" (or "iTunes/…") with 403.
         let mut req = format!(
@@ -471,8 +471,7 @@ impl Rtsp {
         if let Some((_, body)) = body {
             out.extend_from_slice(body);
         }
-        self.send(&out).with_context(|| method.to_owned())?;
-        self.response().with_context(|| method.to_owned())
+        self.send(&out).with_context(|| method.to_owned())
     }
 
     fn response(&mut self) -> anyhow::Result<Response> {

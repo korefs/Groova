@@ -153,9 +153,7 @@ impl Buffered {
         let mut nonce: u64 = 0;
         // Paused, where the speaker had got to: nothing's sent till it plays again.
         let mut paused: Option<u32> = None;
-        let mut fed = Instant::now();
-        // Off once the speaker turns it down: it doesn't need it, and plays on.
-        let mut feedback = true;
+        let mut feedback = Feedback::Due(Instant::now() + FEEDBACK);
         let gone = loop {
             if stop.load(Ordering::Relaxed) {
                 break false;
@@ -164,9 +162,15 @@ impl Buffered {
                 log::info!("airplay: the speaker hung up");
                 break true;
             }
+            // Only one outstanding RTSP request. Leave controls in order in their
+            // channel until its reply is complete, but keep feeding the audio socket.
+            if let Err(e) = feedback.poll(&mut self.rtsp) {
+                log::warn!("airplay: feedback: {e:#}");
+                break true;
+            }
             let mut failed = false;
             let mut volume = None;
-            for c in ctl.try_iter() {
+            while !feedback.pending() && let Ok(c) = ctl.try_recv() {
                 let done = match c {
                     // Drops what it holds up to here. That ends its timeline too (it stays
                     // where it had got to, playing nothing, whatever it's sent), so the next
@@ -215,19 +219,12 @@ impl Buffered {
                 log::warn!("airplay: the speaker didn't take the volume: {e:#}");
             }
             // Paused too: the session lasts as long as it keeps hearing from us.
-            if feedback && fed.elapsed() >= FEEDBACK {
-                fed = Instant::now();
-                match send_feedback(&mut self.rtsp) {
-                    Ok(200) => log::trace!("airplay: feedback"),
-                    Ok(status) => {
-                        log::debug!("airplay: the speaker answers feedback with {status}, so no more is sent");
-                        feedback = false;
-                    }
-                    Err(e) => {
-                        log::warn!("airplay: {e:#}");
-                        break true;
-                    }
-                }
+            if let Feedback::Due(at) = feedback
+                && Instant::now() >= at
+                && let Err(e) = feedback.start(&mut self.rtsp)
+            {
+                log::warn!("airplay: feedback: {e:#}");
+                break true;
             }
             if paused.is_some() {
                 std::thread::sleep(Duration::from_millis(10));
@@ -249,6 +246,10 @@ impl Buffered {
             if -wait > LATENCY.as_secs_f64() {
                 // Behind by more than the lead (the computer slept): everything from here
                 // would arrive late and be dropped, so it's timed afresh.
+                if feedback.pending() {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
                 log::info!("airplay: fell {:.1} s behind, anchoring again", -wait);
                 if let Err(e) = self.set_anchor(rtp) {
                     log::warn!("airplay: {e:#}");
@@ -270,6 +271,15 @@ impl Buffered {
         if gone {
             lost();
         } else {
+            // Don't mistake a late reply for the answer to TEARDOWN.
+            while feedback.pending() {
+                if feedback.poll(&mut self.rtsp).is_err() {
+                    return;
+                }
+                if feedback.pending() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             let _ = self.rtsp.tcp.set_read_timeout(Some(Duration::from_secs(1)));
             if let Some(id) = self.stream_id {
                 let stream = Dictionary::from_iter([("streamID", id), ("type", BUFFERED)]);
@@ -285,10 +295,48 @@ impl Buffered {
     }
 }
 
-/// Tells the speaker we're still here, giving back the status it answers with: an error
-/// only when the connection failed.
-fn send_feedback(rtsp: &mut Rtsp) -> anyhow::Result<u16> {
-    Ok(rtsp.exchange("POST", Some("/feedback"), &[("Content-Length", "0".into())], None).context("feedback")?.status)
+enum Feedback {
+    Due(Instant),
+    Waiting(Instant),
+    Off,
+}
+
+impl Feedback {
+    fn pending(&self) -> bool {
+        matches!(self, Self::Waiting(_))
+    }
+
+    fn start(&mut self, rtsp: &mut Rtsp) -> anyhow::Result<()> {
+        rtsp.send_request("POST", Some("/feedback"), &[("Content-Length", "0".into())], None)?;
+        rtsp.tcp.set_nonblocking(true)?;
+        *self = Self::Waiting(Instant::now());
+        Ok(())
+    }
+
+    // response keeps partial headers, bodies and encrypted blocks in Rtsp. Only the
+    // feedback read is nonblocking; ordinary commands still use the socket timeout.
+    fn poll(&mut self, rtsp: &mut Rtsp) -> anyhow::Result<()> {
+        let Self::Waiting(sent) = *self else { return Ok(()) };
+        let res = match rtsp.response() {
+            Ok(res) => res,
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) => {
+                if sent.elapsed() >= TIMEOUT {
+                    bail!("no answer to feedback");
+                }
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        rtsp.tcp.set_nonblocking(false)?;
+        *self = if res.status == 200 {
+            // Skip a missed tick instead of making a second request immediately.
+            Self::Due(if sent.elapsed() >= FEEDBACK { Instant::now() + FEEDBACK } else { sent + FEEDBACK })
+        } else {
+            log::debug!("airplay: the speaker answers feedback with {}, so no more is sent", res.status);
+            Self::Off
+        };
+        Ok(())
+    }
 }
 
 /// One block of buffered audio: its length (counting itself), the marker and a 23-bit
@@ -668,9 +716,8 @@ mod tests {
         assert!(request(&two[..40]).is_none());
     }
 
-    /// Sends feedback to a pretend speaker answering with `status`, or hanging up without
-    /// an answer when there's none: what it got, and the status handed back.
-    fn feedback_to(status: Option<&'static str>) -> (String, anyhow::Result<u16>) {
+    /// What a pretend speaker got, and whether we'll send more.
+    fn feedback_to(status: Option<&'static str>) -> (String, anyhow::Result<bool>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -690,14 +737,22 @@ mod tests {
         });
         let speaker = Speaker { id: String::new(), name: "Test".into(), addr, pair: false, buffered: true, auth_setup: false };
         let mut rtsp = Rtsp::open(&speaker, 1).unwrap();
-        let status = send_feedback(&mut rtsp);
-        (rx.recv_timeout(Duration::from_secs(2)).unwrap(), status)
+        let mut feedback = Feedback::Due(Instant::now());
+        feedback.start(&mut rtsp).unwrap();
+        let req = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        while feedback.pending() {
+            if let Err(e) = feedback.poll(&mut rtsp) {
+                return (req, Err(e));
+            }
+            std::thread::yield_now();
+        }
+        (req, Ok(matches!(feedback, Feedback::Due(_))))
     }
 
     #[test]
     fn feedback_is_a_bodiless_post_saying_who_we_are() {
         let (req, status) = feedback_to(Some("200 OK"));
-        assert_eq!(status.unwrap(), 200);
+        assert!(status.unwrap());
         assert!(req.starts_with("POST /feedback RTSP/1.0\r\n"), "{req}");
         for header in ["CSeq: 1\r\n", "DACP-ID: ", "Active-Remote: ", "Client-Instance: ", "Content-Length: 0\r\n"] {
             assert!(req.contains(header), "no {header:?} in {req}");
@@ -710,15 +765,76 @@ mod tests {
         // Even the ones a request takes as pairing refused.
         for answer in ["403 Forbidden", "404 Not Found", "501 Not Implemented"] {
             let (_, status) = feedback_to(Some(answer));
-            assert_eq!(status.unwrap(), answer[..3].parse::<u16>().unwrap());
+            assert!(!status.unwrap());
         }
     }
 
     #[test]
     fn feedback_unanswered_is_an_error() {
         let (_, status) = feedback_to(None);
-        let e = status.unwrap_err();
-        assert!(format!("{e:#}").starts_with("feedback: POST"), "{e:#}");
+        assert!(status.is_err());
+    }
+
+    #[test]
+    fn audio_keeps_flowing_while_a_feedback_reply_is_incomplete() {
+        use std::{net::TcpListener, sync::atomic::AtomicUsize, thread};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let speaker = Speaker { id: String::new(), name: "Test".into(), addr, pair: false, buffered: true, auth_setup: false };
+        let rtsp = Rtsp::open(&speaker, 1).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        let data = TcpStream::connect(addr).unwrap();
+        let (mut sink, _) = listener.accept().unwrap();
+        let worker = || Worker::spawn("test", |_| {}).unwrap();
+        let events = Events { lost: Arc::new(AtomicBool::new(false)), _worker: worker() };
+        let ports = Ports::take().unwrap();
+        let state = ClockState { identity: Some(1), reading: Some((0.0, Instant::now())) };
+        let clock = Clock { state: Arc::new(Mutex::new(state)), _worker: worker(), _ports: ports };
+        let stream = Buffered { rtsp, events, clock, data, key: [0; 32], stream_id: None, anchor: (0, LEAD), identity: 1, volume: None };
+        let stop = AtomicBool::new(false);
+        let received = AtomicUsize::new(0);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        thread::scope(|s| {
+            s.spawn(|| {
+                let mut buf = [0; 4096];
+                while let Ok(n @ 1..) = sink.read(&mut buf) {
+                    received.fetch_add(n, Ordering::Relaxed);
+                }
+            });
+            s.spawn(|| stream.run(std::iter::repeat(vec![0; 64]), &stop, &rx, || panic!("lost the session")));
+            let read_method = |mut peer: &TcpStream| {
+                let mut buf = Vec::new();
+                loop {
+                    let mut byte = [0];
+                    peer.read_exact(&mut byte).unwrap();
+                    buf.push(byte[0]);
+                    if let Some((head, _)) = request(&buf) {
+                        return head.split_whitespace().next().unwrap().to_owned();
+                    }
+                }
+            };
+            assert_eq!(read_method(&peer), "POST");
+            peer.write_all(b"RTSP/1.0 403 Forbidden\r\nCSeq: 1\r\nContent-Length: 3\r\n\r\na").unwrap();
+            tx.send(Ctl::Volume(0.5)).unwrap();
+            // The body outlasts the next tick. No control request may overtake it.
+            thread::sleep(Duration::from_millis(350));
+            let before = received.load(Ordering::Relaxed);
+            thread::sleep(FEEDBACK);
+            let after = received.load(Ordering::Relaxed);
+            peer.set_nonblocking(true).unwrap();
+            let pending = peer.peek(&mut [0]);
+            peer.set_nonblocking(false).unwrap();
+            peer.write_all(b"bc").unwrap();
+            assert_eq!(read_method(&peer), "SET_PARAMETER");
+            stop.store(true, Ordering::Relaxed);
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n").unwrap();
+            assert_eq!(read_method(&peer), "TEARDOWN");
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n").unwrap();
+            assert_eq!(pending.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            assert!(after > before + 64 * (RATE as usize / FRAMES), "less than one second of audio in two seconds");
+        });
     }
 
     #[test]
