@@ -1,6 +1,6 @@
 //! The shared song comes first. The room permissions stay available without
 //! pushing the listeners, next songs and recent activity below the fold.
-use super::{App, Entry, Session, cat, dim, divider, guest_waiting_row, identity, leave, pill, section_label, setting_row, settings_card, toggle, upcoming};
+use super::{App, Entry, Session, cat, dim, divider, guest_waiting_row, identity, pill, request_leave, section_label, setting_row, settings_card, toggle, upcoming};
 use crate::theme::{self, icon};
 use crate::ui::{Action, fmt_time, shell, widgets::{self, text_at}};
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -22,8 +22,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         (crate::tr!("jam-leave-button"), crate::tr!("jam-leave-desc"), crate::tr!("jam-leave"))
     };
     if pill(&mut buttons, label, Some(icon::LOG_OUT), false).on_hover_text(format!("{hint}\n{desc}")).clicked() {
-        leave(app);
-        return;
+        request_leave(app);
+        if !host { return; }
     }
     buttons.add_space(6.0);
     if widgets::disclosure_button(&mut buttons, icon::SETTINGS, 18.0, crate::tr!("jam-room-controls"), app.jam.controls_open).clicked() {
@@ -101,7 +101,7 @@ fn invite(app: &mut App, ui: &mut Ui) {
 
 // Resolve the exact occurrence, not the video ID. Keep the original label
 // when the guest who queued this copy has already left the room.
-fn added_by<'a>(s: &'a Session, entry: &'a Entry) -> Option<&'a str> {
+pub(super) fn added_by<'a>(s: &'a Session, entry: &'a Entry) -> Option<&'a str> {
     let jam = entry.jam.as_ref()?;
     s.members.iter().find(|m| m.id == jam.owner).map(|m| m.name.as_str()).or(jam.by.as_deref())
 }

@@ -1,7 +1,10 @@
 ### App interface.
 
 jam-start = Iniciar uma sessão
+jam-quick-start = Iniciar Jam
+jam-link-copied = Link copiado para a área de transferência
 jam-end = Encerrar a sessão
+jam-confirm-end = Encerrar a sessão para todos?
 jam-leave = Sair da sessão
 jam-intro = Crie uma sessão para ouvir música com amigos ao mesmo tempo. Cada pessoa usa seu Groova e pode adicionar faixas.
 jam-guest = Convidado
@@ -9,7 +12,6 @@ jam-invite-prompt = Você recebeu um convite para se juntar a uma party
 jam-invite-accept = Aceitar
 jam-invite-decline = Recusar
 jam-yourself = { $name } (você)
-jam-direct-desc = A sessão tenta conectar você diretamente por P2P. O anfitrião e cada convidado podem ver o IP um do outro. Com um proxy ou se o P2P falhar, a sessão usa o servidor.
 jam-direct-count = Conexões diretas: { $count }
 jam-relay = Conectado pelo servidor
 jam-name = Seu nome
@@ -107,6 +109,7 @@ jam-activity-show = Ver tudo
 jam-activity-hide = Ver menos
 
 jam-mini-title = Jam de { $name }
+jam-mini-picked-by = Música de { $name }
 jam-mini-hide = Ocultar mini Jam
 jam-mini-show = Mostrar mini Jam
 

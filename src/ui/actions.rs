@@ -9,6 +9,7 @@ use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
+use super::collections::CollectionPlay;
 use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use crate::jam::ActivityKind;
@@ -122,17 +123,25 @@ impl App {
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
-            // Kept already: at once. A playlist that isn't starts with its first page.
-            Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
-            Action::PlayCollection(target, shuffle) => {
-                // Its answer plays it, and doesn't also queue it for a request of before that failed.
-                self.queue_pending.retain(|(p, _)| *p != target);
-                self.toast(crate::tr!("status-starting-playback"));
-                self.drop_pending_play();
-                self.play_pending = Some((target.clone(), shuffle));
-                match target {
-                    Target::Playlist(id) => self.load_list(&id, false, false),
-                    target => self.backend.request(Req::PlayCollection { target }),
+            Action::PlayCollection(target, shuffle) => self.play_collection(target, CollectionPlay::Play { shuffle }),
+            Action::StartJam(_) if self.jam.active() => {}
+            Action::StartJam(Target::Song(t)) => {
+                if self.explicit_hidden(&t) { return; }
+                if self.playing_song().is(&t.id) {
+                    self.drop_pending_play();
+                    if !self.playing() && !self.buffering { self.toggle(); }
+                } else {
+                    self.apply(Action::Open(Target::Song(t)));
+                }
+                jam::quick_start(self);
+            }
+            Action::StartJam(target) => {
+                if self.queue_source.as_ref() == Some(&target) && !self.queue.plays_elsewhere() && self.current().is_some() {
+                    self.drop_pending_play();
+                    if !self.playing() && !self.buffering { self.toggle(); }
+                    jam::quick_start(self);
+                } else {
+                    self.play_collection(target, CollectionPlay::StartJam);
                 }
             }
             // All of it here already: at once. Otherwise its songs are fetched in full first.
