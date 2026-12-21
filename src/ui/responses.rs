@@ -594,14 +594,17 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::Heatmap { video_id, heatmap } => {
-                match heatmap {
-                    Ok(heatmap) => {
-                        match &heatmap {
+            Resp::Heatmap { video_id, info } => {
+                match info {
+                    Ok(info) => {
+                        match &info.heatmap {
                             Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
                             None => log::info!("most replayed {video_id}: none"),
                         }
-                        self.heatmaps.insert(video_id, heatmap);
+                        // Don't put an expired entry back after the cache filled up.
+                        if let Some(slot) = self.heatmaps.get_mut(&video_id) {
+                            *slot = Some(info);
+                        }
                     }
                     // Asked again the next time it plays.
                     Err(e) => {

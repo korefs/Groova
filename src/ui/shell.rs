@@ -2636,7 +2636,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
             let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
             // Named on hover like the bar's other buttons, but not over "hold to remove".
-            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+            let lresp = if gesture.hint {
+                lresp
+            } else if let Some(n) = app.playing_likes(&t.id) {
+                lresp.on_hover_text(crate::tr!("player-likes", shown = crate::i18n::count(n)))
+            } else {
+                lresp.on_hover_text(like_name)
+            };
             let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
             let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
             ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
