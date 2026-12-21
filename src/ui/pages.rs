@@ -1827,6 +1827,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
                             }
+                            if widgets::start_jam_item(ui) {
+                                acts.push(Action::StartJam(target.clone()));
+                            }
                         }
                         if !is_album && !c.is_show() {
                             widgets::menu_submenu(ui, None, tr!("ui-export-playlist"), |ui| {
@@ -4877,8 +4880,8 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
 }
 
 /// Settings › Network: the stream fallback, proxy, and connection test.
-pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
-    use crate::jam::{SERVER, SECONDARY_SERVER, server_origin};
+fn jam_server(app: &mut App, ui: &mut Ui) {
+    use crate::jam::{SERVER, server_origin};
     let locked = app.jam.active();
     let server = &mut app.jam_server;
     let label = tr!("settings-jam-server");
@@ -4887,13 +4890,12 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
         return;
     }
     let note = if locked { tr!("settings-jam-server-locked") } else { tr!("settings-jam-server-desc") };
-    let desc = format!("{}\n{note}", server.saved);
-    let choices = [(SERVER, tr!("settings-jam-server-default")), (SECONDARY_SERVER, tr!("settings-jam-server-secondary")), ("", tr!("settings-jam-server-custom"))];
+    let choices = [(SERVER, tr!("settings-jam-server-default")), ("", tr!("settings-jam-server-custom"))];
     let mut visible = false;
-    setting_row(ui, label, Some(&desc), |ui| {
+    setting_row(ui, label, Some(note), |ui| {
         visible = true;
-        let selected = if server.custom && !locked { "" } else { &server.saved };
-        let title = choices.iter().find(|(url, _)| *url == selected).unwrap_or(&choices[2]).1;
+        let custom = if locked { server.saved != SERVER } else { server.custom };
+        let (selected, title) = choices[usize::from(custom)];
         let btn = ui.add_enabled_ui(!locked, |ui| dropdown_button(ui, title, 220.0, label)).inner;
         if locked { return; }
         let mut pick = None;
@@ -4915,12 +4917,13 @@ pub(super) fn jam_server(app: &mut App, ui: &mut Ui) {
     });
     if visible && !locked && server.custom {
         super::text_field(ui, tr!("settings-address"), &mut server.draft, false, "wss://jam.example.com");
+        ui.add_space(10.0);
         let origin = server_origin(&server.draft);
         let saved = origin.as_ref() == Some(&server.saved);
         let enabled = origin.is_some() && !saved;
         if pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, enabled).clicked() && enabled {
             server.saved = origin.unwrap();
-            server.custom = !matches!(server.saved.as_str(), SERVER | SECONDARY_SERVER);
+            server.custom = server.saved != SERVER;
         } else if origin.is_none() && !server.draft.is_empty() {
             widgets::note(ui, tr!("settings-jam-server-invalid"), theme::regular(12.5), theme::RED);
         }

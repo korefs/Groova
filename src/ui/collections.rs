@@ -12,6 +12,12 @@ use super::pages::thousands;
 use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
+#[derive(Clone, Copy)]
+pub(super) enum CollectionPlay {
+    Play { shuffle: bool },
+    StartJam,
+}
+
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
     /// of thing it is, its name, and where it opens.
@@ -258,9 +264,27 @@ impl App {
         }
     }
 
+    pub(super) fn play_collection(&mut self, target: Target, mode: CollectionPlay) {
+        if let Target::Album(id) | Target::Playlist(id) = &target
+            && self.opened(id).is_some()
+        {
+            self.play_opened(id.clone(), mode);
+            return;
+        }
+        // Its answer plays it, and doesn't also queue it for an earlier request that failed.
+        self.queue_pending.retain(|(p, _)| *p != target);
+        self.toast(crate::tr!("status-starting-playback"));
+        self.drop_pending_play();
+        self.play_pending = Some((target.clone(), mode));
+        match target {
+            Target::Playlist(id) => self.load_list(&id, false, false),
+            target => self.backend.request(Req::PlayCollection { target }),
+        }
+    }
+
     /// Play a kept album or playlist from the start; one still coming in fills the queue
     /// as the rest arrives.
-    pub(super) fn play_opened(&mut self, id: String, shuffled: bool) {
+    fn play_opened(&mut self, id: String, mode: CollectionPlay) {
         let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else { return };
         let tracks = o.c.tracks.clone();
         let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
@@ -268,10 +292,21 @@ impl App {
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
         let tracks = self.listed(tracks);
-        if shuffled {
-            self.play_shuffled(tracks, fill);
-        } else {
-            self.play_list_filling(tracks, 0, fill);
+        self.play_collection_tracks(tracks, fill, mode);
+    }
+
+    pub(super) fn play_collection_tracks(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>, mode: CollectionPlay) {
+        match mode {
+            CollectionPlay::Play { shuffle: true } => self.play_shuffled(tracks, fill),
+            CollectionPlay::Play { shuffle: false } => self.play_list_filling(tracks, 0, fill),
+            CollectionPlay::StartJam => {
+                // An empty or fully filtered list must never share the previous queue.
+                let before = self.generation;
+                self.play_list_filling(tracks, 0, fill);
+                if self.generation != before {
+                    super::jam::quick_start(self);
+                }
+            }
         }
     }
 
@@ -333,13 +368,13 @@ impl App {
         }
         self.sync_card_count(&id);
         // Its card's play button was pressed before it was here (in someone else's jam the host plays).
-        if let Some((Target::Playlist(p), shuffled)) = &self.play_pending
+        if let Some((Target::Playlist(p), mode)) = &self.play_pending
             && *p == id
         {
-            let shuffled = *shuffled;
+            let mode = *mode;
             self.play_pending = None;
             if !self.jam.guest() {
-                self.play_opened(id, shuffled);
+                self.play_opened(id, mode);
             }
         }
     }
