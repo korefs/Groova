@@ -392,12 +392,16 @@ impl Place {
     /// The window's place now, once the platform has said. Wayland never tells apps
     /// where their windows are (nor lets them move them): there only the size counts.
     fn current(ctx: &egui::Context) -> Option<Place> {
+        Self::read(ctx, Some(Pos2::ZERO))
+    }
+
+    fn read(ctx: &egui::Context, fallback: Option<Pos2>) -> Option<Place> {
         let ppp = ctx.pixels_per_point();
         let size = ctx.content_rect().size();
         let zoom = ctx.zoom_factor();
         ctx.input(|i| {
             let vp = i.viewport();
-            let pos = vp.outer_rect.map_or(Pos2::ZERO, |r| r.min * ppp);
+            let pos = vp.outer_rect.map(|r| r.min * ppp).or(fallback)?;
             Some(Place { x: pos.x, y: pos.y, w: size.x, h: size.y, scale: vp.native_pixels_per_point?, zoom })
         })
     }
@@ -952,6 +956,13 @@ impl Mini {
         if video_active() { self.video_place } else { self.place }
     }
 
+    /// During a switch the corner can be missing for a frame. Only native Wayland
+    /// never reports one: keep saving its size without losing a corner saved on X11.
+    fn mini_place(&self, ctx: &egui::Context, wayland: bool) -> Option<Place> {
+        let fallback = wayland.then(|| self.place().map_or(Pos2::ZERO, |p| pos2(p.x, p.y)));
+        Place::read(ctx, fallback)
+    }
+
     fn set_place(&mut self, p: Place) {
         if video_active() {
             self.video_place = Some(clamp_size(p));
@@ -1213,7 +1224,7 @@ impl Mini {
         if self.showing()
             && !minimized
             && !maximized
-            && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
+            && let Some(p) = self.mini_place(ctx, crate::wayland_window()).filter(|p| p.w >= width_limits().0 - 1.0)
         {
             let p = self.unlifted(ctx, clamp_size(p));
             self.set_place(p);
@@ -1373,7 +1384,7 @@ impl Mini {
 
     /// Move and size the window for the new mode; the step to wait in after.
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
-        let now_place = Place::current(ctx);
+        let now_place = if to_mini { Place::current(ctx) } else { self.mini_place(ctx, crate::wayland_window()) };
         let full_frame = frame(ctx);
         let hide_frame = cfg!(target_os = "macos") || pill_now();
         let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
@@ -2024,6 +2035,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
         icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        if active_lyrics {
+            // Match the player bar's active mark, below the focus ring.
+            ui.painter().circle_filled(center + vec2(0.0, 18.0), 2.0, color.gamma_multiply(reveal));
+        }
         if resp.clicked() {
             match key {
                 "prev" if enabled => app.prev(),
@@ -3277,6 +3292,46 @@ mod tests {
         };
         raw.viewports.insert(egui::ViewportId::ROOT, info);
         raw
+    }
+
+    #[test]
+    fn missing_outer_rect_keeps_the_last_mini_corner() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_| None);
+        mini.on = true;
+        mini.screens = Screens { on_a_monitor: |_| true, work_area: || None };
+        for pos in [pos2(1504.0, 912.0), pos2(-419.0, 760.0), Pos2::ZERO] {
+            let outer = Rect::from_min_size(pos, SIZE);
+            ctx.run_ui(at(outer, SIZE), |ui| mini.tick(ui.ctx(), 0.0, false)).textures_delta.clear();
+            let mut missing = at(outer, SIZE);
+            missing.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = None;
+            ctx.run_ui(missing.clone(), |ui| mini.tick(ui.ctx(), 0.1, false)).textures_delta.clear();
+            let p = mini.place().unwrap();
+            assert_eq!(pos2(p.x, p.y), pos);
+            ctx.run_ui(missing, |ui| { mini.resize(ui.ctx(), false); }).textures_delta.clear();
+            assert_eq!(mini.place(), Some(p));
+            let mut out = ctx.run_ui(at(outer, vec2(1200.0, 780.0)), |ui| { mini.resize(ui.ctx(), true); });
+            out.textures_delta.clear();
+            assert_eq!(moves(&out), [pos]);
+        }
+    }
+
+    #[test]
+    fn wayland_keeps_the_size_even_without_a_corner() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_| None);
+        let size = SIZE + vec2(70.0, 0.0);
+        let mut input = at(Rect::from_min_size(Pos2::ZERO, size), size);
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = None;
+        ctx.run_ui(input, |ui| {
+            assert_eq!(mini.mini_place(ui.ctx(), false), None);
+            let p = mini.mini_place(ui.ctx(), true).unwrap();
+            assert_eq!(p.size(), size);
+            mini.set_place(Place { x: -420.0, y: 80.0, w: SIZE.x, ..p });
+            let resized = mini.mini_place(ui.ctx(), true).unwrap();
+            assert_eq!(resized.size(), size);
+            assert_eq!(pos2(resized.x, resized.y), pos2(-420.0, 80.0));
+        }).textures_delta.clear();
     }
 
     fn moves(out: &egui::FullOutput) -> Vec<Pos2> {

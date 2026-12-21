@@ -167,6 +167,17 @@ impl App {
     }
 
     fn draw_active_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(Dialog::ConfirmEndJam) = &self.dialog {
+            if !self.jam.is_host() {
+                self.dialog = None;
+            } else if let Some(end) = confirm(ctx, crate::tr!("jam-confirm-end"), crate::tr!("jam-end-desc"), crate::tr!("jam-end-button"), crate::tr!("jam-end")) {
+                self.dialog = None;
+                if end {
+                    super::jam::leave(self);
+                }
+            }
+            return;
+        }
         if let Some(Dialog::ConfirmClearCache) = &self.dialog {
             let body = match self.storage.known() {
                 Some(n) => crate::tr!("dialog-cache-freed-size", size = crate::cache::size_text(n)),
@@ -258,6 +269,7 @@ impl App {
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
             Dialog::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Dialog::ConfirmJamList(list) => list.heading(),
+            Dialog::ConfirmEndJam => crate::tr!("jam-confirm-end"),
             Dialog::TransferJam(_) => crate::tr!("jam-transfer"),
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
@@ -293,7 +305,7 @@ impl App {
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ConfirmJamList(_) => 10,
                 Dialog::TransferJam(_) => 11,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -452,7 +464,7 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });

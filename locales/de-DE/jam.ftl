@@ -2,6 +2,7 @@
 
 jam-start = Hörsession starten
 jam-end = Hörsession beenden
+jam-confirm-end = Sitzung für alle beenden?
 jam-leave = Hörsession verlassen
 jam-intro = Starte eine Hörsession, damit Freunde zeitgleich mithören. Alle nutzen ihr eigenes Groova und können Titel hinzufügen.
 jam-guest = Gast

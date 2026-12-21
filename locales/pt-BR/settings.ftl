@@ -52,6 +52,8 @@ settings-switching = Alternando…
 
 ## Playback
 
+settings-keep-queued = Manter músicas da fila ao iniciar outra reprodução
+settings-keep-queued-desc = Depois da nova música, toque as que você adicionou manualmente, na ordem da fila. Não afeta as Jams.
 settings-autoplay = Reprodução automática
 settings-autoplay-desc = Continua tocando músicas parecidas quando a fila acaba.
 settings-pick-up-queue = Retomar a fila de outros dispositivos
@@ -190,6 +192,8 @@ settings-songs-not-videos = Tocar músicas, não videoclipes
 settings-songs-not-videos-desc = Um videoclipe oficial toca como a música, a gravação do álbum, quando o YouTube Music tem uma: sem intros, esquetes ou edições só do vídeo. As listas ainda mostram o que têm.
 settings-show-music-videos = Mostrar videoclipes
 settings-show-music-videos-desc = Os videoclipes tocam como vídeo em movimento, com o próprio som e sem letras. Desligado enquanto as músicas tocam no lugar, as músicas não têm chave Música e Vídeo em Tocando agora; os videoclipes mantêm a sua.
+settings-remember-video = Manter o modo Vídeo entre músicas
+settings-remember-video-desc = Com a exibição de vídeos ativada, escolha Vídeo em Tocando agora para continuar nesta sessão. Isso usa mais dados. Sem vídeo, toca só o áudio. Escolha Música para interromper o modo.
 settings-video-quality = Qualidade do vídeo
 settings-video-quality-desc = Os videoclipes tocam nesta nitidez, ou o mais perto abaixo que o vídeo tiver. 1080p exige cerca de três vezes o trabalho de 720p, o que um PC mais lento pode não acompanhar.
 settings-ambient-light = Luz ambiente
@@ -288,6 +292,8 @@ settings-brighter = Mais claro
 settings-darker = Mais escuro
 settings-animation-speed = Velocidade das animações
 settings-animation-speed-desc = Quão rápido páginas, menus e painéis se movem e aparecem. A letra acompanha o tempo da música. 100% é o padrão do tema.
+settings-always-show-scrollbars = Sempre mostrar barras de rolagem
+settings-always-show-scrollbars-desc = Exiba as barras em páginas com rolagem, mesmo quando o tema as oculta.
 settings-smooth-scrolling = Rolagem suave
 settings-smooth-scrolling-desc = Os passos da roda do mouse deslizam suavemente. Desativada, cada passo rola de imediato. Touchpads rolam da mesma forma nos dois casos.
 settings-flat-background = Fundo chapado
@@ -478,8 +484,7 @@ settings-no-opus-skip = Pular
 settings-network = Rede
 settings-jam-server = Servidor do Ouvir juntos
 settings-jam-server-desc = Todos na sala precisam usar o mesmo servidor.
-settings-jam-server-default = Cloudflare (padrão)
-settings-jam-server-secondary = VPS (secundário)
+settings-jam-server-default = Groova (padrão)
 settings-jam-server-custom = Servidor personalizado
 settings-jam-server-locked = Saia da sala para trocar de servidor.
 settings-jam-server-env = Definido por YTM_JAM_SERVER. Remova a variável e reinicie o app para trocar de servidor.

@@ -71,7 +71,7 @@ impl ListProposal {
 
 pub(in crate::ui) fn cancel_list(app: &mut App) {
     app.jam.pending_list = None;
-    if matches!(app.dialog, Some(Dialog::ConfirmJamList(_) | Dialog::TransferJam(_))) {
+    if matches!(app.dialog, Some(Dialog::ConfirmJamList(_) | Dialog::ConfirmEndJam | Dialog::TransferJam(_))) {
         app.dialog = None;
     }
 }

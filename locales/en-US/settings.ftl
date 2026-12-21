@@ -59,6 +59,8 @@ settings-switching = Switching…
 
 ## Playback
 
+settings-keep-queued = Keep queued songs when starting something else
+settings-keep-queued-desc = Play the songs you added manually after your new pick, in queue order. Does not affect Jams.
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
 settings-pick-up-queue = Pick up the queue from other devices
@@ -208,6 +210,8 @@ settings-songs-not-videos = Play songs, not music videos
 settings-songs-not-videos-desc = An official music video plays as its song, the album recording, when YouTube Music has one: no intros, skits or video-only edits. Lists still show what they hold.
 settings-show-music-videos = Show music videos
 settings-show-music-videos-desc = Music videos play as moving video, with their own sound and no lyrics. Turned off while songs play in their place, songs have no Song and Video switch in Now playing; music videos keep theirs.
+settings-remember-video = Keep Video mode across songs
+settings-remember-video-desc = With Show music videos on, choose Video in Now playing to keep watching this session. Uses more data. Falls back to audio when unavailable. Choose Song to stop.
 settings-video-quality = Video quality
 settings-video-quality-desc = Music videos play this sharp, or as close below it as the video comes. 1080p takes about three times the work of 720p, which a slower computer may not keep up with.
 settings-ambient-light = Ambient light
@@ -308,6 +312,8 @@ settings-brighter = Brighter
 settings-darker = Darker
 settings-animation-speed = Animation speed
 settings-animation-speed-desc = How fast pages, menus and panels move and fade in. Lyrics keep time with the song. 100% is the theme's own.
+settings-always-show-scrollbars = Always show scrollbars
+settings-always-show-scrollbars-desc = Keep scrollbars visible on scrollable pages, even when the theme hides them.
 settings-smooth-scrolling = Smooth scrolling
 settings-smooth-scrolling-desc = A mouse wheel's notches glide. Off, each one scrolls at once. Touchpads scroll the same either way.
 close-choice-title = Close Groova?
@@ -531,8 +537,7 @@ settings-no-opus-skip = Skip it
 settings-network = Network
 settings-jam-server = Listen together server
 settings-jam-server-desc = Everyone in the room must use the same server.
-settings-jam-server-default = Cloudflare (default)
-settings-jam-server-secondary = VPS (secondary)
+settings-jam-server-default = Groova (default)
 settings-jam-server-custom = Custom server
 settings-jam-server-locked = Leave the room to change servers.
 settings-jam-server-env = Set by YTM_JAM_SERVER. Remove the override and restart to change servers.
