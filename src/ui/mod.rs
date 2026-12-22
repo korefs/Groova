@@ -242,6 +242,22 @@ pub(super) fn queue_float_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
 }
 
+/// Check before drawing the drawer: its menu may consume the click and close during drawing.
+/// The sidebar's menu may already have closed this pass.
+fn queue_page_click(ctx: &egui::Context, page: egui::Rect, drawer: egui::Rect) -> bool {
+    let Some(pos) = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten()) else {
+        return false;
+    };
+    page.contains(pos)
+        && pos.y < drawer.bottom()
+        && !drawer.contains(pos)
+        && ctx.drag_stopped_id().is_none()
+        && !ctx.any_popup_open()
+        && !egui::Popup::is_any_open(ctx)
+        && ctx.memory(|m| m.top_modal_layer()).is_none()
+        && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background)
+}
+
 /// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
@@ -3103,7 +3119,12 @@ impl eframe::App for App {
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
                 self.queue_float = Some(r);
-                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                if !self.np_open && self.dialog.is_none() && self.download_confirmations.is_empty()
+                    && queue_page_click(&ctx, ui.available_rect_before_wrap(), r)
+                {
+                    self.queue_open = false;
+                }
+                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).constrain(false).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
@@ -3930,6 +3951,47 @@ fn without_urls(mut msg: String) -> String {
         msg.replace_range(start..end, "");
     }
     msg
+}
+
+#[test]
+fn only_a_page_click_dismisses_the_floating_queue() {
+    use egui::{Event, PointerButton, Pos2, Rect, pos2, vec2};
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let page = Rect::from_min_max(pos2(180.0, 0.0), pos2(800.0, 500.0));
+    let drawer = Rect::from_min_max(pos2(500.0, 0.0), page.max);
+    let click = |start: Pos2, end: Pos2, button, menu, modal| {
+        let ctx = egui::Context::default();
+        let mut close = false;
+        for (pos, pressed) in [(start, Some(true)), (end, None), (end, Some(false))] {
+            let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            input.events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = pressed {
+                input.events.push(Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+            }
+            ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx();
+                if menu {
+                    egui::Popup::open_id(ctx, egui::Id::unique("queue-menu"));
+                }
+                if modal {
+                    ctx.memory_mut(|m| m.set_modal_layer(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dialog"))));
+                }
+                close |= queue_page_click(ctx, page, drawer);
+            }).textures_delta.clear();
+        }
+        close
+    };
+    let p = pos2(300.0, 200.0);
+    let primary = PointerButton::Primary;
+    assert!(click(p, p, primary, false, false));
+    for other in [drawer.center(), pos2(350.0, 500.0), pos2(350.0, 560.0), pos2(90.0, 200.0)] {
+        assert!(!click(other, other, primary, false, false));
+        assert!(!click(other, p, primary, false, false));
+    }
+    assert!(!click(p, p, PointerButton::Secondary, false, false));
+    assert!(!click(p, p, primary, true, false));
+    assert!(!click(p, p, primary, false, true));
+    assert!(!click(pos2(220.0, 200.0), p, primary, false, false));
 }
 
 #[cfg(test)]
