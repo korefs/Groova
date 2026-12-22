@@ -154,6 +154,8 @@ impl Buffered {
         // Paused, where the speaker had got to: nothing's sent till it plays again.
         let mut paused: Option<u32> = None;
         let mut feedback = Feedback::Due(Instant::now() + FEEDBACK);
+        let mut deferred = None;
+        let mut volume = None;
         let gone = loop {
             if stop.load(Ordering::Relaxed) {
                 break false;
@@ -162,15 +164,20 @@ impl Buffered {
                 log::info!("airplay: the speaker hung up");
                 break true;
             }
-            // Only one outstanding RTSP request. Leave controls in order in their
-            // channel until its reply is complete, but keep feeding the audio socket.
+            // Only one outstanding RTSP request.
             if let Err(e) = feedback.poll(&mut self.rtsp) {
                 log::warn!("airplay: feedback: {e:#}");
                 break true;
             }
             let mut failed = false;
-            let mut volume = None;
-            while !feedback.pending() && let Ok(c) = ctl.try_recv() {
+            while let Some(c) = deferred.take().or_else(|| ctl.try_recv().ok()) {
+                // Volume can wait without interrupting playback. At a seek or pause,
+                // stop pulling frames until the speaker can take the command. Otherwise
+                // the flush would discard audio from the new position.
+                if feedback.pending() && !matches!(c, Ctl::Volume(_)) {
+                    deferred = Some(c);
+                    break;
+                }
                 let done = match c {
                     // Drops what it holds up to here. That ends its timeline too (it stays
                     // where it had got to, playing nothing, whatever it's sent), so the next
@@ -213,7 +220,8 @@ impl Buffered {
                 break true;
             }
             // A speaker with its volume fixed plays on all the same.
-            if let Some(v) = volume
+            if !feedback.pending()
+                && let Some(v) = volume.take()
                 && let Err(e) = self.rtsp.set_volume(v)
             {
                 log::warn!("airplay: the speaker didn't take the volume: {e:#}");
@@ -226,7 +234,7 @@ impl Buffered {
                 log::warn!("airplay: feedback: {e:#}");
                 break true;
             }
-            if paused.is_some() {
+            if paused.is_some() || deferred.is_some() {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
@@ -776,8 +784,16 @@ mod tests {
     }
 
     #[test]
-    fn audio_keeps_flowing_while_a_feedback_reply_is_incomplete() {
+    fn pending_feedback_keeps_audio_flowing_until_a_seek() {
         use std::{net::TcpListener, sync::atomic::AtomicUsize, thread};
+
+        // The scope joins both threads even if a receiver assertion panics.
+        struct StopOnDrop<'a>(&'a AtomicBool);
+        impl Drop for StopOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -795,15 +811,20 @@ mod tests {
         let stream = Buffered { rtsp, events, clock, data, key: [0; 32], stream_id: None, anchor: (0, LEAD), identity: 1, volume: None };
         let stop = AtomicBool::new(false);
         let received = AtomicUsize::new(0);
+        let consumed = AtomicUsize::new(0);
         let (tx, rx) = crossbeam_channel::unbounded();
         thread::scope(|s| {
+            let _stop = StopOnDrop(&stop);
             s.spawn(|| {
                 let mut buf = [0; 4096];
                 while let Ok(n @ 1..) = sink.read(&mut buf) {
                     received.fetch_add(n, Ordering::Relaxed);
                 }
             });
-            s.spawn(|| stream.run(std::iter::repeat(vec![0; 64]), &stop, &rx, || panic!("lost the session")));
+            let frames = std::iter::repeat(vec![0; 64]).inspect(|_| {
+                consumed.fetch_add(1, Ordering::Relaxed);
+            });
+            s.spawn(|| stream.run(frames, &stop, &rx, || panic!("lost the session")));
             let read_method = |mut peer: &TcpStream| {
                 let mut buf = Vec::new();
                 loop {
@@ -823,15 +844,25 @@ mod tests {
             let before = received.load(Ordering::Relaxed);
             thread::sleep(FEEDBACK);
             let after = received.load(Ordering::Relaxed);
+            // A block already in flight may finish. The new audio must survive the flush.
+            tx.send(Ctl::Flush).unwrap();
+            let at_seek = consumed.load(Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(120));
+            let extra = consumed.load(Ordering::Relaxed) - at_seek;
             peer.set_nonblocking(true).unwrap();
             let pending = peer.peek(&mut [0]);
             peer.set_nonblocking(false).unwrap();
             peer.write_all(b"bc").unwrap();
+            assert_eq!(read_method(&peer), "FLUSHBUFFERED");
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n").unwrap();
+            assert_eq!(read_method(&peer), "SETRATEANCHORTIME");
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n").unwrap();
             assert_eq!(read_method(&peer), "SET_PARAMETER");
             stop.store(true, Ordering::Relaxed);
-            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n").unwrap();
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n").unwrap();
             assert_eq!(read_method(&peer), "TEARDOWN");
-            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n").unwrap();
+            peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 5\r\n\r\n").unwrap();
+            assert!(extra <= 1, "consumed {extra} blocks while waiting to flush");
             assert_eq!(pending.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
             assert!(after > before + 64 * (RATE as usize / FRAMES), "less than one second of audio in two seconds");
         });
