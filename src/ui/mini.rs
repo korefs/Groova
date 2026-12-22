@@ -529,6 +529,10 @@ enum Step {
     /// Waiting for the window to reach its new size (None: to be maximized) before the
     /// new layout shows.
     Settle(Option<Vec2>),
+    /// macOS: the pill's decorations are back; size the full window once its title bar is
+    /// under the content again.
+    #[cfg(target_os = "macos")]
+    Restore,
 }
 
 struct Switch {
@@ -1259,6 +1263,12 @@ impl Mini {
                 (down || waited > 0.5).then_some(Step::Resize)
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
+            #[cfg(target_os = "macos")]
+            Step::Restore => {
+                titlebar::set_mini(false);
+                let now_place = Place::current(ctx);
+                Some(self.restore_full(ctx, now_place, frame(ctx)))
+            }
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
                 let size = go_size(target, ctx.zoom_factor(), to_mini);
@@ -1431,26 +1441,37 @@ impl Mini {
             }
             self.up_next_lift = None;
             set_level(ctx, false);
-            // Kept until the window has settled: a save meanwhile still writes it.
-            match self.full {
-                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
-                // Its monitor is gone: its size, in the middle of the strip's monitor.
-                full => {
-                    let zoom = ctx.zoom_factor();
-                    let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
-                    let max = full.is_some_and(|(_, max)| max);
-                    match ((self.screens.work_area)(), now_place) {
-                        (Some(area), Some(here)) => {
-                            // Its new place is the one to save (and restore down to).
-                            let target = centered(area, size, frame, here.scale, zoom);
-                            self.full = Some((target, max));
-                            self.go(ctx, target, max, false)
-                        }
-                        _ => {
-                            self.limits(ctx, false);
-                            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-                            Step::Settle(Some(size))
-                        }
+            #[cfg(target_os = "macos")]
+            if pill_now() {
+                // Wait a frame: the decorations the pill took off have to be back, with the
+                // title bar under the content, before the window is sized and maximized.
+                return Step::Restore;
+            }
+            self.restore_full(ctx, now_place, frame)
+        }
+    }
+
+    /// The full window's place to go back to, after the strip (or pill) has gone.
+    fn restore_full(&mut self, ctx: &egui::Context, now_place: Option<Place>, frame: Vec2) -> Step {
+        // Kept until the window has settled: a save meanwhile still writes it.
+        match self.full {
+            Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
+            // Its monitor is gone: its size, in the middle of the strip's monitor.
+            full => {
+                let zoom = ctx.zoom_factor();
+                let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
+                let max = full.is_some_and(|(_, max)| max);
+                match ((self.screens.work_area)(), now_place) {
+                    (Some(area), Some(here)) => {
+                        // Its new place is the one to save (and restore down to).
+                        let target = centered(area, size, frame, here.scale, zoom);
+                        self.full = Some((target, max));
+                        self.go(ctx, target, max, false)
+                    }
+                    _ => {
+                        self.limits(ctx, false);
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                        Step::Settle(Some(size))
                     }
                 }
             }
@@ -3344,6 +3365,33 @@ mod tests {
         };
         raw.viewports.insert(egui::ViewportId::ROOT, info);
         raw
+    }
+
+    #[test]
+    fn restoring_the_full_window_uses_the_returned_frame_and_target_scale() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_| None);
+        let saved = Place { x: -1800.0, y: 80.0, w: 1200.0, h: 760.0, scale: 1.5, zoom: 1.0 };
+        mini.screens = Screens { on_a_monitor: |_| true, work_area: || Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))) };
+        let outer = Rect::from_min_size(pos2(40.0, 100.0), SIZE + vec2(0.0, 28.0));
+        let mut out = ctx.run_ui(at(outer, SIZE), |ui| {
+            let ctx = ui.ctx();
+            mini.full = Some((saved, false));
+            assert!(matches!(mini.restore_full(ctx, Place::current(ctx), frame(ctx)), Step::Rescale(p) if p == saved));
+        });
+        out.textures_delta.clear();
+        assert_eq!(moves(&out), [pos2(saved.x, saved.y)]);
+
+        // The old monitor is gone. Centre including the new title bar before maximizing.
+        mini.screens.on_a_monitor = |_| false;
+        let mut out = ctx.run_ui(at(outer, SIZE), |ui| {
+            let ctx = ui.ctx();
+            mini.full = Some((saved, true));
+            assert!(matches!(mini.restore_full(ctx, Place::current(ctx), frame(ctx)), Step::Settle(None)));
+        });
+        out.textures_delta.clear();
+        assert_eq!(moves(&out), [pos2(360.0, 146.0)]);
+        assert!(out.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, ViewportCommand::Maximized(true))));
     }
 
     #[test]
