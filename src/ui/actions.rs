@@ -591,7 +591,7 @@ impl App {
             }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {
-                    self.np_open = open;
+                    self.set_np_open(open);
                 }
             }
             Action::Mini(on) => {
@@ -934,9 +934,19 @@ impl App {
         }
     }
 
-    /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
+    /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).
+    pub(super) fn set_np_open(&mut self, open: bool) {
+        if open && !self.np_open {
+            self.np_tab = np_tab_on_open(self.np_tab, self.queue_open);
+        }
+        self.np_open = open;
+    }
+
+    /// Now playing open or shut (N), respecting the queue drawer on entry.
     pub(super) fn toggle_now_playing(&mut self) {
-        (self.np_open, self.np_tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
+        let (open, tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
+        self.np_tab = tab;
+        self.set_np_open(open);
     }
 
     /// Full screen in now playing, or out of it (F).
@@ -957,11 +967,7 @@ impl App {
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        if self.np_open {
-            self.np_tab = if self.queue_shown() { NpTab::Art } else { NpTab::UpNext };
-        } else {
-            self.queue_open = !self.queue_open;
-        }
+        (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {
@@ -1168,6 +1174,29 @@ fn now_playing_toggled(open: bool, tab: NpTab, song: bool) -> (bool, NpTab) {
     (!open && song, tab)
 }
 
+/// The panel now playing opens on: `UpNext` when the queue drawer is open, `Art` when the
+/// queue was closed while now playing was shut, and otherwise whatever panel was left open.
+fn np_tab_on_open(tab: NpTab, queue_open: bool) -> NpTab {
+    if queue_open {
+        NpTab::UpNext
+    } else if tab == NpTab::UpNext {
+        NpTab::Art
+    } else {
+        tab
+    }
+}
+
+/// Queue state after Q, the bar's queue button, or now playing's Up next chip: keeps
+/// `queue_open` and now playing's `UpNext` tab in sync (#1075).
+fn queue_toggled(np_open: bool, tab: NpTab, queue_open: bool) -> (NpTab, bool) {
+    if np_open {
+        let open = tab != NpTab::UpNext;
+        (if open { NpTab::UpNext } else { NpTab::Art }, open)
+    } else {
+        (tab, !queue_open)
+    }
+}
+
 #[cfg(test)]
 mod bare_key_tests {
     use super::*;
@@ -1210,6 +1239,38 @@ mod bare_key_tests {
         // Nothing to show: it doesn't open, and shuts if it was left open.
         assert!(!now_playing_toggled(false, NpTab::Art, false).0);
         assert!(!now_playing_toggled(true, NpTab::Art, false).0);
+    }
+
+    #[test]
+    fn queue_open_state_is_shared_between_drawer_and_now_playing() {
+        // Opening now playing with the queue drawer open selects Up next regardless of prior tab.
+        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Related, NpTab::Comments, NpTab::Art] {
+            assert!(np_tab_on_open(tab, true) == NpTab::UpNext);
+        }
+        // Opening now playing with the queue drawer closed leaves Up next, but keeps other panels.
+        assert!(np_tab_on_open(NpTab::UpNext, false) == NpTab::Art);
+        for tab in [NpTab::Lyrics, NpTab::Related, NpTab::Comments, NpTab::Art] {
+            assert!(np_tab_on_open(tab, false) == tab);
+        }
+        // Toggling the queue inside now playing updates `queue_open` too.
+        assert!(queue_toggled(true, NpTab::Lyrics, false) == (NpTab::UpNext, true));
+        assert!(queue_toggled(true, NpTab::UpNext, true) == (NpTab::Art, false));
+        // Toggling the queue outside now playing flips `queue_open` without altering `np_tab`.
+        assert!(queue_toggled(false, NpTab::Lyrics, false) == (NpTab::Lyrics, true));
+        assert!(queue_toggled(false, NpTab::UpNext, true) == (NpTab::UpNext, false));
+    }
+
+    #[test]
+    fn queue_reopens_after_viewing_other_panels_until_explicitly_closed() {
+        for other in [NpTab::Lyrics, NpTab::Related, NpTab::Comments] {
+            let (_, drawer) = queue_toggled(true, NpTab::Art, false);
+            assert!(drawer);
+            let restored = np_tab_on_open(other, drawer);
+            assert!(restored == NpTab::UpNext);
+            let (tab, drawer) = queue_toggled(true, restored, drawer);
+            assert!(!drawer && tab == NpTab::Art);
+            assert!(np_tab_on_open(other, drawer) == other);
+        }
     }
 
     #[test]
