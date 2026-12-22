@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.12.0](https://github.com/korefs/Groova/compare/groova-0.11.0...groova-0.12.0) (2026-12-22)
+
+
+### Features
+
+* **player:** show public likes in the heart tooltip ([#98](https://github.com/korefs/Groova/issues/98)) ([436ba38](https://github.com/korefs/Groova/commit/436ba38c3f9ffb3a99a8a8846085f974daba3b55))
+
+
+### Bug Fixes
+
+* **airplay:** hold audio across seeks and pauses during feedback ([78cfcef](https://github.com/korefs/Groova/commit/78cfcef7b16e6d595f99a686e2a456916b0838df))
+* **airplay:** keep buffered sessions alive during playback and pause ([6bdd4e6](https://github.com/korefs/Groova/commit/6bdd4e6acd51efaa2e958a62714e82bc8454f1c9))
+* **airplay:** keep buffered sessions alive during playback and pause ([1120ffd](https://github.com/korefs/Groova/commit/1120ffd14c679ca16664d58d3015c989d751c83c))
+* **airplay:** keep streaming while feedback is pending ([7ac437d](https://github.com/korefs/Groova/commit/7ac437d10eac88a76f3431c942e0cce1f104fec3))
+* **lyrics:** blur upcoming instrumental dots with their line ([94e992c](https://github.com/korefs/Groova/commit/94e992c8766b6624677642e2a0327769e8a59c92))
+* **mini:** restore the macOS title bar before sizing the full window ([a4f3b59](https://github.com/korefs/Groova/commit/a4f3b595a22188c96a972d74b776c88db9b2b9d4))
+* **mini:** restore the macOS title bar before sizing the full window ([1dea2fb](https://github.com/korefs/Groova/commit/1dea2fb52246a4e6b1fbc4df66316b94dd6e2a59))
+* **opus:** account for encoder pre-skip when seeking ([#96](https://github.com/korefs/Groova/issues/96)) ([53b31cb](https://github.com/korefs/Groova/commit/53b31cbad2c5115d3d22404e294746c57323ab37))
+* **player:** keep Up next in sync with the queue drawer ([#97](https://github.com/korefs/Groova/issues/97)) ([85d9bf8](https://github.com/korefs/Groova/commit/85d9bf82e9f9a45e99c06152c919280025830154))
+
+
+### Performance Improvements
+
+* **lyrics:** avoid slicing blurred instrumental dots every frame ([1e03952](https://github.com/korefs/Groova/commit/1e039529dfb43dce1db9631bde7bcaf3fcd615f9))
+
 ## [0.11.0](https://github.com/korefs/Groova/compare/groova-0.10.0...groova-0.11.0) (2026-12-21)
 
 
