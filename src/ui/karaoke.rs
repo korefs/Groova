@@ -2080,7 +2080,9 @@ impl View {
                     }
                     None => xf,
                 };
-                animating |= paint_instrumental(&painter, &mut self.glow, &ctx, &cfg, b, &bxf, t, f.now, st, dim * opacity, line_w - cfg.size * 0.5) && (f.playing || st.exit.is_some());
+                let upcoming_blur = if !is_past && t < b.start { blur } else { 0.0 };
+                animating |= paint_instrumental(&painter, &mut self.glow, &ctx, &cfg, b, &bxf, t, f.now, st, dim * opacity, upcoming_blur, line_w - cfg.size * 0.5)
+                    && (f.playing || st.exit.is_some());
             } else {
                 // A line being sung comes in sharp over its blurred copy as that clears: the copy
                 // can't show words lit, and they'd all turn up at once when the blur ran out.
@@ -3054,7 +3056,7 @@ fn paint_words(
 
 /// An instrumental break in a theme's own style: three dots filling in turn, or a ring closing.
 #[allow(clippy::too_many_arguments)]
-fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, now: f64, st: LineState, dim: f32, content_w: f32) -> bool {
+fn paint_break(painter: &egui::Painter, glow: &mut Glow, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, now: f64, st: LineState, dim: f32, blur: f32, content_w: f32) -> bool {
     let e = t - b.start;
     let d = b.dur.max(0.001);
     let p = (e / d).clamp(0.0, 1.0) as f32;
@@ -3087,10 +3089,19 @@ fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, n
             paint_galley(painter, &g, pos2(x0 + em * 0.3, cy) - g.size() * 0.5, xf, color, atlas);
         }
         Instrumental::Dots => {
+            let dot = glow.blurred_dot(painter.ctx(), b.line.unwrap_or_default(), r, blur, xf.scale);
             for i in 0..3 {
                 let c = xf.point(pos2(x0 + r * (1.0 + spacing * i as f32), cy));
                 let fill = ((p * 3.0 - i as f32).clamp(0.0, 1.0) * lit).max(0.0);
-                painter.circle_filled(c, r * xf.scale, theme::with_alpha(cfg.active, dim + (1.0 - dim) * fill));
+                let color = theme::with_alpha(cfg.active, dim + (1.0 - dim) * fill);
+                if let Some((tex, rect, uv)) = dot {
+                    // Let the edge fade dim each dot as a unit. An image mesh would be split
+                    // into narrow strips every frame even when the mask hasn't changed.
+                    let to = Rect::from_center_size(c, rect.size() * xf.scale);
+                    painter.add(egui::epaint::RectShape::filled(to, 0, color).with_texture(tex, uv).with_round_to_pixels(false));
+                } else {
+                    painter.circle_filled(c, r * xf.scale, color);
+                }
             }
         }
         Instrumental::Ring => {
@@ -3305,6 +3316,47 @@ impl Glow {
         }
         *used = ctx.input(|i| i.time);
         Some((s.tex.id(), *rect, s.uv()))
+    }
+
+    /// One mask for all three dots. Like the words, keep it through moves and opacity changes.
+    fn blurred_dot(&mut self, ctx: &egui::Context, line: usize, r: f32, blur: f32, scale: f32) -> Option<(TextureId, Rect, Rect)> {
+        if blur <= 0.05 || dev_off("blur") {
+            return None;
+        }
+        let ppp = ctx.pixels_per_point();
+        let key = (hash(("instrumental-dot", r.to_bits(), ppp.to_bits())), line);
+        let blur = (blur * 4.0).round() / 4.0;
+        if let Some(hit) = self.cached_line(ctx, key, blur, scale) {
+            return Some(hit);
+        }
+        let pixels = ppp * scale;
+        let radius = r * pixels;
+        let sigma = (blur * pixels).max(0.3);
+        let half = radius.ceil() + (3.0 * sigma).ceil() + 2.0;
+        // The same four-million-pixel limit as rasterize_glow.
+        if !(1.0..=1000.0).contains(&half) || pixels <= 0.0 || radius <= 0.0 {
+            return None;
+        }
+        let side = 2 * half as usize;
+        let Scratch { img, blur: work } = &mut self.scratch;
+        // Only the disk needs coverage samples. Leave its Gaussian padding transparent.
+        img.clear();
+        img.resize(side * side, 0.0);
+        let pad = (half - radius.ceil()) as usize;
+        for y in pad..side - pad {
+            for x in pad..side - pad {
+                let d = vec2(x as f32 + 0.5 - half, y as f32 + 0.5 - half).length();
+                img[y * side + x] = (radius + 0.5 - d).clamp(0.0, 1.0);
+            }
+        }
+        gaussian(img, side, side, sigma, work);
+        let image = mask_image(img, side, 1.0);
+        let rect = Rect::from_center_size(Pos2::ZERO, Vec2::splat(side as f32 / pixels));
+        let old = self.lines.remove(&key).map(|(s, ..)| s);
+        let slot = self.upload(ctx, old, image, "lyric-dot");
+        let out = (slot.tex.id(), rect, slot.uv());
+        self.lines.insert(key, (slot, line_step(blur, scale), rect, ctx.input(|i| i.time)));
+        Some(out)
     }
 
     /// A whole line blurred (`filter: blur()`): its words, each at its own alpha, its text
@@ -3894,10 +3946,10 @@ fn wave_y(x: f32, m: f32, flatten: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Context, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, now: f64, st: LineState, dim: f32, content_w: f32) -> bool {
+fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Context, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, now: f64, st: LineState, dim: f32, blur: f32, content_w: f32) -> bool {
     let em = cfg.inst_em();
     if cfg.instrumental != Instrumental::Note {
-        return paint_break(painter, cfg, b, xf, t, now, st, dim, content_w);
+        return paint_break(painter, glow, cfg, b, xf, t, now, st, dim, blur, content_w);
     }
     // The icon: one em tall, 4/3 em wide, pulled 1/3 em toward the edge; viewBox 24 centred in it.
     let box_x = match b.align {
@@ -4138,6 +4190,74 @@ mod tests {
         assert!(roman.starts_with("dmsans-"), "{roman}");
         assert!(family(cfg.bg_font("ai tai", true)).starts_with("dmsans-"));
         assert!(family(cfg.bg_font("ai tai", false)).starts_with("figtree-"));
+    }
+
+    #[test]
+    fn upcoming_instrumental_dots_follow_the_line_blur() {
+        use crate::lyrics::Provider;
+        use std::sync::LazyLock;
+        static DOTS: LazyLock<LyricStyle> = LazyLock::new(|| LyricStyle {
+            instrumental: Instrumental::Dots, upcoming_line_synced: vec![[0.8, 3.0]], ..Default::default()
+        });
+        static SHARP: LazyLock<LyricStyle> = LazyLock::new(|| LyricStyle {
+            upcoming_line_synced: vec![[0.8, 0.0]], ..(*DOTS).clone()
+        });
+        let lyrics = Lyrics {
+            lines: vec![Line { start: 10000, dur: 5000, instrumental: true, ..Default::default() }],
+            sync: Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None,
+        };
+        for (style, t, blurred) in [(&*SHARP, 0.0, false), (&*DOTS, 11.0, false), (&*DOTS, 0.0, true)] {
+            let ctx = egui::Context::default();
+            let mut view = View::default();
+            for now in [0.0, 2.0, 3.0] {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    view.show(ui, Frame {
+                        lyrics: &lyrics, key: 1, roman: vec![], trans: vec![], roman_only: false, t,
+                        playing: false, now, rect: Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0)),
+                        style, accent: Color32::WHITE, centered: true, own: Own::default(), fullscreen: false,
+                        glass_chip: None, quick_scroll: false, soft: false, copy_menu: false,
+                    });
+                });
+                let uploads = out.textures_delta.set.len();
+                out.textures_delta.clear();
+                if now == 3.0 {
+                    assert_eq!(uploads, 0);
+                    assert_eq!(view.glow.lines.len(), usize::from(blurred));
+                    let circles = out.shapes.iter().filter(|s| matches!(s.shape, Shape::Circle(_))).count();
+                    assert_eq!(circles, if blurred { 0 } else { 3 });
+                    if blurred {
+                        let id = view.glow.lines.values().next().unwrap().0.tex.id();
+                        let dots: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.brush.as_ref().is_some_and(|b| b.fill_texture_id == id) => Some(r),
+                            _ => None,
+                        }).collect();
+                        assert_eq!(dots.len(), 3);
+                        assert!(dots.iter().all(|r| r.round_to_pixels == Some(false)));
+                        assert!(dots.windows(2).all(|pair| pair[0].rect.center().x < pair[1].rect.center().x));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skipping_transparent_padding_keeps_the_full_dot_mask() {
+        let ctx = egui::Context::default();
+        let mut glow = Glow::default();
+        for (r, blur, scale) in [(7.42, 4.5, 0.98), (7.42, 2.25, 0.98), (4.0, 0.5, 1.5), (3.1, 8.0, 1.0)] {
+            let (_, rect, _) = glow.blurred_dot(&ctx, 0, r, blur, scale).unwrap();
+            let side = (rect.width() * scale).round() as usize;
+            let center = Vec2::splat(side as f32 * 0.5);
+            let mut reference = Vec::new();
+            for y in 0..side {
+                for x in 0..side {
+                    let distance = (vec2(x as f32 + 0.5, y as f32 + 0.5) - center).length();
+                    reference.push((r * scale + 0.5 - distance).clamp(0.0, 1.0));
+                }
+            }
+            gaussian(&mut reference, side, side, blur * scale, &mut Blur::default());
+            assert_eq!(glow.scratch.img, reference);
+        }
     }
 
     #[test]
