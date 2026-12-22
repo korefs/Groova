@@ -550,6 +550,17 @@ mod tests {
     }
 
     #[test]
+    fn like_tooltip_uses_local_count_units() {
+        let likes = |lang, n| {
+            let args = FluentArgs::from_iter([("shown", arg(count_in(lang, n)))]);
+            lookup(lang, "player-likes", Some(&args))
+        };
+        assert_eq!(likes("en-US", 69_749), "Likes · 69.7K");
+        assert_eq!(likes("pt-BR", 69_749), "Curtidas · 69,7 mil");
+        assert_eq!(likes("pt-BR", 0), "Curtidas · 0");
+    }
+
+    #[test]
     fn pseudo_is_longer_and_bracketed() {
         let p = pseudo("Keep on top");
         assert!(p.starts_with('[') && p.ends_with(']') && p.chars().count() > "Keep on top".len() + 4, "{p}");

@@ -1,7 +1,8 @@
 //! YouTube's "Most replayed" graph: how often each part of a video is watched again,
 //! drawn over the seek bar. Only youtube.com's own web client gets it (YouTube Music's
 //! `next` never carries it), for uploads with enough views: popular songs and music
-//! videos have it, songs with a few thousand plays don't.
+//! videos have it, songs with a few thousand plays don't. The same answer holds the
+//! video's public like count, read alongside so it costs no other request.
 
 use serde_json::{Value, json};
 
@@ -52,9 +53,18 @@ impl Heatmap {
     }
 }
 
-/// `video_id`'s replay graph, `None` when YouTube has none for it. Asked signed out, as
-/// a visitor to youtube.com, so looking it up leaves no trace on the account.
-pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<Heatmap>> {
+/// What youtube.com's watch page says about a video, from one `next` answer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WatchInfo {
+    /// `None` when YouTube has no replay graph for it.
+    pub heatmap: Option<Heatmap>,
+    /// `None` when they're hidden or the like button isn't there.
+    pub likes: Option<u64>,
+}
+
+/// `video_id`'s replay graph and like count. Asked signed out, as a visitor to
+/// youtube.com, so looking it up leaves no trace on the account.
+pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<WatchInfo> {
     let en = crate::locale::ENGLISH;
     let body = json!({
         "context": {"client": {"clientName": "WEB", "clientVersion": VERSION, "hl": en.hl, "gl": en.gl}},
@@ -74,7 +84,32 @@ pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Opt
         .error_for_status()?
         .json()
         .await?;
-    Ok(parse(&v))
+    Ok(WatchInfo { heatmap: parse(&v), likes: likes(&v, video_id) })
+}
+
+/// The like count on the watch page's like button. Its spoken text has the exact number
+/// ("like this video along with 6,950,622 other people", in English as asked), and none
+/// at all with no likes; its label is the short form ("6.9M", "0"), or just "Like" when
+/// the uploader hides the count.
+fn likes(v: &Value, video_id: &str) -> Option<u64> {
+    if v.pointer("/currentVideoEndpoint/watchEndpoint/videoId").is_some_and(|id| id != video_id) {
+        return None;
+    }
+    // Only the main video's actions, never a suggestion's or a comment's.
+    let contents = v.pointer("/contents/twoColumnWatchNextResults/results/results/contents")?.as_array()?;
+    let actions = contents.iter().find_map(|item| item.pointer("/videoPrimaryInfoRenderer/videoActions/menuRenderer/topLevelButtons"))?;
+    let pair = actions.as_array()?.iter().find_map(|action| action.get("segmentedLikeDislikeButtonViewModel"))?;
+    let button = &pair["likeButtonViewModel"]["likeButtonViewModel"]["toggleButtonViewModel"]
+        ["toggleButtonViewModel"]["defaultButtonViewModel"]["buttonViewModel"];
+    let title = button["title"].as_str()?.trim();
+    if !title.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let exact = button["accessibilityText"].as_str().and_then(|s| {
+        let n = s.strip_prefix("like this video along with ")?.split_whitespace().next()?;
+        n.replace(',', "").parse().ok()
+    });
+    exact.or_else(|| crate::ytm::count(title))
 }
 
 /// The graph in a `next` response: `macroMarkersListEntity` among its entity updates.
@@ -228,6 +263,65 @@ mod tests {
         }
         // Flat between two equal points.
         assert!(h.at(0.15).abs() < 1e-5);
+    }
+
+    fn count(v: &Value) -> Option<u64> {
+        likes(v, "current")
+    }
+
+    #[test]
+    fn suggested_videos_and_other_versions_never_supply_the_count() {
+        let mut v = liked("1K", "like this video");
+        let other = json!({"videoId":"other"});
+        v["currentVideoEndpoint"] = json!({"watchEndpoint":other});
+        assert_eq!(count(&v), None);
+        assert_eq!(likes(&v, "other"), Some(1_000));
+        assert_eq!(count(&json!({"suggested":v})), None);
+        assert_eq!(count(&liked("Like", "like this video along with 254 other people")), None);
+    }
+
+    /// A `next` answer's like button, as YouTube gives it.
+    fn liked(title: &str, spoken: &str) -> Value {
+        let button = json!({"buttonViewModel": {"iconName": "LIKE", "title": title, "accessibilityText": spoken}});
+        json!({"contents": {"twoColumnWatchNextResults": {"results": {"results": {"contents": [
+            {"videoPrimaryInfoRenderer": {"videoActions": {"menuRenderer": {"topLevelButtons": [
+                {"segmentedLikeDislikeButtonViewModel": {"likeButtonViewModel": {"likeButtonViewModel": {"toggleButtonViewModel": {"toggleButtonViewModel": {
+                    "defaultButtonViewModel": button,
+                    "toggledButtonViewModel": {"buttonViewModel": {"title": "7M", "accessibilityText": "unlike"}},
+                }}}}}},
+            ]}}}},
+        ]}}}}})
+    }
+
+    #[test]
+    fn likes_are_read_exactly() {
+        // As YouTube gave them in December 2026.
+        assert_eq!(count(&liked("6.9M", "like this video along with 6,950,622 other people")), Some(6_950_622));
+        assert_eq!(count(&liked("3.8K", "like this video along with 3,872 other people")), Some(3_872));
+    }
+
+    #[test]
+    fn the_short_form_stands_in_for_the_exact_number() {
+        // No likes yet: the spoken text has no number.
+        assert_eq!(count(&liked("0", "like this video")), Some(0));
+        assert_eq!(count(&liked("269K", "like this video")), Some(269_000));
+    }
+
+    #[test]
+    fn hidden_or_missing_likes_are_none() {
+        assert_eq!(count(&liked("Like", "like this video")), None);
+        assert_eq!(count(&json!({"contents": {}})), None);
+    }
+
+    #[test]
+    fn the_graph_and_the_likes_come_from_one_answer() {
+        let mut v = response(&BRIGHTSIDE, 2230);
+        v["contents"] = liked("6.9M", "like this video along with 6,950,622 other people")["contents"].take();
+        assert_eq!(parse(&v).expect("a graph").points.len(), 100);
+        assert_eq!(count(&v), Some(6_950_622));
+        // Neither needs the other.
+        assert_eq!(count(&response(&BRIGHTSIDE, 2230)), None);
+        assert_eq!(parse(&liked("0", "like this video")), None);
     }
 
     #[test]

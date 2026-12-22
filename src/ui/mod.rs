@@ -975,9 +975,8 @@ pub struct App {
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: Option<std::time::Instant>,
-    /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
-    /// way, or when the video has none.
-    heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// Replay graphs and public like counts by video id. None while the request is pending.
+    heatmaps: HashMap<String, Option<crate::heatmap::WatchInfo>>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,

@@ -943,7 +943,15 @@ impl App {
 
     /// What plays' "Most replayed" graph, when YouTube has one made for `secs` of it.
     pub(super) fn heatmap(&self, secs: f32) -> Option<&crate::heatmap::Heatmap> {
-        self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
+        self.heatmaps.get(self.playing_id()?)?.as_ref()?.heatmap.as_ref().filter(|h| h.fits(secs))
+    }
+
+    /// The public count only belongs to the exact recording this button rates.
+    pub(super) fn playing_likes(&self, rated: &str) -> Option<u64> {
+        if self.song_lookup() || self.playing_id()? != rated {
+            return None;
+        }
+        self.heatmaps.get(rated)?.as_ref()?.likes
     }
 
     /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
