@@ -2,6 +2,7 @@
 
 jam-start = Bắt đầu ùn tắc
 jam-end = Chấm dứt tình trạng kẹt xe
+jam-confirm-end = Kết thúc phiên nghe chung cho mọi người?
 jam-leave = Bỏ mứt đi
 jam-intro = Bắt đầu phát nhạc và bạn bè sẽ nghe thấy nội dung bạn chơi cùng lúc. Mọi người đều nghe trên Groova của riêng mình và bất kỳ ai cũng có thể thêm bài hát.
 jam-guest = Khách

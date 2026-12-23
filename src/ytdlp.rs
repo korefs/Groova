@@ -200,6 +200,20 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str,
     Ok(bin)
 }
 
+/// A system or portable yt-dlp config can reject the command before it reads
+/// Groova's cookies, or change where it writes the result.
+fn command(bin: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.arg("--ignore-config").stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// yt-dlp's version, asked of the binary once and remembered until the file changes
 /// (a refresh), so a song doesn't start another process for it.
 fn version_of(bin: &Path) -> Option<String> {
@@ -210,14 +224,7 @@ fn version_of(bin: &Path) -> Option<String> {
     {
         return Some(v.clone());
     }
-    let mut cmd = Command::new(bin);
-    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    let out = command(bin).arg("--version").stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if v.is_empty() || v.len() > 40 {
         return None;
@@ -296,13 +303,6 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || {
         let version = version_of(&bin);
-        let with = match runtime.as_deref() {
-            None if has_runtime() => "node or deno (PATH)",
-            None => "no runtime",
-            Some(r) if r.starts_with("node:") => "node (app)",
-            Some(_) => "quickjs",
-        };
-        log::info!("yt-dlp: {} with {with}", version.as_deref().unwrap_or("unknown version"));
         run(&bin, version.as_deref(), runtime.as_deref(), &data_dir, &video_id, &cookie, format)
     })
     .await??;
@@ -418,22 +418,24 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
     drop(file);
     written?;
 
-    let mut cmd = Command::new(bin);
+    let with = match runtime {
+        None if has_runtime() => "node or deno (PATH)",
+        None => "no runtime",
+        Some(r) if r.starts_with("node:") => "node (app)",
+        Some(_) => "quickjs",
+    };
+    let build = version.and_then(build_date).unwrap_or("unknown version");
+    log::info!("yt-dlp: {build} with {with}");
+    let mut cmd = command(bin);
     let selector = selector(format);
     cmd.args(["--extractor-args", &extractor_args(format, version)]);
-    // No colours, even if its own config asks for them: `warnings` reads its stderr.
+    // No colors: `warnings` reads its stderr.
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
         .args(crate::proxy::ytdlp_args())
         .arg(format!("https://music.youtube.com/watch?v={video_id}"));
     crate::proxy::ytdlp_env(&mut cmd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     // Its own process group, so the whole tree (the onefile binary unpacks into a child,
     // plus Node) can be ended together.
     #[cfg(unix)]
@@ -443,7 +445,7 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
     }
     // A stuck run (yt-dlp or its Node child hung on the network) would leave the song
     // buffering for good: give it a minute and a half, then end its process tree.
-    let child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
     let (pid, done) = (child.id(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let watch = done.clone();
     std::thread::spawn(move || {
@@ -452,6 +454,11 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
             if watch.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
+        }
+        // Only the first to finish can claim the process. The waiter also uses
+        // this flag to distinguish a timeout from a crash with empty stderr.
+        if watch.swap(true, Ordering::Relaxed) {
+            return;
         }
         log::warn!("yt-dlp took too long; stopping it");
         #[cfg(windows)]
@@ -469,7 +476,7 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
         }
     });
     let out = child.wait_with_output();
-    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let timed_out = done.swap(true, Ordering::Relaxed);
     let out = out?;
     let err = String::from_utf8_lossy(&out.stderr);
     // What yt-dlp warns about goes in the log: a sign-in it doesn't accept is only a
@@ -482,12 +489,13 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
         log::info!("yt-dlp: {e}");
     }
     if !out.status.success() {
-        let line = error(&err);
+        log::warn!("yt-dlp {build} with {with} exited with {} (timeout: {timed_out})", out.status);
+        let line = error(&err, timed_out);
         // No runtime to solve the challenges with: only the video's preview images were left.
         if line.contains("Requested format is not available") && runtime.is_none() && !has_runtime() {
             anyhow::bail!("this song needs Node.js (nodejs.org) installed to play");
         }
-        anyhow::bail!("{}", line.trim());
+        anyhow::bail!("{}", line);
     }
     let v: Value = serde_json::from_slice(&out.stdout)?;
     // yt-dlp writes the cookies back, with any Google replaced while it ran.
@@ -541,8 +549,12 @@ fn is_opus(v: &Value) -> bool {
 
 /// yt-dlp's last error line in its stderr, without its "ERROR: " prefix. Only its own:
 /// a warning can quote a secret, "ERROR" and all.
-fn error(stderr: &str) -> &str {
-    stderr.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")).unwrap_or("yt-dlp failed")
+fn error(stderr: &str, timed_out: bool) -> &str {
+    if timed_out {
+        return crate::tr!("backend-ytdlp-timeout");
+    }
+    stderr.lines().rev().filter_map(|l| l.strip_prefix("ERROR: ")).map(str::trim).find(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::tr!("backend-ytdlp-stopped"))
 }
 
 /// What yt-dlp warns about a song not playing, in its words. A warning is logged as the
@@ -777,8 +789,21 @@ WARNING: [youtube] n challenge solving failed
         );
         assert_eq!(warnings(secrets), ["4 other warning(s), not shown: they can quote a secret"]);
         // The error is its own line, not a warning that quotes "ERROR".
-        assert_eq!(error(stderr), "[youtube] x: Video unavailable");
-        assert_eq!(error("WARNING: parsing .netrc: bad follower token 'ERROR secret'\n"), "yt-dlp failed");
+        assert_eq!(error(stderr, false), "[youtube] x: Video unavailable");
+        assert_eq!(error("WARNING: parsing .netrc: bad follower token 'ERROR secret'\n", false), crate::tr!("backend-ytdlp-stopped"));
+    }
+
+    #[test]
+    fn unrecognized_failures_never_echo_private_diagnostics() {
+        for stderr in [
+            "",
+            "Usage: yt-dlp.exe [OPTIONS] URL [URL...]\r\n\r\nyt-dlp.exe: error: no such option: --private-value\r\n",
+            "[PYI-123:ERROR] Failed to extract file in C:\\Users\\private-value\n",
+        ] {
+            assert_eq!(error(stderr, false), crate::tr!("backend-ytdlp-stopped"));
+            assert_eq!(error(stderr, true), crate::tr!("backend-ytdlp-timeout"));
+        }
+        assert_eq!(error("ERROR: [youtube] x: Video unavailable\nERROR:   \n", false), "[youtube] x: Video unavailable");
     }
 
     #[test]
@@ -811,6 +836,11 @@ WARNING: [youtube] n challenge solving failed
                 println!("{name}: {}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default());
                 assert!(!out.stdout.is_empty(), "{name} didn't run");
             }
+            // This portable config makes yt-dlp exit with a usage error before
+            // any network request. Listing extractors exercises option parsing offline.
+            std::fs::write(dir.join("yt-dlp.conf"), "--groova-invalid-option\n").unwrap();
+            let out = command(&dir.join(BIN)).arg("--list-extractors").output().unwrap();
+            assert!(out.status.success() && !out.stdout.is_empty(), "yt-dlp read the incompatible config");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -871,6 +901,8 @@ mod cookie_file_tests {
         let bin = dir.join("fake-yt-dlp");
         // Echo only the chosen argument as test data. Never print the cookie contents.
         let script = r#"#!/bin/sh
+test "$1" = --ignore-config || exit 1
+shift
 test "$1" = --extractor-args || exit 1
 printf '{"url":"https://example.invalid/audio","http_headers":{"User-Agent":"%s"}}' "$2"
 "#;

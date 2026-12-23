@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.12.0](https://github.com/korefs/Groova/compare/groova-0.11.0...groova-0.12.0) (2026-12-22)
+
+
+### Features
+
+* **player:** show public likes in the heart tooltip ([#98](https://github.com/korefs/Groova/issues/98)) ([436ba38](https://github.com/korefs/Groova/commit/436ba38c3f9ffb3a99a8a8846085f974daba3b55))
+
+
+### Bug Fixes
+
+* **airplay:** hold audio across seeks and pauses during feedback ([78cfcef](https://github.com/korefs/Groova/commit/78cfcef7b16e6d595f99a686e2a456916b0838df))
+* **airplay:** keep buffered sessions alive during playback and pause ([6bdd4e6](https://github.com/korefs/Groova/commit/6bdd4e6acd51efaa2e958a62714e82bc8454f1c9))
+* **airplay:** keep buffered sessions alive during playback and pause ([1120ffd](https://github.com/korefs/Groova/commit/1120ffd14c679ca16664d58d3015c989d751c83c))
+* **airplay:** keep streaming while feedback is pending ([7ac437d](https://github.com/korefs/Groova/commit/7ac437d10eac88a76f3431c942e0cce1f104fec3))
+* **lyrics:** blur upcoming instrumental dots with their line ([94e992c](https://github.com/korefs/Groova/commit/94e992c8766b6624677642e2a0327769e8a59c92))
+* **mini:** restore the macOS title bar before sizing the full window ([a4f3b59](https://github.com/korefs/Groova/commit/a4f3b595a22188c96a972d74b776c88db9b2b9d4))
+* **mini:** restore the macOS title bar before sizing the full window ([1dea2fb](https://github.com/korefs/Groova/commit/1dea2fb52246a4e6b1fbc4df66316b94dd6e2a59))
+* **opus:** account for encoder pre-skip when seeking ([#96](https://github.com/korefs/Groova/issues/96)) ([53b31cb](https://github.com/korefs/Groova/commit/53b31cbad2c5115d3d22404e294746c57323ab37))
+* **player:** keep Up next in sync with the queue drawer ([#97](https://github.com/korefs/Groova/issues/97)) ([85d9bf8](https://github.com/korefs/Groova/commit/85d9bf82e9f9a45e99c06152c919280025830154))
+
+
+### Performance Improvements
+
+* **lyrics:** avoid slicing blurred instrumental dots every frame ([1e03952](https://github.com/korefs/Groova/commit/1e039529dfb43dce1db9631bde7bcaf3fcd615f9))
+
+## [0.11.0](https://github.com/korefs/Groova/compare/groova-0.10.0...groova-0.11.0) (2026-12-21)
+
+
+### Features
+
+* **appearance:** allow scrollbars on themes that hide them ([77ab35a](https://github.com/korefs/Groova/commit/77ab35a8a252540f3f9857b493a039b614a1ef62))
+* **appearance:** allow scrollbars on themes that hide them ([5b253a8](https://github.com/korefs/Groova/commit/5b253a83c0c2aef8e09d843cd4a46c357ac2d229))
+* **audio:** filter confirmed disconnected HDMI outputs ([b355358](https://github.com/korefs/Groova/commit/b3553582de33769149c78746593a246a43d7fc8a))
+* **audio:** filter confirmed disconnected HDMI outputs ([a0cbfc1](https://github.com/korefs/Groova/commit/a0cbfc136051aefd17cd80e91e6d7a96e8f46bff))
+* **jam:** confirm ending sessions and streamline quick start ([3761504](https://github.com/korefs/Groova/commit/376150422148f17a3b104dfe8cbba7a5e720a741))
+* **jam:** confirm ending sessions and streamline quick start ([21134e8](https://github.com/korefs/Groova/commit/21134e8cd6510c2830c953bb1561493ce3f43ab7))
+* **playback:** opt in to video across tracks ([9337294](https://github.com/korefs/Groova/commit/9337294cab94aa027da4b72de50115e5f5f1b8d0))
+* **playback:** opt in to video across tracks ([1b6f226](https://github.com/korefs/Groova/commit/1b6f22634e12f5155e1f9a8ce641cda3eeae3d82))
+* **queue:** optionally keep manually queued tracks ([aa59f15](https://github.com/korefs/Groova/commit/aa59f15b04c689cdb92d8b9d5dbe924ee4857ed9))
+* **queue:** optionally keep manually queued tracks ([4558545](https://github.com/korefs/Groova/commit/45585457d155a0feeab5fd93dda29c4816164c43))
+* **sidebar:** make the settings shortcut optional ([1a62a67](https://github.com/korefs/Groova/commit/1a62a678e1f81a598ab5d1b3c8eea695ab101cd5))
+* **sidebar:** make the settings shortcut optional ([751b79f](https://github.com/korefs/Groova/commit/751b79f833271e1a4c8e898ca42fb33c28fde7c8))
+
+
+### Bug Fixes
+
+* **collections:** compact header actions when space runs out ([d422057](https://github.com/korefs/Groova/commit/d422057b363773a3ad858e3f51170877e03fddd2))
+* **collections:** compact header actions when space runs out ([2ac94b7](https://github.com/korefs/Groova/commit/2ac94b7f5a5b465595ed9742398826825ccccd99))
+* **lyrics:** localize sync labels in source settings ([4a8bf07](https://github.com/korefs/Groova/commit/4a8bf07334e6443526d129f8bfeb0c523ce0578d))
+* **lyrics:** localize sync labels in source settings ([ce5de05](https://github.com/korefs/Groova/commit/ce5de05f45642e5ce76bf4a7124ec3d98201ebf8))
+* **mini:** give titles more room when controls appear ([4d21fd1](https://github.com/korefs/Groova/commit/4d21fd1f635b23481c78230f10087bd92a2c9202))
+* **mini:** give titles more room when controls appear ([b1d1366](https://github.com/korefs/Groova/commit/b1d136641d94e0781f61fac2acd9bdb55f2d8a28))
+* **mini:** keep the last known position across window changes ([e7f2dc4](https://github.com/korefs/Groova/commit/e7f2dc411ebdc24383d1b29944669bc84f334e97))
+* **mini:** keep the last known position across window changes ([1556b65](https://github.com/korefs/Groova/commit/1556b65a66202f5e8249d2a5180ce74c8cf9e7c6))
+* **mini:** mark the active lyrics button on the pill ([a756048](https://github.com/korefs/Groova/commit/a7560487b390633614dd0fe801f9f727757b45c1))
+* **mini:** mark the active lyrics button on the pill ([9256d3b](https://github.com/korefs/Groova/commit/9256d3b05564961c9e73bec0103c8d9bbc31080a))
+* **output:** keep the switch thumb visible on pale accents ([c579f14](https://github.com/korefs/Groova/commit/c579f14af5891abfb99038367845a7b2f078700e))
+* **output:** keep the switch thumb visible on pale accents ([145d2ed](https://github.com/korefs/Groova/commit/145d2ed3d1aa08a358968077001657d856527fe1))
+* **player:** keep the video switch clear of hover actions ([921160a](https://github.com/korefs/Groova/commit/921160a1e205d39bf182d758c2944b3882d12dc2))
+* **player:** keep the video switch clear of hover actions ([3e48f14](https://github.com/korefs/Groova/commit/3e48f142e0f36d1e12f298f1b4663b8be1549142))
+* **queue:** fill missing durations from local tracks ([66d3818](https://github.com/korefs/Groova/commit/66d3818415a77f845a2834fb7346d44e601d3701))
+* **queue:** fill missing durations from local tracks ([9e8a958](https://github.com/korefs/Groova/commit/9e8a9580837a9d496318c632943e805ba954d9ab))
+* **queue:** keep carried duplicates out of playlist shuffle slots ([e52b96b](https://github.com/korefs/Groova/commit/e52b96b97107dfcbc0e24bebf2624260adccd7b7))
+* **queue:** keep play next ahead of transferred requests during shuffle ([afcd3a8](https://github.com/korefs/Groova/commit/afcd3a894fee7f0ead93b19927255d91245e546d))
+
 ## [0.10.0](https://github.com/korefs/Groova/compare/groova-0.9.0...groova-0.10.0) (2026-12-20)
 
 

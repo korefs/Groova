@@ -60,10 +60,10 @@ pub(super) struct ServerSetting {
 
 impl ServerSetting {
     pub fn load(value: Option<String>) -> Self {
-        use crate::jam::{SERVER, SECONDARY_SERVER, server_origin};
+        use crate::jam::{SERVER, server_origin};
         // Earlier versions saved the default relay even if the user never changed it.
         let saved = value.as_deref().and_then(server_origin).filter(|url| url != "wss://jam.axurion.co").unwrap_or_else(|| SERVER.into());
-        let custom = !matches!(saved.as_str(), SERVER | SECONDARY_SERVER);
+        let custom = saved != SERVER;
         let draft = if custom { saved.clone() } else { String::new() };
         Self { saved, custom, draft, env: std::env::var("YTM_JAM_SERVER").ok() }
     }
@@ -79,6 +79,7 @@ pub struct Session {
     server: Option<String>,
     /// We started the room (until the server says who the host is).
     created: bool,
+    copy_invite_on_start: bool,
     welcomed: bool,
     reconnecting: bool,
     you: String,
@@ -101,6 +102,7 @@ pub struct Session {
     pub profile: Profile,
     profiles: bool,
     draft: Option<(String, Profile)>,
+    scroll_to_profile: bool,
     moods: std::collections::HashMap<String, (Mood, Instant)>,
     /// Host: how the queue is kept in order.
     pub order: Order,
@@ -189,6 +191,13 @@ impl Session {
         self.conn.as_ref().filter(|_| self.welcomed).map(|c| c.code.as_str())
     }
 
+    fn take_start_invite(&mut self) -> Option<String> {
+        if !self.copy_invite_on_start || !self.is_host() { return None; }
+        let link = crate::jam::share_link(self.server()?, self.code()?);
+        self.copy_invite_on_start = false;
+        Some(link)
+    }
+
     pub fn member_count(&self) -> usize {
         self.members.len()
     }
@@ -255,9 +264,23 @@ fn fresh(app: &mut App, created: bool) {
 
 pub fn start(app: &mut App) {
     start_with(app, crate::jam::new_code());
+    if app.mini.target() {
+        app.apply(Action::Mini(false));
+    }
+    app.go(Page::Jam);
+    app.queue_open = true;
+}
+
+pub(super) fn quick_start(app: &mut App) {
+    if app.jam.active() { return; }
+    start(app);
+    app.jam.copy_invite_on_start = true;
 }
 
 fn start_with(app: &mut App, code: String) {
+    if matches!(app.play_pending, Some((_, super::collections::CollectionPlay::StartJam))) {
+        app.play_pending = None;
+    }
     leave(app);
     fresh(app, true);
     app.jam.server = Some(app.jam_server.effective().to_owned());
@@ -291,8 +314,16 @@ fn join_on(app: &mut App, code: &str, server: Option<String>) {
     app.play_listed_upload();
 }
 
+pub(super) fn request_leave(app: &mut App) {
+    if app.jam.is_host() {
+        app.dialog = Some(super::Dialog::ConfirmEndJam);
+    } else {
+        leave(app);
+    }
+}
+
 /// Leave the room (the host ends it for everyone). Playback carries on locally.
-pub fn leave(app: &mut App) {
+pub(super) fn leave(app: &mut App) {
     let active = app.jam.active();
     if !active {
         super::hook_preview::end_regular(app);
@@ -482,7 +513,12 @@ fn on_event(app: &mut App, e: Event) {
                 app.queue.drop_explicit();
                 app.toast(crate::tr!("jam-became-host"));
             } else if !rejoin && s.created && s.is_host() && restore.is_none() {
-                app.toast(crate::tr!("jam-started"));
+                if let Some(link) = s.take_start_invite() {
+                    app.share_pending = Some(link);
+                    app.toast(crate::tr!("jam-link-copied"));
+                } else {
+                    app.toast(crate::tr!("jam-started"));
+                }
             } else if !rejoin {
                 // A reconnecting leader keeps the full local queue. A new leader
                 // entering an empty room must never publish their private songs.
@@ -585,7 +621,7 @@ fn on_event(app: &mut App, e: Event) {
             cancel_list(app);
         }
         Event::Closed(msg) => {
-            let first = !s.welcomed;
+            let first = !s.welcomed && !s.copy_invite_on_start;
             leave(app);
             if first {
                 app.jam.error = Some(msg);
@@ -1304,15 +1340,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
     settings_card(ui, |ui| {
         identity::editor(ui, &mut app.jam.name, &mut app.jam.profile, app.account_name.as_deref());
         divider(ui);
-        super::pages::jam_server(app, ui);
-        divider(ui);
-        ui.add_space(10.0);
-        dim(ui, crate::tr!("jam-direct-desc"));
-        ui.add_space(10.0);
-        divider(ui);
         setting_row(ui, crate::tr!("jam-host-session"), Some(crate::tr!("jam-host-desc")), |ui| {
             if pill(ui, crate::tr!("jam-start-button"), Some(icon::USERS), true).clicked() {
-                start(app);
+                quick_start(app);
             }
         });
     });
@@ -1365,7 +1395,8 @@ fn only_the_old_default_relay_is_migrated() {
     }
     let secondary = ServerSetting::load(Some(SECONDARY_SERVER.into()));
     assert_eq!(secondary.saved, "wss://jam-2.axurion.co");
-    assert!(!secondary.custom);
+    assert!(secondary.custom);
+    assert_eq!(secondary.draft, SECONDARY_SERVER);
     let custom = ServerSetting::load(Some("wss://jam.axurion.co:8443".into()));
     assert_eq!(custom.saved, "wss://jam.axurion.co:8443");
     assert!(custom.custom);
@@ -1568,6 +1599,23 @@ mod leave_tests {
     fn connected(created: bool, welcomed: bool, host: &str) -> (Session, impl FnMut() -> Vec<Value>) {
         let (conn, commands) = Jam::test_connection();
         (Session { conn: Some(conn), created, welcomed, you: "me".into(), host: host.into(), ..Default::default() }, commands)
+    }
+
+    #[test]
+    fn quick_start_copies_only_a_confirmed_host_invitation_once() {
+        for server in [crate::jam::SERVER, "wss://jam.example.org"] {
+            let (mut s, _) = connected(true, false, "me");
+            s.server = Some(server.into());
+            s.copy_invite_on_start = true;
+            assert_eq!(s.take_start_invite(), None);
+            s.welcomed = true;
+            assert_eq!(s.take_start_invite(), Some(crate::jam::share_link(server, "ABC234")));
+            assert_eq!(s.take_start_invite(), None);
+        }
+        let (mut guest, _) = connected(false, true, "other");
+        guest.server = Some(crate::jam::SERVER.into());
+        guest.copy_invite_on_start = true;
+        assert_eq!(guest.take_start_invite(), None);
     }
 
     #[test]

@@ -9,12 +9,31 @@ use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
+use super::collections::CollectionPlay;
 use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use crate::jam::ActivityKind;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
+/// Home cards can omit the length. Only borrow seconds for the exact same recording.
+fn with_local_duration<'a>(mut track: Track, known: impl Iterator<Item = &'a Track>, downloaded: impl FnOnce(&str) -> Option<u32>) -> Track {
+    if track.duration.is_none() && !track.id.is_empty() {
+        track.duration = downloaded(&track.id).filter(|&s| s > 0).or_else(|| {
+            known.filter(|t| t.id == track.id).find_map(|t| t.duration.filter(|&s| s > 0))
+        });
+    }
+    track
+}
+
 impl App {
+    fn queued_track(&self, track: Track) -> Track {
+        if self.jam.active() {
+            return track;
+        }
+        let known = self.queue.entries.iter().map(|e| &e.track).chain(self.lists.open_tracks());
+        with_local_duration(track, known, crate::downloads::duration)
+    }
+
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
     }
@@ -122,17 +141,25 @@ impl App {
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
-            // Kept already: at once. A playlist that isn't starts with its first page.
-            Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
-            Action::PlayCollection(target, shuffle) => {
-                // Its answer plays it, and doesn't also queue it for a request of before that failed.
-                self.queue_pending.retain(|(p, _)| *p != target);
-                self.toast(crate::tr!("status-starting-playback"));
-                self.drop_pending_play();
-                self.play_pending = Some((target.clone(), shuffle));
-                match target {
-                    Target::Playlist(id) => self.load_list(&id, false, false),
-                    target => self.backend.request(Req::PlayCollection { target }),
+            Action::PlayCollection(target, shuffle) => self.play_collection(target, CollectionPlay::Play { shuffle }),
+            Action::StartJam(_) if self.jam.active() => {}
+            Action::StartJam(Target::Song(t)) => {
+                if self.explicit_hidden(&t) { return; }
+                if self.playing_song().is(&t.id) {
+                    self.drop_pending_play();
+                    if !self.playing() && !self.buffering { self.toggle(); }
+                } else {
+                    self.apply(Action::Open(Target::Song(t)));
+                }
+                jam::quick_start(self);
+            }
+            Action::StartJam(target) => {
+                if self.queue_source.as_ref() == Some(&target) && !self.queue.plays_elsewhere() && self.current().is_some() {
+                    self.drop_pending_play();
+                    if !self.playing() && !self.buffering { self.toggle(); }
+                    jam::quick_start(self);
+                } else {
+                    self.play_collection(target, CollectionPlay::StartJam);
                 }
             }
             // All of it here already: at once. Otherwise its songs are fetched in full first.
@@ -182,8 +209,9 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
+                let t = self.queued_track(t);
                 self.jam.record(ActivityKind::Next, &t.title);
-                let entry = super::jam::host_entry(self, t, true);
+                let entry = self.requested_entry(t, true);
                 let start = self.queue.play_next(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
@@ -194,8 +222,9 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
+                let t = self.queued_track(t);
                 self.jam.record(ActivityKind::Add, &t.title);
-                let entry = super::jam::host_entry(self, t, false);
+                let entry = self.requested_entry(t, false);
                 let start = self.queue.enqueue(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
@@ -248,10 +277,11 @@ impl App {
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                let track = self.queued_track(track);
                 self.jam.record(ActivityKind::Add, &track.title);
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let entry = super::jam::host_entry(self, track, false);
+                let entry = self.requested_entry(track, false);
                 self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
@@ -268,6 +298,7 @@ impl App {
             // Settings › Music videos › Show music videos: the default for new plays, not
             // the switch's choice for this one.
             Action::ToggleVideo => {
+                self.session_video = false;
                 self.show_video = !self.show_video;
                 // Its song is playing: a video only stays in time with its own audio. A
                 // song's music video goes with Video off; Video on leaves a song be.
@@ -282,6 +313,7 @@ impl App {
             // The Song/Video switch, on a song's music video or a music video itself. The
             // choice is for this play only: the setting stays as it was.
             Action::SongVideo(video) => {
+                self.session_video = video && self.remember_video && self.show_video && !self.jam.active();
                 if video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
                 } else if video {
@@ -559,7 +591,7 @@ impl App {
             }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {
-                    self.np_open = open;
+                    self.set_np_open(open);
                 }
             }
             Action::Mini(on) => {
@@ -696,6 +728,10 @@ impl App {
         length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
     }
 
+    fn requested_entry(&mut self, track: Track, next: bool) -> super::queue::Entry {
+        if self.jam.active() { jam::host_entry(self, track, next) } else { super::queue::Entry::manual(track) }
+    }
+
     /// An album's or playlist's songs after the current one (`next`), in their order, or at
     /// the end of the queue. Nothing playing, they start.
     pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
@@ -706,7 +742,7 @@ impl App {
         }
         self.jam.record(ActivityKind::Edit, "");
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
-        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| self.requested_entry(t, next && i == 0)).collect();
         let start = self.queue.add_many(entries, next);
         jam::reorder(self);
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
@@ -898,9 +934,19 @@ impl App {
         }
     }
 
-    /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
+    /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).
+    pub(super) fn set_np_open(&mut self, open: bool) {
+        if open && !self.np_open {
+            self.np_tab = np_tab_on_open(self.np_tab, self.queue_open);
+        }
+        self.np_open = open;
+    }
+
+    /// Now playing open or shut (N), respecting the queue drawer on entry.
     pub(super) fn toggle_now_playing(&mut self) {
-        (self.np_open, self.np_tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
+        let (open, tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
+        self.np_tab = tab;
+        self.set_np_open(open);
     }
 
     /// Full screen in now playing, or out of it (F).
@@ -921,11 +967,7 @@ impl App {
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        if self.np_open {
-            self.np_tab = if self.queue_shown() { NpTab::Art } else { NpTab::UpNext };
-        } else {
-            self.queue_open = !self.queue_open;
-        }
+        (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {
@@ -1132,6 +1174,29 @@ fn now_playing_toggled(open: bool, tab: NpTab, song: bool) -> (bool, NpTab) {
     (!open && song, tab)
 }
 
+/// The panel now playing opens on: `UpNext` when the queue drawer is open, `Art` when the
+/// queue was closed while now playing was shut, and otherwise whatever panel was left open.
+fn np_tab_on_open(tab: NpTab, queue_open: bool) -> NpTab {
+    if queue_open {
+        NpTab::UpNext
+    } else if tab == NpTab::UpNext {
+        NpTab::Art
+    } else {
+        tab
+    }
+}
+
+/// Queue state after Q, the bar's queue button, or now playing's Up next chip: keeps
+/// `queue_open` and now playing's `UpNext` tab in sync (#1075).
+fn queue_toggled(np_open: bool, tab: NpTab, queue_open: bool) -> (NpTab, bool) {
+    if np_open {
+        let open = tab != NpTab::UpNext;
+        (if open { NpTab::UpNext } else { NpTab::Art }, open)
+    } else {
+        (tab, !queue_open)
+    }
+}
+
 #[cfg(test)]
 mod bare_key_tests {
     use super::*;
@@ -1174,6 +1239,38 @@ mod bare_key_tests {
         // Nothing to show: it doesn't open, and shuts if it was left open.
         assert!(!now_playing_toggled(false, NpTab::Art, false).0);
         assert!(!now_playing_toggled(true, NpTab::Art, false).0);
+    }
+
+    #[test]
+    fn queue_open_state_is_shared_between_drawer_and_now_playing() {
+        // Opening now playing with the queue drawer open selects Up next regardless of prior tab.
+        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Related, NpTab::Comments, NpTab::Art] {
+            assert!(np_tab_on_open(tab, true) == NpTab::UpNext);
+        }
+        // Opening now playing with the queue drawer closed leaves Up next, but keeps other panels.
+        assert!(np_tab_on_open(NpTab::UpNext, false) == NpTab::Art);
+        for tab in [NpTab::Lyrics, NpTab::Related, NpTab::Comments, NpTab::Art] {
+            assert!(np_tab_on_open(tab, false) == tab);
+        }
+        // Toggling the queue inside now playing updates `queue_open` too.
+        assert!(queue_toggled(true, NpTab::Lyrics, false) == (NpTab::UpNext, true));
+        assert!(queue_toggled(true, NpTab::UpNext, true) == (NpTab::Art, false));
+        // Toggling the queue outside now playing flips `queue_open` without altering `np_tab`.
+        assert!(queue_toggled(false, NpTab::Lyrics, false) == (NpTab::Lyrics, true));
+        assert!(queue_toggled(false, NpTab::UpNext, true) == (NpTab::UpNext, false));
+    }
+
+    #[test]
+    fn queue_reopens_after_viewing_other_panels_until_explicitly_closed() {
+        for other in [NpTab::Lyrics, NpTab::Related, NpTab::Comments] {
+            let (_, drawer) = queue_toggled(true, NpTab::Art, false);
+            assert!(drawer);
+            let restored = np_tab_on_open(other, drawer);
+            assert!(restored == NpTab::UpNext);
+            let (tab, drawer) = queue_toggled(true, restored, drawer);
+            assert!(!drawer && tab == NpTab::Art);
+            assert!(np_tab_on_open(other, drawer) == other);
+        }
     }
 
     #[test]
@@ -1415,5 +1512,40 @@ mod transfer_pick_tests {
         assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);
         assert_eq!(picked_track(&Action::Open(Target::Song(t))), None);
         assert_eq!(picked_track(&Action::Go(Page::Transfer)), None);
+    }
+}
+
+#[cfg(test)]
+mod local_duration_tests {
+    use super::{Track, with_local_duration};
+    use crate::ui::queue::{Queue, Repeat};
+
+    fn song(id: &str, duration: Option<u32>) -> Track {
+        Track { id: id.into(), title: "Same title".into(), duration, ..Default::default() }
+    }
+
+    #[test]
+    fn cards_use_only_positive_lengths_for_the_same_id() {
+        let open = [song("other", Some(88)), song("a", None), song("a", Some(125))];
+        let fill = |t| with_local_duration(t, open.iter(), |id| (id == "download").then_some(145));
+        assert_eq!(fill(song("a", None)).duration, Some(125));
+        assert_eq!(fill(song("download", None)).duration, Some(145));
+        assert_eq!(fill(song("unknown", None)).duration, None);
+        assert_eq!(with_local_duration(song("a", Some(43)), open.iter(), |_| panic!()).duration, Some(43));
+        assert_eq!(with_local_duration(song("", None), open.iter(), |_| panic!()).duration, None);
+        assert_eq!(with_local_duration(song("a", None), open.iter(), |_| Some(0)).duration, Some(125));
+    }
+
+    #[test]
+    fn duplicates_keep_their_turns_and_fill_only_the_new_card() {
+        let mut q = Queue::new(Repeat::Off);
+        q.enqueue(song("a", None));
+        q.enqueue(song("b", Some(90)));
+        q.enqueue(song("a", Some(130)));
+        let card = |q: &Queue| with_local_duration(song("a", None), q.entries.iter().map(|e| &e.track), |_| None);
+        q.play_next(card(&q));
+        q.enqueue(card(&q));
+        let lengths: Vec<_> = q.entries.iter().map(|e| e.track.duration).collect();
+        assert_eq!(lengths, [None, Some(130), Some(90), Some(130), Some(130)]);
     }
 }

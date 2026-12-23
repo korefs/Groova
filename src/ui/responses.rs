@@ -307,6 +307,9 @@ impl App {
                     if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
+                        if self.playing_id() == Some(video_id.as_str()) {
+                            self.restore_session_audio();
+                        }
                         self.toast(crate::tr!("status-video-unavailable"));
                     }
                 }
@@ -591,14 +594,17 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::Heatmap { video_id, heatmap } => {
-                match heatmap {
-                    Ok(heatmap) => {
-                        match &heatmap {
+            Resp::Heatmap { video_id, info } => {
+                match info {
+                    Ok(info) => {
+                        match &info.heatmap {
                             Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
                             None => log::info!("most replayed {video_id}: none"),
                         }
-                        self.heatmaps.insert(video_id, heatmap);
+                        // Don't put an expired entry back after the cache filled up.
+                        if let Some(slot) = self.heatmaps.get_mut(&video_id) {
+                            *slot = Some(info);
+                        }
                     }
                     // Asked again the next time it plays.
                     Err(e) => {
@@ -702,18 +708,15 @@ impl App {
             // Unless something else was asked to play meanwhile; shuffled as last asked. A Play
             // asked first takes the first answer, and a queue ask after it the next.
             Resp::PlayQueue { target, title, tracks } => {
-                if let Some((p, shuffled)) = &self.play_pending
+                if let Some((p, mode)) = &self.play_pending
                     && *p == target
                 {
-                    let shuffled = *shuffled;
+                    let mode = *mode;
+                    self.play_pending = None;
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
-                    if shuffled {
-                        self.play_shuffled(tracks, None);
-                    } else {
-                        self.play_list(tracks, 0);
-                    }
+                    self.play_collection_tracks(tracks, None, mode);
                 } else if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
                     let (_, next) = self.queue_pending.remove(i);
                     self.queue_tracks(tracks, next);
@@ -1324,6 +1327,9 @@ impl App {
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
         if generation == self.generation {
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
+                return;
+            }
+            if account_block(&msg, self.logged_in).is_none() && self.buffering && self.restore_session_audio() {
                 return;
             }
             self.buffering = false;

@@ -2,6 +2,7 @@
 
 jam-start = Jam başlat
 jam-end = Jam'i bitir
+jam-confirm-end = Jam herkes için sonlandırılsın mı?
 jam-leave = Jam'den ayrıl
 jam-intro = Bir Jam başlatın, arkadaşlarınız çaldığınız şarkıyı aynı anda duysun. Herkes kendi Groova uygulamasında dinler ve herkes şarkı ekleyebilir.
 jam-guest = Misafir
