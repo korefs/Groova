@@ -453,12 +453,16 @@ fn hwnd(_: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
 }
 
+// Only the Unix pipe lookup warns every 15 seconds while Discord is closed.
+// Keep errors, warnings from the rest of Discord, and explicit filters intact.
+const DEFAULT_LOG: &str = "warn,ytm_rs=info,discord_rich_presence::ipc_unix=error";
+
 /// Log to stderr in debug builds; release builds have no console, so log to a file
 /// next to the settings (overwritten each launch).
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,ytm_rs=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info")),
+        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or(DEFAULT_LOG)),
     );
     if let Some(path) = log_file_path() {
         if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -650,6 +654,18 @@ pub fn data_dir() -> std::path::PathBuf {
 mod tests {
     use super::{saved_on, should_show_startup_dialog, startup_error_description, use_x11};
     use std::path::Path;
+
+    #[test]
+    fn only_the_discord_pipe_warning_is_quiet_by_default() {
+        use log::{Level, Log, Metadata};
+        let logger = env_logger::Builder::new().parse_filters(super::DEFAULT_LOG).build();
+        let enabled = |target, level| logger.enabled(&Metadata::builder().target(target).level(level).build());
+        assert!(!enabled("discord_rich_presence::ipc_unix", Level::Warn));
+        assert!(enabled("discord_rich_presence::ipc_unix", Level::Error));
+        assert!(enabled("discord_rich_presence::activity", Level::Warn));
+        assert!(enabled("groova::discord", Level::Warn));
+        assert!(enabled("ytm_rs", Level::Info));
+    }
 
     #[test]
     fn an_x11_window_on_wayland_only_when_wanted() {
