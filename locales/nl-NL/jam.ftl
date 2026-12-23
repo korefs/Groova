@@ -63,3 +63,7 @@ jam-queue-limit = Je wachtrij is vol ({ $count }). Voeg een nummer toe zodra er 
 jam-explicit-skipped = Een expliciet nummer van { $name } is overgeslagen
 jam-guest-added = { $name } voegde ‘{ $title }’ toe
 jam-guest-queued-next = { $name } zette ‘{ $title }’ als volgende in de rij
+
+jam-guest-waiting = Nummers per gast
+jam-guest-waiting-desc = Hoeveel nummers elke gast tegelijk in de wachtrij mag hebben.
+jam-guest-waiting-unlimited = Onbeperkt

@@ -80,3 +80,8 @@ player-sleep-timer = ตัวตั้งเวลาปิด
 player-sleep-off = ปิด
 player-sleep-minutes = { $minutes } นาที
 player-sleep-song-end = จบเพลง
+
+player-most-replayed = เล่นซ้ำมากที่สุด
+player-most-replayed-at = เล่นซ้ำมากที่สุด · { $time }
+player-search-lyrics = ค้นหาเนื้อเพลง…
+player-reset-lyrics = รีเซ็ตเป็นเนื้อเพลงอัตโนมัติ

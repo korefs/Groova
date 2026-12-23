@@ -52,3 +52,6 @@ status-skipped-track = تخطي «{ $title }»: { $reason }
 status-track-failed = تعذّر تشغيل «{ $title }»: { $reason }
 status-track-from-device = تم استئناف «{ $title }» من جهازك الآخر. اضغط على تشغيل للمتابعة.
 status-track-disconnected = فُقد الاتصال أثناء تشغيل «{ $title }». اضغط على تشغيل للمتابعة.
+
+status-playlist-exported = تم تصدير «{ $title }»
+status-export-repeated-page = أرسل YouTube Music الصفحة نفسها من قائمة التشغيل هذه مرتين، لذلك لم تُصدَّر. حاول مرة أخرى لاحقاً.

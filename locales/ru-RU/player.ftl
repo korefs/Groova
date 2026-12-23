@@ -85,3 +85,8 @@ player-sleep-timer = Таймер сна
 player-sleep-off = Выкл.
 player-sleep-minutes = { $minutes } мин
 player-sleep-song-end = Конец трека
+
+player-most-replayed = Чаще всего переслушивают
+player-most-replayed-at = Чаще всего переслушивают · { $time }
+player-search-lyrics = Поиск текста…
+player-reset-lyrics = Вернуть автоматический текст

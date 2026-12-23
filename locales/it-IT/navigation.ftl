@@ -69,3 +69,8 @@ nav-all-downloads = Tutti i download
 nav-offline-track-missing = File non disponibile
 nav-offline-downloads = Brani salvati su questo computer. Si riproducono dal file, anche offline e senza accesso.
 nav-no-downloads = Ancora nessun download. Scarica un brano dal menu ⋮ oppure un intero album o playlist dalla sua pagina.
+
+link-artist-not-found = Impossibile trovare un profilo artista per { $artist }
+nav-new-albums-singles = Nuovi album e singoli
+nav-showing-results-for = Risultati per { $query }
+nav-did-you-mean = Forse intendevi { $query }?

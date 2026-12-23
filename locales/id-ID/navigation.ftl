@@ -69,3 +69,8 @@ nav-all-downloads = Semua unduhan
 nav-offline-track-missing = Berkas tidak tersedia
 nav-offline-downloads = Lagu disimpan di komputer ini dan diputar dari file lokal, sehingga dapat dinikmati tanpa internet dan tanpa masuk akun.
 nav-no-downloads = Belum ada unduhan. Unduh lagu dari menu ⋮, atau seluruh album maupun playlist dari halamannya.
+
+link-artist-not-found = Tidak dapat menemukan profil artis untuk { $artist }
+nav-new-albums-singles = Album & single baru
+nav-showing-results-for = Menampilkan hasil untuk { $query }
+nav-did-you-mean = Apakah maksud Anda { $query }?

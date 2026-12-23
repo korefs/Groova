@@ -80,3 +80,8 @@ player-sleep-timer = 睡眠定時器
 player-sleep-off = 關閉
 player-sleep-minutes = { $minutes } 分鐘
 player-sleep-song-end = 歌曲結束時
+
+player-most-replayed = 最多重播
+player-most-replayed-at = 最多重播 · { $time }
+player-search-lyrics = 搜尋歌詞…
+player-reset-lyrics = 回到自動歌詞

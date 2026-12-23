@@ -85,3 +85,8 @@ player-sleep-timer = טיימר שינה
 player-sleep-off = כבוי
 player-sleep-minutes = { $minutes } דק׳
 player-sleep-song-end = סוף השיר
+
+player-most-replayed = הכי הרבה חזרות
+player-most-replayed-at = הכי הרבה חזרות · { $time }
+player-search-lyrics = חיפוש מילים…
+player-reset-lyrics = חזרה למילים האוטומטיות

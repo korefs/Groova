@@ -69,3 +69,8 @@ nav-all-downloads = كل التنزيلات
 nav-offline-track-missing = الملف غير متوفر
 nav-offline-downloads = الأغاني المحفوظة على هذا الكمبيوتر. يتم تشغيلها من ملفاتها، لذا تعمل دون اتصال بالإنترنت ودون تسجيل الدخول.
 nav-no-downloads = لا توجد تنزيلات بعد. نزّل أغنية من قائمتها ⋮، أو ألبوماً أو قائمة تشغيل كاملة من صفحتها.
+
+link-artist-not-found = تعذّر العثور على ملف فنان لـ { $artist }
+nav-new-albums-singles = ألبومات وأغانٍ منفردة جديدة
+nav-showing-results-for = عرض النتائج لـ { $query }
+nav-did-you-mean = هل تقصد { $query }؟

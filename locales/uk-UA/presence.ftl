@@ -42,3 +42,5 @@ discord-preview-paused = На паузі картку приховано. Щоб
 discord-preview-buttons = Кнопки видно лише іншим користувачам.
 discord-listening-to = Слухає { $name }
 discord-listen-on-youtube = Слухати в YouTube Music
+
+discord-status-both-desc = Показує обидва рядки під вашим ім’ям як «Рядок 1 - Рядок 2». Перший рядок картки профілю теж показує обидва.

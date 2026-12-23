@@ -69,3 +69,8 @@ nav-all-downloads = Wszystkie pobrane
 nav-offline-track-missing = Plik niedostępny
 nav-offline-downloads = Utwory zapisane na tym komputerze. Można odtwarzać pliki offline i bez logowania.
 nav-no-downloads = Brak pobranych plików. Pobierz utwór z menu ⋮ albo cały album lub playlistę z ich strony.
+
+link-artist-not-found = Nie znaleziono profilu wykonawcy dla { $artist }
+nav-new-albums-singles = Nowe albumy i single
+nav-showing-results-for = Wyniki dla { $query }
+nav-did-you-mean = Czy chodziło Ci o { $query }?

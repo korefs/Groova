@@ -38,3 +38,5 @@ backend-channel-not-saved = 채널 선택을 저장하지 못했습니다
 status-another-channel = 다른 채널
 audio-no-device = 오디오 출력 장치가 없습니다
 audio-seek-failed = 탐색 실패: { $error }
+
+backend-cookie-no-sapisid = 이 쿠키에는 SAPISID 쿠키가 없어 로그인된 세션의 쿠키가 아닙니다. 다시 로그인하세요

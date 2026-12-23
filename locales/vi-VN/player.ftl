@@ -80,3 +80,8 @@ player-sleep-timer = Hẹn giờ tắt
 player-sleep-off = Tắt
 player-sleep-minutes = { $minutes } phút
 player-sleep-song-end = Hết bài hát
+
+player-most-replayed = Được phát lại nhiều nhất
+player-most-replayed-at = Được phát lại nhiều nhất · { $time }
+player-search-lyrics = Tìm lời bài hát…
+player-reset-lyrics = Đặt lại về lời bài hát tự động

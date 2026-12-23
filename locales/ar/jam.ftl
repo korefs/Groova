@@ -63,3 +63,7 @@ jam-queue-limit = قائمة الانتظار ممتلئة ({ $count }). أضف 
 jam-explicit-skipped = تم تخطي أغنية ذات محتوى صريح أضافها { $name }
 jam-guest-added = أضاف { $name } «{ $title }»
 jam-guest-queued-next = أضاف { $name } «{ $title }» لتُشغَّل تالياً
+
+jam-guest-waiting = الأغاني لكل ضيف
+jam-guest-waiting-desc = كم أغنية يمكن لكل ضيف أن يبقيها في الانتظار في الوقت نفسه.
+jam-guest-waiting-unlimited = بلا حد

@@ -63,3 +63,7 @@ jam-queue-limit = התור שלך מלא ({ $count }). אפשר להוסיף ש�
 jam-explicit-skipped = דילגנו על שיר בעל תוכן בוטה ש-{ $name } הוסיף
 jam-guest-added = “{ $title }” נוסף על ידי { $name }
 jam-guest-queued-next = “{ $title }” נוסף כהבא בתור על ידי { $name }
+
+jam-guest-waiting = שירים לכל אורח
+jam-guest-waiting-desc = כמה שירים כל אורח יכול להשאיר בהמתנה בבת אחת.
+jam-guest-waiting-unlimited = ללא הגבלה

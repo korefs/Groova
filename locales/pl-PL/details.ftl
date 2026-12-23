@@ -38,3 +38,5 @@ backend-channel-not-saved = Nie udało się zapisać wyboru kanału
 status-another-channel = inny kanał
 audio-no-device = Brak urządzenia wyjściowego audio
 audio-seek-failed = Przewijanie nie powiodło się: { $error }
+
+backend-cookie-no-sapisid = te ciasteczka nie mają ciasteczka SAPISID, więc nie pochodzą z zalogowanej sesji; zaloguj się ponownie

@@ -83,3 +83,8 @@ player-sleep-timer = स्लीप टाइमर
 player-sleep-off = बंद
 player-sleep-minutes = { $minutes } मि
 player-sleep-song-end = गाने का अंत
+
+player-most-replayed = सबसे ज़्यादा दोहराया गया
+player-most-replayed-at = सबसे ज़्यादा दोहराया गया · { $time }
+player-search-lyrics = बोल खोजें…
+player-reset-lyrics = अपने आप वाले बोल पर लौटें

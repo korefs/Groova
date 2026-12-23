@@ -19,3 +19,8 @@ extra-shortcuts-blocked = 系统不允许Groova设置快捷方式。
 extra-unavailable-here = 此处不可用
 extra-shortcut-app-conflict = 另一个应用程序可能正在使用此
 extra-reset = 重置
+
+extra-shortcut-clear = 清除
+extra-shortcuts-on = 使用系统范围快捷键
+extra-shortcuts-focused = 仅当此窗口在最前时
+extra-shortcuts-focused-desc = 其他应用在最前时，这些按键会交给那个应用。显示或隐藏窗口仍然有效。

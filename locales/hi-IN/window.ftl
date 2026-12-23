@@ -58,3 +58,13 @@ palette-actions = क्रियाएँ
 palette-title = कमांड पैलेट
 palette-search = पेज, सेटिंग्स, प्लेलिस्ट और क्रियाएं खोजें
 palette-search-for = “{ $query }” खोजें
+
+window-mac-settings = सेटिंग्स…
+window-mac-window = विंडो
+window-mac-close = बंद करें
+window-startup-error-title = Groova नहीं खुल सका
+window-startup-error-log = विवरण { $path } में लिखे गए।
+widget-hide-from-sidebar = साइडबार से छिपाएँ
+widget-show-in-sidebar = साइडबार में दिखाएँ
+widget-pin-speed-dial = फिर से सुनो में पिन करें
+widget-unpin-speed-dial = फिर से सुनो से पिन हटाएँ

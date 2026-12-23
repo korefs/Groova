@@ -63,3 +63,7 @@ jam-queue-limit = Hàng đợi của bạn đã đầy ({ $count }). Thêm một
 jam-explicit-skipped = Đã thêm bài hát tục tĩu { $name }
 jam-guest-added = { $name } đã thêm “{ $title }”
 jam-guest-queued-next = { $name } xếp hàng tiếp theo “{ $title }”
+
+jam-guest-waiting = Bài hát mỗi khách
+jam-guest-waiting-desc = Mỗi khách có thể có bao nhiêu bài hát đang chờ cùng lúc.
+jam-guest-waiting-unlimited = Không giới hạn

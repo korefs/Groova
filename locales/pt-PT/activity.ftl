@@ -48,3 +48,6 @@ status-skipped-track = «{ $title }» foi pulada: { $reason }
 status-track-failed = Não foi possível tocar «{ $title }»: { $reason }
 status-track-from-device = «{ $title }» retomada de outro dispositivo. Pressione Reproduzir para continuar.
 status-track-disconnected = A ligação caiu ao tocar «{ $title }». Pressione Reproduzir para continuar.
+
+status-playlist-exported = «{ $title }» exportada
+status-export-repeated-page = O YouTube Music enviou a mesma página desta lista de reprodução duas vezes, pelo que não foi exportada. Tente novamente mais tarde.

@@ -62,3 +62,37 @@ discord-view-album = הצגת האלבום
 status-kept-downloaded = נשמר כהורדה: שירים שנוספים לפלייליסט הזה יורדו גם הם
 status-not-kept-downloaded = כבר לא נשמר כהורדה. שירים שכבר הורדו יישארו
 status-resumed-at = ממשיכים מהמקום שבו הפסקת, ב-{ $time }
+
+status-added-playlists = { $count ->
+    [one] נוסף לפלייליסט
+    [two] נוסף לשני פלייליסטים
+   *[other] נוסף ל-{ $count } פלייליסטים
+    }
+status-removed-playlists = { $count ->
+    [one] הוסר מפלייליסט
+    [two] הוסר משני פלייליסטים
+   *[other] הוסר מ-{ $count } פלייליסטים
+    }
+status-playlists-updated = הפלייליסטים עודכנו
+status-speed-dial-pinned = הוצמד אל להאזנה חוזרת
+status-speed-dial-unpinned = ההצמדה אל להאזנה חוזרת בוטלה
+status-hidden-from-sidebar = הוסתר מסרגל הצד. אפשר להציג אותו שוב מהתפריט שלו בספרייה › פלייליסטים.
+status-upload-premium = שירים שהועלו דורשים YouTube Music Premium באפליקציה הזו בינתיים
+status-monthly-audience = { $count ->
+    [one] מאזין חודשי אחד
+    [two] שני מאזינים חודשיים
+   *[other] { $shown } מאזינים חודשיים
+    }
+status-kept-cleaned-up = { $count ->
+    [one] נמחק שיר אחד שיצא מפלייליסט שנשמר
+    [two] נמחקו שני שירים שיצאו מפלייליסטים שנשמרו
+   *[other] נמחקו { $count } שירים שיצאו מפלייליסטים שנשמרו
+    }
+status-settings-exported = ההגדרות יוצאו
+status-settings-export-failed = לא ניתן לייצא את ההגדרות: { $error }
+status-settings-imported = ההגדרות יובאו. מפעילים מחדש…
+status-settings-not-a-settings-file = זה לא קובץ הגדרות מהאפליקציה הזו, או שהוא פגום. שום דבר לא השתנה.
+status-settings-from-newer-app = ההגדרות האלה מגרסה חדשה יותר של האפליקציה. יש לעדכן אותה קודם. שום דבר לא השתנה.
+status-settings-file-empty = בקובץ ההגדרות הזה אין הגדרות. שום דבר לא השתנה.
+status-settings-file-unreadable = לא ניתן לקרוא את הקובץ הזה. שום דבר לא השתנה.
+status-settings-bad-value = בקובץ ההגדרות הזה יש ערך שהאפליקציה לא יכולה להשתמש בו עבור “{ $setting }”. שום דבר לא השתנה.

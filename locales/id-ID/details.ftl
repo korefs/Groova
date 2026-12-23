@@ -38,3 +38,5 @@ backend-channel-not-saved = Tidak dapat menyimpan pilihan channel
 status-another-channel = channel lain
 audio-no-device = Tidak ada perangkat keluaran audio
 audio-seek-failed = Gagal melompat: { $error }
+
+backend-cookie-no-sapisid = cookie ini tidak memiliki cookie SAPISID, jadi bukan dari sesi yang sudah masuk; masuk lagi

@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Il sistema ha impedito a Groova di configurare le scor
 extra-unavailable-here = Non disponibile qui
 extra-shortcut-app-conflict = Forse usata da un’altra app
 extra-reset = Ripristina
+
+extra-shortcut-clear = Cancella
+extra-shortcuts-on = Usa le scorciatoie globali
+extra-shortcuts-focused = Solo mentre questa finestra è in primo piano
+extra-shortcuts-focused-desc = Quando un’altra app è in primo piano, riceve lei questi tasti. Mostra o nascondi la finestra funziona comunque.

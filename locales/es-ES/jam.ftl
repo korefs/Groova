@@ -63,3 +63,7 @@ jam-queue-limit = Tu cola está llena ({ $count }). Añade otra canción cuando 
 jam-explicit-skipped = Se omitió una canción explícita añadida por { $name }
 jam-guest-added = { $name } añadió «{ $title }»
 jam-guest-queued-next = { $name } puso «{ $title }» a continuación
+
+jam-guest-waiting = Canciones por invitado
+jam-guest-waiting-desc = Cuántas canciones puede tener cada invitado en espera a la vez.
+jam-guest-waiting-unlimited = Sin límite

@@ -42,3 +42,5 @@ discord-preview-paused = La carte est masquée en pause. Activez Afficher en pau
 discord-preview-buttons = Seules les autres personnes voient les boutons.
 discord-listening-to = Écoute { $name }
 discord-listen-on-youtube = Écouter sur YouTube Music
+
+discord-status-both-desc = Affiche les deux lignes sous votre nom sous la forme « Ligne 1 - Ligne 2 ». La première ligne de la carte de profil les affiche aussi toutes les deux.

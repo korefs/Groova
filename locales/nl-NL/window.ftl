@@ -58,3 +58,13 @@ palette-actions = Acties
 palette-title = Opdrachtenpalet
 palette-search = Zoek pagina’s, instellingen, afspeellijsten en acties
 palette-search-for = Zoek naar ‘{ $query }’
+
+window-mac-settings = Instellingen…
+window-mac-window = Venster
+window-mac-close = Sluiten
+window-startup-error-title = Groova kon niet openen
+window-startup-error-log = Details zijn geschreven naar { $path }.
+widget-hide-from-sidebar = Verbergen in zijbalk
+widget-show-in-sidebar = Tonen in zijbalk
+widget-pin-speed-dial = Vastmaken aan Opnieuw luisteren
+widget-unpin-speed-dial = Losmaken van Opnieuw luisteren

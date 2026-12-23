@@ -80,3 +80,8 @@ player-sleep-timer = 취침 타이머
 player-sleep-off = 끄기
 player-sleep-minutes = { $minutes }분
 player-sleep-song-end = 곡 끝
+
+player-most-replayed = 가장 많이 다시 들은 구간
+player-most-replayed-at = 가장 많이 다시 들은 구간 · { $time }
+player-search-lyrics = 가사 검색…
+player-reset-lyrics = 자동 가사로 되돌리기

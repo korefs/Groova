@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Система не дозволила Groova заре
 extra-unavailable-here = Тут недоступно
 extra-shortcut-app-conflict = Можливо, використовується іншим застосунком
 extra-reset = Скинути
+
+extra-shortcut-clear = Очистити
+extra-shortcuts-on = Використовувати глобальні комбінації клавіш
+extra-shortcuts-focused = Лише поки це вікно на передньому плані
+extra-shortcuts-focused-desc = Коли на передньому плані інший застосунок, ці клавіші отримує він. Показати чи приховати вікно все одно працює.

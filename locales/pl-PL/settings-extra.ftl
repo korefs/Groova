@@ -19,3 +19,8 @@ extra-shortcuts-blocked = System nie pozwolił Groova skonfigurować skrótów.
 extra-unavailable-here = Tutaj niedostępne
 extra-shortcut-app-conflict = Inna aplikacja może używać tego skrótu
 extra-reset = Przywróć
+
+extra-shortcut-clear = Wyczyść
+extra-shortcuts-on = Używaj skrótów w całym systemie
+extra-shortcuts-focused = Tylko gdy to okno jest na wierzchu
+extra-shortcuts-focused-desc = Gdy inna aplikacja jest na wierzchu, to ona dostaje te klawisze. Pokazywanie i ukrywanie okna nadal działa.

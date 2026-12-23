@@ -19,3 +19,8 @@ extra-shortcuts-blocked = सिस्टम Groova को शॉर्टकट
 extra-unavailable-here = यहां उपलब्ध नहीं है
 extra-shortcut-app-conflict = हो सकता है कि कोई अन्य ऐप इसका उपयोग कर रहा हो
 extra-reset = रीसेट करें
+
+extra-shortcut-clear = साफ़ करें
+extra-shortcuts-on = सिस्टम-व्यापी शॉर्टकट इस्तेमाल करें
+extra-shortcuts-focused = केवल जब यह विंडो सामने हो
+extra-shortcuts-focused-desc = जब कोई और ऐप सामने हो, तो ये कुंजियाँ उसे मिलती हैं। विंडो दिखाना या छिपाना फिर भी काम करता है।

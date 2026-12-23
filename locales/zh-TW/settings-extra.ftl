@@ -19,3 +19,8 @@ extra-shortcuts-blocked = 系統不允許 Groova 設定快速鍵。
 extra-unavailable-here = 在這裡無法使用
 extra-shortcut-app-conflict = 可能有別的應用程式也在用這組快速鍵
 extra-reset = 重設
+
+extra-shortcut-clear = 清除
+extra-shortcuts-on = 使用全域快速鍵
+extra-shortcuts-focused = 只有這個視窗在前面時
+extra-shortcuts-focused-desc = 別的應用程式在前面時，這些鍵會給那個程式。顯示或隱藏視窗還是能用。

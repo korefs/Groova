@@ -63,3 +63,7 @@ jam-queue-limit = คิวของคุณเต็มแล้ว ({ $count 
 jam-explicit-skipped = ข้ามเพลงที่อาจไม่เหมาะสมที่เพิ่ม { $name }
 jam-guest-added = { $name } เพิ่ม “{ $title }”
 jam-guest-queued-next = { $name } เข้าคิว “{ $title }” ถัดไป
+
+jam-guest-waiting = เพลงต่อแขก
+jam-guest-waiting-desc = แขกแต่ละคนมีเพลงรอได้กี่เพลงพร้อมกัน
+jam-guest-waiting-unlimited = ไม่จำกัด

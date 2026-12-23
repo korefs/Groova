@@ -38,3 +38,5 @@ backend-channel-not-saved = Die Kanalauswahl konnte nicht gespeichert werden
 status-another-channel = ein anderer Kanal
 audio-no-device = Kein Audioausgabegerät
 audio-seek-failed = Springen fehlgeschlagen: { $error }
+
+backend-cookie-no-sapisid = diese Cookies enthalten kein SAPISID-Cookie, sie stammen also nicht aus einer angemeldeten Sitzung; melde dich erneut an

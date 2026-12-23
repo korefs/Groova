@@ -19,3 +19,8 @@ extra-shortcuts-blocked = 시스템에서 Groova가 바로가기를 설정할 �
 extra-unavailable-here = 여기서는 이용할 수 없습니다
 extra-shortcut-app-conflict = 다른 앱에서 이 앱을 사용 중일 수 있습니다.
 extra-reset = 다시 놓기
+
+extra-shortcut-clear = 지우기
+extra-shortcuts-on = 시스템 전체 단축키 사용
+extra-shortcuts-focused = 이 창이 앞에 있을 때만
+extra-shortcuts-focused-desc = 다른 앱이 앞에 있으면 그 앱이 이 키를 받습니다. 창 표시/숨기기는 그대로 동작합니다.

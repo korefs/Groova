@@ -66,3 +66,41 @@ discord-view-album = К альбому
 status-kept-downloaded = Оставлять скачанным: треки, добавленные в этот плейлист, тоже скачиваются
 status-not-kept-downloaded = Больше не оставляется скачанным. Уже скачанные треки остаются
 status-resumed-at = Продолжаем с места, где вы остановились, с { $time }
+
+status-added-playlists = { $count ->
+    [one] Добавлено в плейлист
+    [few] Добавлено в { $count } плейлиста
+    [many] Добавлено в { $count } плейлистов
+   *[other] Добавлено в { $count } плейлиста
+    }
+status-removed-playlists = { $count ->
+    [one] Удалено из плейлиста
+    [few] Удалено из { $count } плейлистов
+    [many] Удалено из { $count } плейлистов
+   *[other] Удалено из { $count } плейлиста
+    }
+status-playlists-updated = Плейлисты обновлены
+status-speed-dial-pinned = Закреплено в «Послушать снова»
+status-speed-dial-unpinned = Откреплено из «Послушать снова»
+status-hidden-from-sidebar = Скрыто с боковой панели. Показать снова можно из меню в Медиатека › Плейлисты.
+status-upload-premium = для загруженных треков в этом приложении пока нужен YouTube Music Premium
+status-monthly-audience = { $count ->
+    [one] { $shown } слушатель в месяц
+    [few] { $shown } слушателя в месяц
+    [many] { $shown } слушателей в месяц
+   *[other] { $shown } слушателя в месяц
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Удалён 1 трек, который ушёл из сохранённого плейлиста
+    [few] Удалены { $count } трека, которые ушли из сохранённых плейлистов
+    [many] Удалено { $count } треков, которые ушли из сохранённых плейлистов
+   *[other] Удалено { $count } трека, которые ушли из сохранённых плейлистов
+    }
+status-settings-exported = Настройки экспортированы
+status-settings-export-failed = Не удалось экспортировать настройки: { $error }
+status-settings-imported = Настройки импортированы. Перезапуск…
+status-settings-not-a-settings-file = Это не файл настроек этого приложения или он повреждён. Ничего не изменено.
+status-settings-from-newer-app = Эти настройки из более новой версии приложения. Сначала обновите его. Ничего не изменено.
+status-settings-file-empty = В этом файле настроек нет настроек. Ничего не изменено.
+status-settings-file-unreadable = Не удалось прочитать этот файл. Ничего не изменено.
+status-settings-bad-value = В этом файле настроек есть значение, которое приложение не может использовать для «{ $setting }». Ничего не изменено.

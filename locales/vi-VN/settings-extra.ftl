@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Hệ thống không cho phép Groova thiết lập ph�
 extra-unavailable-here = Không có ở đây
 extra-shortcut-app-conflict = Một ứng dụng khác có thể đang sử dụng ứng dụng này
 extra-reset = Đặt lại
+
+extra-shortcut-clear = Xóa
+extra-shortcuts-on = Dùng phím tắt toàn hệ thống
+extra-shortcuts-focused = Chỉ khi cửa sổ này ở phía trước
+extra-shortcuts-focused-desc = Khi ứng dụng khác ở phía trước, ứng dụng đó nhận các phím này. Hiện hoặc ẩn cửa sổ vẫn hoạt động.
