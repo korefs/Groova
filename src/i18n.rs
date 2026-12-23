@@ -456,6 +456,16 @@ mod tests {
     }
 
     #[test]
+    fn duration_units_keep_minutes_across_days() {
+        for (hours, minutes) in [(1, 1), (23, 59), (24, 1), (24, 45), (48, 45)] {
+            let args = FluentArgs::from_iter([("hours", arg(hours)), ("minutes", arg(minutes))]);
+            for (lang, unit) in [("pt-BR", "h"), ("en-US", "hr")] {
+                assert_eq!(lookup(lang, "ui-duration-hours-minutes", Some(&args)), format!("{hours} {unit}, {minutes} min"));
+            }
+        }
+    }
+
+    #[test]
     fn variables_and_plurals_fill_in() {
         assert_eq!(format("likes-removed", &[("count", arg(1))]), "Removed 1 like");
         assert_eq!(format("likes-removed", &[("count", arg(3))]), "Removed 3 likes");
@@ -469,12 +479,12 @@ mod tests {
             assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
         }
 
-        for (days, expected) in [
-            (0, "0 zile"), (1, "1 zi"), (2, "2 zile"), (20, "20 de zile"),
-            (100, "100 de zile"), (101, "101 zile"), (119, "119 zile"), (120, "120 de zile"),
+        for (count, expected) in [
+            (0, "0 piese adăugate"), (1, "1 piesă adăugată"), (2, "2 piese adăugate"), (20, "20 de piese adăugate"),
+            (100, "100 de piese adăugate"), (101, "101 piese adăugate"), (119, "119 piese adăugate"), (120, "120 de piese adăugate"),
         ] {
-            let args = FluentArgs::from_iter([("days", arg(days))]);
-            assert_eq!(lookup("ro-RO", "ui-duration-days", Some(&args)), expected);
+            let args = FluentArgs::from_iter([("count", arg(count))]);
+            assert_eq!(lookup("ro-RO", "sync-added", Some(&args)), expected);
         }
     }
 
