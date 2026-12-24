@@ -376,6 +376,7 @@ pub struct SearchResults {
 }
 
 /// An album or playlist page.
+#[derive(Default)]
 pub struct Collection {
     pub id: String,
     pub is_album: bool,

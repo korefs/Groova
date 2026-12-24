@@ -265,13 +265,20 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     release_card_row(ui, id, title, cards, acts, false);
 }
 
+fn show_all_arrows(arrows: (bool, bool)) -> Option<(bool, bool)> {
+    (arrows.0 || arrows.1).then_some(arrows)
+}
+
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
 fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) -> bool {
     if cards.is_empty() {
         return false;
     }
     let g = arrive::group(ui, id);
-    let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-show-all")), None));
+    let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| {
+        let arrows = show_all_arrows(shelf_arrows(ui, id, false));
+        shelf_header_action(ui, title, None, None, arrows, Some(crate::tr!("nav-show-all")), None)
+    });
     let nudge = r as i32 - l as i32;
     h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
@@ -1641,6 +1648,19 @@ fn collection_duration(seconds: u64) -> String {
     }
 }
 
+/// Reserve one line while loading. A playlist's byline may already count songs,
+/// including unavailable tracks whose length we don't know.
+fn length_line(c: &crate::backend::Collection, seconds: u64, complete: bool, known: bool) -> String {
+    let loaded = c.tracks.len() as u64;
+    let show_length = c.is_album || (complete && known && seconds > 0 && c.count.is_none_or(|n| n == loaded));
+    match (c.count, show_length) {
+        (Some(_), true) => collection_duration(seconds),
+        (None, true) => format!("{} • {}", c.item_count(loaded), collection_duration(seconds)),
+        (None, false) if complete && loaded > 0 => c.item_count(loaded),
+        _ => " ".to_owned(),
+    }
+}
+
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
         placeholder(app, ui, now, 1, 232.0);
@@ -1736,11 +1756,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
-                let total_seconds = app.find.view(&app.page, tracks).seconds;
-                if total_seconds > 0 {
-                    ui.label(
-                        RichText::new(format!("{} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))).font(theme::regular(13.5)).color(theme::text_faint()),
-                    );
+                let view = app.find.view(&app.page, tracks);
+                if !is_album || view.seconds > 0 {
+                    let line = length_line(c, view.seconds, o.complete, view.duration_known);
+                    ui.label(RichText::new(line).font(theme::regular(13.5)).color(theme::text_faint()));
                 }
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
                     ui.add_space(6.0);
@@ -6509,7 +6528,35 @@ mod transfer_pick_tests {
 
 #[cfg(test)]
 mod collection_duration_tests {
-    use super::collection_duration;
+    use super::{collection_duration, length_line};
+    use crate::backend::Collection;
+
+    #[test]
+    fn a_playlist_s_count_shows_once_and_its_length_when_all_of_it_is_here() {
+        let tracks = vec![crate::model::Track::default(); 2];
+        let mut playlist = Collection { count: Some(300), tracks: tracks.clone(), ..Default::default() };
+        assert_eq!(length_line(&playlist, 256, false, true), " ");
+        assert_eq!(length_line(&playlist, 256, true, true), " ");
+        playlist.count = Some(2);
+        assert_eq!(playlist.byline(), "2 songs");
+        assert_eq!(length_line(&playlist, 0, false, false), " ");
+        assert_eq!(length_line(&playlist, 256, true, false), " ");
+        assert_eq!(length_line(&playlist, 256, true, true), "4 min, 16 sec");
+        playlist.count = None;
+        assert_eq!(length_line(&playlist, 256, false, true), " ");
+        assert_eq!(length_line(&playlist, 256, true, false), "2 songs");
+        assert_eq!(length_line(&playlist, 256, true, true), "2 songs • 4 min, 16 sec");
+        let album = Collection { is_album: true, tracks, ..Default::default() };
+        assert_eq!(length_line(&album, 256, true, true), "2 songs • 4 min, 16 sec");
+    }
+
+    #[test]
+    fn show_all_only_has_arrows_when_the_shelf_scrolls() {
+        assert_eq!(super::show_all_arrows((false, false)), None);
+        for arrows in [(true, false), (false, true), (true, true)] {
+            assert_eq!(super::show_all_arrows(arrows), Some(arrows));
+        }
+    }
 
     #[test]
     fn uses_seconds_and_minutes_below_an_hour() {
