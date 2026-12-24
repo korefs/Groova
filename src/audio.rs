@@ -165,6 +165,7 @@ pub struct AudioStatus {
     cast_clock: AtomicBool,
     /// How the network speakers picked are doing, for "Play on" to show.
     remote: std::sync::Mutex<RemoteState>,
+    pub tv: Arc<crate::tv::Screen>,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     crossfade_style: AtomicU32,
@@ -1151,10 +1152,10 @@ const SLEEP_RISE: Duration = Duration::from_millis(300);
 /// fades out anyway.
 const HANDOFF_WAIT: Duration = Duration::from_secs(3);
 
-/// The players' share of the volume: the slider's, or nothing (full) while an AirPlay
-/// speaker plays, the slider then setting the speaker's own volume, which it changes at once.
+/// DLNA TVs can deny volume control even when they allow playback. Keep the
+/// app's gain for these, rather than sending full-scale audio to the TV.
 fn bar_gain(status: &AudioStatus, output: &Output, v: f32) -> f32 {
-    if output.remote.is_some() { 1.0 } else { slider_gain(status, v) }
+    if output.hardware_volume() { 1.0 } else { slider_gain(status, v) }
 }
 
 /// Gain for a volume slider position. Ears hear amplitude roughly logarithmically,
@@ -1334,9 +1335,13 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether a speaker fetches the mix over HTTP (Cast or DLNA).
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().and_then(destination::Stream::pull).is_some()
+    }
+
+    fn hardware_volume(&self) -> bool {
+        matches!(self.remote, Some(destination::Stream::AirPlay(_) | destination::Stream::Chromecast(_)))
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1414,7 +1419,7 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(stream.pull().is_some(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1456,9 +1461,10 @@ impl Output {
             self.connecting = Some((key, attempt));
             self.handshake = self.connecting.clone();
             let back = tx.clone();
+            let screen = status.tv.clone();
             let spawned = std::thread::Builder::new().name("speaker-connect".into()).spawn(move || {
                 let name = members.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
-                let session = destination::Session::connect(kind, &members);
+                let session = destination::Session::connect(kind, &members, screen);
                 let _ = back.send(AudioCmd::Connected { attempt, name, kind, session });
             });
             if let Err(e) = spawned {
@@ -2143,7 +2149,10 @@ fn run(
     // Earliest position in this track or after its latest seek.
     let mut position_start = Duration::ZERO;
     let song_pos = |ms: &AtomicU64| Duration::from_millis(ms.load(Ordering::Relaxed));
-    let tempo = |decoder, from, ms: &Arc<AtomicU64>| tempo::Tempo::new(decoder, status.speed.clone(), from, ms.clone());
+    let tempo = |decoder, from, ms: &Arc<AtomicU64>| {
+        status.tv.follow(ms);
+        tempo::Tempo::new(decoder, status.speed.clone(), from, ms.clone())
+    };
     // Drops any staged or queued gapless track and resets staging state. With `discard`
     // true (the player itself is being cleared, replaced, or ran out), drops a queued entry
     // even if it just started; with `discard` false (ClearNext, Pause, Seek, DeviceLost),
@@ -2292,7 +2301,7 @@ fn run(
                 let rate = rodio::Source::sample_rate(&decoder).get();
                 player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
+                if let Some(cast) = output.remote.as_ref().and_then(destination::Stream::pull) {
                     cast.track_ready();
                 }
                 // 0 means the stream didn't say; keep the length the UI already knows.
@@ -2369,6 +2378,7 @@ fn run(
                 current = q.generation;
                 fade_out = q.fade_out;
                 song_ms = q.song_ms;
+                status.tv.follow(&song_ms);
                 position_start = Duration::ZERO;
                 norm = q.norm;
                 seekable = false;
@@ -2589,10 +2599,7 @@ fn run(
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().and_then(destination::Stream::pull);
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -2728,6 +2735,7 @@ fn run(
                     let reason = match remote {
                         destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
                         destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                        destination::Stream::Dlna(_) => crate::tr!("dlna-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());
@@ -2909,7 +2917,7 @@ fn run(
         }
         // The volume's the speaker's while one plays, and the players' otherwise. The slider
         // shows the speaker's own level meanwhile, the app's kept aside, and back after.
-        if output.remote.is_some() != on_speaker {
+        if output.hardware_volume() != on_speaker {
             on_speaker = !on_speaker;
             if let Some(level) = output.speaker_level.take().filter(|_| on_speaker) {
                 if status.kept().is_none() {

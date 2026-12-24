@@ -26,6 +26,9 @@ cast-refused = it won't start playing (if it's in a stereo pair or group, pick t
 cast-unreachable = it couldn't reach this computer (a firewall may be blocking it)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Lost the Chromecast speaker
+dlna-failed = the DLNA device couldn't start playback. Check the TV for a connection request
+dlna-busy = the TV is still switching streams. Close the TV’s media player and try again
+dlna-lost = Lost the connection to the DLNA device
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.
