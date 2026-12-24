@@ -5307,6 +5307,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         popup.ctx().data_mut(|d| d.insert_temp(since, now));
     }
     let mut pick: Option<(Destination, String)> = None;
+    let ctx = popup.ctx().clone();
     // It stays open on a pick, to watch the speaker connect or pick again.
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Speakers turn up as they answer, and connect a while after they're picked.
@@ -5314,8 +5315,11 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         app.speakers_wanted = Some(std::time::Instant::now());
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
-        let room = ui.ctx().content_rect().height() - 140.0;
-        dropdown_list(ui, room.max(200.0), |ui| {
+        // A popup remembers its initial height. Give the list room to grow as
+        // devices arrive, or the first TV can be hidden below the fold.
+        let room = (ui.ctx().content_rect().height() - 140.0).max(200.0);
+        ui.set_max_height(room);
+        dropdown_list(ui, room, |ui| {
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
@@ -5348,7 +5352,12 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             let found = destination::receivers();
             let state = app.audio.remote_state();
             for r in &found {
-                if speaker_row(ui, r, app.destination.has(&r.id), &state).clicked() {
+                let selected = app.destination.has(&r.id);
+                let tv = crate::destination::Kind::Tv;
+                if r.best() == crate::destination::Kind::Dlna && speaker_row(ui, r, tv, selected && app.destination.kind() == Some(tv), &state).clicked() {
+                    pick = Some((Destination::Remote { kind: tv, members: vec![r.id.clone()] }, r.name.clone()));
+                }
+                if speaker_row(ui, r, r.best(), selected && app.destination.kind() != Some(tv), &state).clicked() {
                     pick = Some((Destination::speaker(r), r.name.clone()));
                 }
             }
@@ -5373,8 +5382,9 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
     });
     if let Some((to, name)) = pick {
         if app.jam.active() { app.hook_preview.cancel_private(); }
-        app.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         app.destination = to;
+        app.sync_tv(&ctx);
+        app.audio.send(crate::audio::AudioCmd::SetDestination(app.destination.clone()));
         app.destination_name = name;
     }
 }
@@ -5393,23 +5403,27 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
 
 /// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the
 /// one picked a check, a spinner while it connects, or why it isn't playing under it.
-fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
+fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, kind: crate::destination::Kind, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
     use crate::audio::RemoteState;
     let why = match state {
         RemoteState::Failed(why) if selected => Some(why.as_str()),
         _ => None,
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if why.is_some() { 52.0 } else { 34.0 }), Sense::click());
-    let resp = widgets::named(resp, &r.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mode = match kind {
+        crate::destination::Kind::Tv => tr!("settings-tv-screen").to_owned(),
+        crate::destination::Kind::Dlna => tr!("settings-tv-audio").to_owned(),
+        _ => kind.label().to_owned(),
+    };
+    let resp = widgets::named(resp, &format!("{} · {mode}", r.name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || selected {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
     }
-    let kind = r.best();
     let y = rect.top() + 17.0;
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, y), kind.icon(), 15.0, theme::text_dim());
-    let label = ui.painter().layout_no_wrap(kind.label().to_owned(), theme::regular(12.0), theme::text_faint());
+    let label = ui.painter().layout_no_wrap(mode, theme::regular(12.0), theme::text_faint());
     // At the edge, leaving room for the check only on the row that has it.
     let label_x = rect.right() - if selected { 36.0 } else { 12.0 } - label.size().x;
     ui.painter().galley(pos2(label_x, y - label.size().y / 2.0), label, theme::text_faint());
