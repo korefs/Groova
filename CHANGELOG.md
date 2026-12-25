@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.13.0](https://github.com/korefs/Groova/compare/groova-0.12.0...groova-0.13.0) (2026-12-25)
+
+
+### Features
+
+* **auth:** reuse signed-in browser sessions ([9336adb](https://github.com/korefs/Groova/commit/9336adb4ddc8c6c399abaf72d4dac2bc822ac511))
+* **auth:** reuse signed-in browser sessions ([45aa9ca](https://github.com/korefs/Groova/commit/45aa9ca7ae45024bae3df4c2811461f6d1ea507e))
+* **charts:** choose a country without changing the app region ([4e94158](https://github.com/korefs/Groova/commit/4e941582cf5838e9a0755815bdf779e4a5e4156d))
+* **charts:** choose a country without changing the app region ([#108](https://github.com/korefs/Groova/issues/108)) ([38decb3](https://github.com/korefs/Groova/commit/38decb357d9328bffc26d24274b69d52d51c0032))
+* **tv:** add DLNA audio and lyrics casting ([8e3b062](https://github.com/korefs/Groova/commit/8e3b0628f4157ac7d7fb9a2363ee3a199357eb9f))
+* **tv:** add DLNA audio and lyrics casting ([3871d73](https://github.com/korefs/Groova/commit/3871d7315058cefb76d11691a8ec68123b85d0bd))
+
+
+### Bug Fixes
+
+* **ci:** classify browser cookies under integrations ([fcf14d9](https://github.com/korefs/Groova/commit/fcf14d9ed55b605f14466c2b30868a46e791de2d))
+* **ci:** classify browser cookies under integrations ([3337901](https://github.com/korefs/Groova/commit/3337901cb42b43bfd85a25aa28f3eee7f4481343))
+* **ci:** compile home_dir only on platforms that use it ([e2846e3](https://github.com/korefs/Groova/commit/e2846e373447f9281d2a8499ec84d5a83b54583c))
+* **covers:** show saved artwork while the network stalls ([e1e5b60](https://github.com/korefs/Groova/commit/e1e5b6067c06f5d9e4a214dc906443fad6265f68))
+* **covers:** show saved artwork while the network stalls ([#125](https://github.com/korefs/Groova/issues/125)) ([aaf6c27](https://github.com/korefs/Groova/commit/aaf6c2714a7f70f9befcc282c878b17eb111871c))
+* **downloads:** allow retry after an explicit playlist download fails offline ([f42a7af](https://github.com/korefs/Groova/commit/f42a7af4d86900fda99312d41545fa8737961cf2))
+* **downloads:** silence offline errors from background browsing ([4bd5b4b](https://github.com/korefs/Groova/commit/4bd5b4b47a56ffe75d33d0f9ca8d86169fb1e0c0))
+* **downloads:** silence offline errors from background browsing ([#124](https://github.com/korefs/Groova/issues/124)) ([26edcbd](https://github.com/korefs/Groova/commit/26edcbd6f88285154e2a5de5f6ffc794b27982fd))
+* **i18n:** fill missing chart country and player likes labels ([c4040fd](https://github.com/korefs/Groova/commit/c4040fd6c1b6cb10b4a8253de1f6d17b0a7866ed))
+* **i18n:** fill missing chart country and player likes labels ([#126](https://github.com/korefs/Groova/issues/126)) ([35e8356](https://github.com/korefs/Groova/commit/35e83564a58b4adc9ed75dc74d3dba1e1ec84c61))
+* **i18n:** update lyrics source and classic title bar help ([1548339](https://github.com/korefs/Groova/commit/15483394854c1600e136848f77dcfc63da0b9d4d))
+* **i18n:** update lyrics source and classic title bar help ([#113](https://github.com/korefs/Groova/issues/113)) ([db99508](https://github.com/korefs/Groova/commit/db99508cc4bc72cd85822480342c7605a1cc6057))
+* **i18n:** use Turkish capitals in uppercase headings ([0f8ce5e](https://github.com/korefs/Groova/commit/0f8ce5ef776393a2fc806ea37625cee82b24c280))
+* **i18n:** use Turkish capitals in uppercase headings ([#123](https://github.com/korefs/Groova/issues/123)) ([8437f9b](https://github.com/korefs/Groova/commit/8437f9bf13e4adc5596c1e88814cd9553fd6ae09))
+* **labels:** classify DLNA and TV streaming files under playback ([7954a4e](https://github.com/korefs/Groova/commit/7954a4e56de25ed82b1d69e89f62a192d8d90b00))
+* **labels:** merge DLNA playback area coverage ([#118](https://github.com/korefs/Groova/issues/118)) ([c0f9cdd](https://github.com/korefs/Groova/commit/c0f9cddce6811a6a8a152abe2c0035297b060b0b))
+* **library:** read saved playlists and pagination from wrapped grids ([871b778](https://github.com/korefs/Groova/commit/871b7787f3909cf647234ec3633e7dcc98fcb53d))
+* **library:** read saved playlists and pagination from wrapped grids ([#127](https://github.com/korefs/Groova/issues/127)) ([4feb4bb](https://github.com/korefs/Groova/commit/4feb4bb27c0f2583d019a65c32c86e0ed64d437f))
+* **lyrics:** read whole LRC offsets as milliseconds ([323873d](https://github.com/korefs/Groova/commit/323873d7b554d1f62892e5d8a47f559290b9ea8a))
+* **lyrics:** read whole LRC offsets as milliseconds ([#112](https://github.com/korefs/Groova/issues/112)) ([4e44382](https://github.com/korefs/Groova/commit/4e44382c0b6a245f959006b85cfd44a89dc32eab))
+* **mini:** keep solo lyrics aligned in the pill ([#116](https://github.com/korefs/Groova/issues/116)) ([503187f](https://github.com/korefs/Groova/commit/503187fab3ae890b0dd930a2ef70f05d23170280))
+* **mini:** keep solo lyrics on the reading edge in the pill ([a75ceaa](https://github.com/korefs/Groova/commit/a75ceaa486462c9d834773054bb1dceb64271986))
+* **mini:** use the destination display scale on macOS ([6f8995d](https://github.com/korefs/Groova/commit/6f8995d6325181a83bba6412f352619d48dde3e2))
+* **mini:** use the destination display scale on macOS ([#110](https://github.com/korefs/Groova/issues/110)) ([c29de06](https://github.com/korefs/Groova/commit/c29de068b5e7ad480aef20c0b0f5f51f63c7e629))
+* **playlists:** keep minutes in durations of a day or more ([7de39d5](https://github.com/korefs/Groova/commit/7de39d54d0060fbc56e721ea20ee6c8f3b55fe9c))
+* **playlists:** keep minutes in durations of a day or more ([#111](https://github.com/korefs/Groova/issues/111)) ([8e58d1e](https://github.com/korefs/Groova/commit/8e58d1ee71945dac74a8c0ad5bdc9c43304c1a65))
+* **playlists:** preserve existing duration translations below a day ([a86349a](https://github.com/korefs/Groova/commit/a86349a29baa7dadcf73b1abd932049ff8d0c6d9))
+* **playlists:** show the count once and wait for a known duration ([945a294](https://github.com/korefs/Groova/commit/945a294d5d356fce64f04d58213d4035ed513604))
+* **playlists:** show the count once and wait for a known duration ([#115](https://github.com/korefs/Groova/issues/115)) ([d711ea0](https://github.com/korefs/Groova/commit/d711ea08cf601b4628848715e8b63780c667e65c))
+* **queue:** keep scrolling within the last row on track changes and resize ([#109](https://github.com/korefs/Groova/issues/109)) ([5941c07](https://github.com/korefs/Groova/commit/5941c07f2e1c15156d5602cdb60876ca061407fa))
+* **queue:** keep Up next within the last row on track changes and resize ([76cd0a7](https://github.com/korefs/Groova/commit/76cd0a72db9e54cbb616d8223a082a8e0f3f2756))
+* **search:** keep context menus above suggestions on reopen ([acfe063](https://github.com/korefs/Groova/commit/acfe063b50d6385f96535562b5a2bf2d9f40f5af))
+* **search:** keep context menus above suggestions on reopen ([#122](https://github.com/korefs/Groova/issues/122)) ([00ee843](https://github.com/korefs/Groova/commit/00ee84322cf79fd6e5f15bcca5a85d3de1d3ee49))
+* **shell:** keep sign-in and song titles visible in small windows ([247ac60](https://github.com/korefs/Groova/commit/247ac605be5e59a5628ce130aec4eb6c7d062af8))
+* **shell:** keep sign-in and song titles visible in small windows ([#114](https://github.com/korefs/Groova/issues/114)) ([eeedc28](https://github.com/korefs/Groova/commit/eeedc2812475ab5c3a61061129e4635a9e051b09))
+* **windows:** prevent title bar flashes on fullscreen refocus ([efe31d4](https://github.com/korefs/Groova/commit/efe31d4f46ed1d12f827a2a535a9935853c38f3f))
+* **windows:** prevent title bar flashes on fullscreen refocus ([#105](https://github.com/korefs/Groova/issues/105)) ([b8dc99d](https://github.com/korefs/Groova/commit/b8dc99d133854547ee30686cf7cfef28ce6e3d25))
+
 ## [0.12.0](https://github.com/korefs/Groova/compare/groova-0.11.0...groova-0.12.0) (2026-12-22)
 
 

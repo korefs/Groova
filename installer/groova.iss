@@ -9,7 +9,7 @@
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
   ; x-release-please-start-version
-  #define AppVersion "0.12.0"
+  #define AppVersion "0.13.0"
   ; x-release-please-end
 #endif
 #define AppExe "groova.exe"
