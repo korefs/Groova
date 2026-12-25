@@ -74,6 +74,7 @@ pub(super) struct View {
     pub sorted: Option<Arc<[usize]>>,
     pub plays_col: bool,
     pub seconds: u64,
+    pub duration_known: bool,
     total: usize,
     /// A drag or a held Unlike button mustn't carry over to a different set of rows.
     pub revision: u64,
@@ -120,7 +121,9 @@ impl ListFind {
             m.clean = 0;
             m.view.plays_col = false;
             m.view.seconds = 0;
+            m.view.duration_known = true;
             for t in tracks {
+                m.view.duration_known &= t.duration.is_some_and(|seconds| seconds > 0);
                 m.clean += usize::from(!t.explicit);
                 m.view.plays_col |= t.plays.is_some();
                 m.view.seconds += u64::from(t.duration.unwrap_or_default());
@@ -487,6 +490,9 @@ mod tests {
         let after = view(&lists);
         assert_eq!(after.rows.as_deref(), Some(&[1][..]));
         assert_eq!((after.total, after.seconds, after.plays_col), (1, 42, true));
+        assert!(!after.duration_known);
+        lists.collection_mut(LIBRARY_SONGS).unwrap().tracks[0].duration = Some(12);
+        assert!(view(&lists).duration_known);
     }
 
     #[test]
