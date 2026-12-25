@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
+use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -1614,7 +1614,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, theme::corner(14.0), theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
-        paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
+        widgets::paint_card_cover(ui, img, c, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
         let x = rect.left() + 20.0;
         widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
         // The subtitle stops short of the play button, which sits on its line.
@@ -1747,7 +1747,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
-        paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
+        widgets::paint_list_cover(ui, img, &c.thumbs, id, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
         // Over the download's veil, so the pencil isn't split by it.
         if editable {
@@ -2039,7 +2039,7 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
         p.rect_filled(img, theme::thumb_radius(), theme::glass_panel(0.07));
         widgets::icon_at(ui, img.center(), icon::DOWNLOAD, 20.0, theme::text_dim());
     } else {
-        paint_cover(ui, img, thumbs, theme::thumb_radius(), 1.0);
+        widgets::paint_list_cover(ui, img, thumbs, &r.key, theme::thumb_radius(), 1.0);
         widgets::download_veil(ui, img, theme::thumb_radius(), &r.key);
     }
     let close = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0));

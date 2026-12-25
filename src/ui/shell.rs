@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
-use super::widgets::{self, icon_at, icon_button, named, paint_cover, text_at};
+use super::widgets::{self, icon_at, icon_button, named, text_at};
 use super::{Action, App, LibTab, NpTab, Page, Repeat, fmt_time, row_drag};
 use crate::link::{self, Link};
 use crate::model::{Card, Target};
@@ -925,7 +925,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 // Right-click: the menu a playlist's card has.
                 resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
-                paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
+                widgets::paint_card_cover(ui, img, c, theme::thumb_radius(), 1.0);
                 // Its play button's scrim, under the downloaded veil and the pin so both stay
                 // readable; the triangle rides on top of them.
                 if play_on > 0.0 {
@@ -1739,7 +1739,7 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool, show_
     let x = if show_cover {
         let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
         let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
-        paint_cover(ui, art, &c.thumbs, radius, 1.0);
+        widgets::paint_card_cover(ui, art, c, radius, 1.0);
         art.right() + 12.0
     } else {
         r.left() + 10.0
@@ -2530,7 +2530,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same(thumb_r as u8)));
             }
-            paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
+            widgets::paint_song_cover(ui, art, t, thumb_r);
         }
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));
@@ -3169,7 +3169,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), side + 72.0), Sense::click());
             let cover = Rect::from_center_size(pos2(r.center().x, r.top() + side / 2.0), Vec2::splat(side));
             let resp = named(resp, crate::tr!("ui-now-playing")).on_hover_cursor(egui::CursorIcon::PointingHand);
-            paint_cover(ui, cover, &t.thumbs, theme::card_radius(), 1.0);
+            widgets::paint_song_cover(ui, cover, t, theme::card_radius());
             widgets::focus_ring(ui, &resp, cover, theme::card_radius());
             text_at(ui, r.left_bottom() - vec2(0.0, 61.0), &t.title, theme::bold(23.0), theme::text(), r.width());
             text_at(ui, r.left_bottom() - vec2(0.0, 31.0), &t.artist_line(), theme::regular(15.0), theme::text_dim(), r.width());
