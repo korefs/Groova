@@ -39,7 +39,8 @@ pub enum Req {
     /// Home's next page, with the same switch.
     HomeMore(String, bool),
     MoreQuickPicks(String),
-    Explore(Vec<String>),
+    Explore { preferred_artists: Vec<String>, country: Option<String>, release_artists: Vec<String>, load: u64 },
+    Charts { country: String, load: u64 },
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Similar { seed: String, load: u64 },
@@ -202,7 +203,8 @@ impl Req {
         match self {
             Req::Home(..) | Req::HomeMore(..) => crate::tr!("settings-home"),
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
-            Req::Explore(_) => crate::tr!("nav-explore"),
+            Req::Explore { .. } => crate::tr!("nav-explore"),
+            Req::Charts { .. } => crate::tr!("nav-charts"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
             Req::Similar { .. } => crate::tr!("player-view-similar"),
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
@@ -322,8 +324,10 @@ pub struct Explore {
     pub new_albums: Vec<Card>,
     /// Every new album and single, as YouTube Music's own page lists them: Show all's.
     pub new_all: Vec<Card>,
-    pub charts: Vec<Card>,
-    pub top: Vec<Track>,
+    pub charts: ytm::Charts,
+    pub asked: Option<String>,
+    /// Artists from Song info's charts, kept while the picker overrides them.
+    pub release_artists: Vec<String>,
     /// Moods & genres: the categories it opens.
     pub moods: Vec<ytm::MoodGroup>,
 }
@@ -608,7 +612,8 @@ pub enum Resp {
     Home(ytm::HomePage),
     HomeMore(ytm::HomePage),
     QuickPicksMore { seed: String, tracks: Vec<Track> },
-    Explore(Explore),
+    Explore { load: u64, page: Explore },
+    Charts { load: u64, country: String, charts: ytm::Charts },
     Mood(ytm::MoodPage),
     Similar { load: u64, tracks: Vec<Track> },
     Search(SearchResults),
@@ -1919,7 +1924,14 @@ impl Backend {
                     let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }
                 }
-                Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
+                Req::Explore { preferred_artists, country, release_artists, load } => {
+                    let page = self.explore(&preferred_artists, country, release_artists, me).await?;
+                    Resp::Explore { load, page }
+                }
+                Req::Charts { country, load } => {
+                    let charts = ytm::charts(api, Some(&country)).await?;
+                    Resp::Charts { load, country, charts }
+                }
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
                 Req::Similar { seed, load } => {
                     let mut tracks = self.radio(&seed, None, me).await?;
@@ -2561,18 +2573,20 @@ impl Backend {
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and
     /// Moods & genres.
-    async fn explore(&self, preferred_artists: &[String], me: bool) -> anyhow::Result<Resp> {
+    async fn explore(&self, preferred_artists: &[String], country: Option<String>, release_artists: Vec<String>, me: bool) -> anyhow::Result<Explore> {
         let api = &*self.api;
-        let (charts, new, moods) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me), ytm::moods(api, me));
-        let charts = charts?;
+        let (charts, new, moods) = tokio::join!(ytm::charts(api, country.as_deref()), ytm::new_albums(api, me), ytm::moods(api, me));
+        let mut charts = charts?;
         let new = distinct_releases(new.unwrap_or_default());
-        Ok(Resp::Explore(Explore {
-            new_albums: popular_new_albums(&new, &charts.artists, preferred_artists),
+        let release_artists = if country.is_none() { std::mem::take(&mut charts.artists) } else { release_artists };
+        Ok(Explore {
+            new_albums: popular_new_albums(&new, &release_artists, preferred_artists),
+            release_artists,
             new_all: new,
-            charts: charts.playlists,
-            top: charts.top,
+            charts,
+            asked: country,
             moods: moods.unwrap_or_default(),
-        }))
+        })
     }
 
     /// Songs, videos, albums, artists and playlists for a search, asked at once (podcast

@@ -957,13 +957,51 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         card_row(ui, "ex-new", new, &e.new_albums, &mut app.actions);
     }
-    if !e.top.is_empty() {
-        song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, true, false, None);
+    let picked = charts_country_picker(ui, e, app.charts_country.as_deref());
+    if e.asked != app.charts_country {
+        // Never label cached charts with a pending or failed pick.
+        placeholder(app, ui, now, 1, CARD);
+    } else {
+        if !e.charts.top.is_empty() {
+            song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.charts.top, 4, true, false, None);
+        }
+        card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts.playlists, &mut app.actions);
     }
-    card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
-    for g in &e.moods {
-        mood_grid(ui, g, &mut app.actions);
+    if let Some(e) = &app.explore {
+        for g in &e.moods {
+            mood_grid(ui, g, &mut app.actions);
+        }
     }
+    if picked.is_some() {
+        app.charts_country = picked;
+        app.refresh();
+    }
+}
+
+/// The country the charts below are for, `asked` for or YouTube Music's own choice, and the
+/// others to pick from. Returns a newly picked one.
+fn charts_country_picker(ui: &mut Ui, e: &super::Explore, asked: Option<&str>) -> Option<String> {
+    let theirs = e.charts.countries.iter().find(|c| c.1)?.0.as_str();
+    let shown = asked.filter(|_| e.asked.as_deref() != asked).unwrap_or(theirs);
+    let mut picked = None;
+    ui.add_space(26.0);
+    let btn = dropdown_button(ui, &charts_country_name(shown), 210.0, tr!("nav-charts-country")).on_hover_text(tr!("nav-charts-country"));
+    widgets::menu_popup(&btn).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        dropdown_list(ui, 320.0, |ui| {
+            for (code, _) in &e.charts.countries {
+                if option_row(ui, &charts_country_name(code), code == shown).clicked() {
+                    picked = (code != shown).then(|| code.clone());
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
+fn charts_country_name(code: &str) -> String {
+    if code == crate::ytm::GLOBAL { tr!("nav-charts-global").to_owned() } else { crate::i18n::country_name(code) }
 }
 
 /// Explore's Show all for new releases: every new album and single YouTube Music lists,
