@@ -1,6 +1,7 @@
 //! What the backend answers, applied to the app.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use souvlaki::MediaControlEvent;
@@ -1018,6 +1019,16 @@ impl App {
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
+            Resp::ReuseProgress(text) => self.reuse_progress = Some(text),
+            Resp::ReuseSession(result) => {
+                self.reusing_session.store(false, Ordering::Relaxed);
+                self.signing_in.store(false, Ordering::Relaxed);
+                self.reuse_progress = None;
+                match result {
+                    Ok(()) => self.on_logged_in(true, now),
+                    Err(e) => self.toast(e),
+                }
+            }
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_offline(Some(load)),
@@ -1368,6 +1379,11 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
+        self.reuse_progress = None;
+        // Signed in with the Sign in dialog open: the choice is answered.
+        if matches!(self.dialog, Some(Dialog::SignIn)) {
+            self.dialog = None;
+        }
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;

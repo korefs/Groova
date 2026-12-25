@@ -430,6 +430,8 @@ enum Dialog {
     /// Manual lyrics search and local file import for a track.
     ManualLyrics(dialogs::ManualLyrics),
     AlbumCover(dialogs::AlbumCover),
+    /// Choosing how to sign in from the sidebar's Sign in button.
+    SignIn,
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.
@@ -1096,6 +1098,9 @@ pub struct App {
     jam_invite: Option<(String, Option<String>)>,
     jam_hidden: bool,
     signing_in: Arc<AtomicBool>,
+    reusing_session: Arc<AtomicBool>,
+    /// The browser-session sign-in's current step, while it runs.
+    reuse_progress: Option<String>,
     cookie_import_open: bool,
     cookie_input: String,
     toast: Option<(String, f64)>,
@@ -1806,6 +1811,8 @@ impl App {
             record_angle: 0.0,
             logged_in,
             signing_in: Default::default(),
+            reusing_session: Default::default(),
+            reuse_progress: None,
             cookie_import_open: false,
             cookie_input: String::new(),
             transfer: transfer_handle,

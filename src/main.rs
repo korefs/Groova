@@ -21,6 +21,7 @@ mod audio;
 mod awake;
 mod backdrop;
 mod backend;
+mod browser_cookies;
 mod bidi;
 mod audio_cache;
 mod cache;

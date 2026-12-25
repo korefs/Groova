@@ -3076,7 +3076,8 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
 /// Settings › Account: signing in and out, and which channel to use.
 fn settings_account(app: &mut App, ui: &mut Ui) {
     let busy = app.signing_in.load(Ordering::Relaxed);
-    let (mut sign_in, mut sign_out) = (false, false);
+    let reusing = app.reusing_session.load(Ordering::Relaxed);
+    let (mut sign_in, mut sign_out, mut reuse) = (false, false, false);
     // Asked again now and then while Settings shows: a failed ask, or a channel made since.
     let now = ui.input(|i| i.time);
     if app.logged_in && app.channels_asked.is_none_or(|at| now - at > 60.0) {
@@ -3099,10 +3100,18 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
             }
         } else {
             setting_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), |ui| {
-                if busy {
+                if busy && !reusing {
                     widgets::loader(ui);
-                } else {
+                } else if !busy {
                     sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
+                }
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-reuse-session"), Some(tr!("settings-reuse-session-desc")), |ui| {
+                if busy && reusing {
+                    widgets::loader(ui);
+                } else if !busy {
+                    reuse = pill(ui, tr!("settings-reuse-session-button"), None, true).clicked();
                 }
             });
             divider(ui);
@@ -3133,10 +3142,18 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     });
     if busy && !filtering() {
         ui.add_space(6.0);
-        widgets::note(ui, tr!("settings-sign-in-finish"), theme::regular(12.5), theme::text_dim());
+        let hint = if reusing {
+            app.reuse_progress.clone().unwrap_or_else(|| tr!("settings-reuse-session-busy").to_owned())
+        } else {
+            tr!("settings-sign-in-finish").to_owned()
+        };
+        widgets::note(ui, &hint, theme::regular(12.5), theme::text_dim());
     }
     if sign_in {
         app.start_sign_in(ui.ctx());
+    }
+    if reuse {
+        app.start_reuse_session(ui.ctx());
     }
     if sign_out {
         app.settle_now();

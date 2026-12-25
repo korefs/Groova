@@ -192,6 +192,8 @@ pub enum Req {
     SpeedDial { target: Target, pin: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
+    /// Sign in with the YouTube session already signed in in the listener's browser.
+    ReuseSession,
     Logout,
     /// Whether YouTube Music can be reached now, asked while a page says it can't (#366).
     Reachable,
@@ -260,6 +262,7 @@ impl Req {
             Req::SpeedDial { pin: false, .. } => crate::tr!("widget-unpin-speed-dial"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
+            Req::ReuseSession => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
             Req::Reachable => crate::tr!("settings-network"),
         }
@@ -743,6 +746,10 @@ pub enum Resp {
     /// The song `song`'s music video (`None`: it has none, or none was sure).
     MusicVideo { song: String, video: Option<ytm::MusicVideo> },
     LoggedIn(bool),
+    /// `Req::ReuseSession`'s answer: signed in, or why the browser session didn't.
+    ReuseSession(Result<(), String>),
+    /// What the browser session sign-in is doing now, for its progress line.
+    ReuseProgress(String),
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
     /// A Speed dial pin taken (true) or removed (false).
@@ -2541,6 +2548,54 @@ impl Backend {
                     self.warm_signed_in();
                     log::info!("signed in");
                     Resp::LoggedIn(true)
+                }
+                Req::ReuseSession => {
+                    let (tx, wake) = (self.tx.clone(), self.wake.clone());
+                    let progress = move |step: crate::browser_cookies::Progress| {
+                        let text = match step {
+                            crate::browser_cookies::Progress::Looking => crate::tr!("settings-reuse-session-busy").to_owned(),
+                            crate::browser_cookies::Progress::Reading(browser) => {
+                                crate::tr!("settings-reuse-session-reading", browser = browser)
+                            }
+                            crate::browser_cookies::Progress::Connecting => crate::tr!("settings-reuse-session-connecting").to_owned(),
+                            crate::browser_cookies::Progress::Validating => crate::tr!("settings-reuse-session-validating").to_owned(),
+                        };
+                        let _ = tx.send(Resp::ReuseProgress(text));
+                        wake();
+                    };
+                    let result = match crate::browser_cookies::youtube_sessions(&self.http(), &self.data_dir, &progress).await {
+                        Ok(sessions) => {
+                            progress(crate::browser_cookies::Progress::Validating);
+                            let mut last = None;
+                            let mut signed_in = false;
+                            for cookie in sessions {
+                                match self.set_cookie(&cookie).await {
+                                    Ok(()) => {
+                                        signed_in = true;
+                                        break;
+                                    }
+                                    Err(e) => last = Some(e),
+                                }
+                            }
+                            if signed_in {
+                                Ok(())
+                            } else {
+                                Err(last.unwrap_or_else(|| anyhow::anyhow!("{}", crate::tr!("backend-cookie-no-browser-session"))))
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
+                    match &result {
+                        Ok(()) => {
+                            *self.premium.lock().await = Err(None);
+                            self.warm_signed_in();
+                            log::info!("signed in from a browser session");
+                        }
+                        Err(e) => log::warn!("browser session sign-in failed: {e:#}"),
+                    }
+                    Resp::ReuseSession(result.map_err(|e| {
+                        crate::tr!("backend-error", operation = crate::tr!("nav-sign-in"), error = e.to_string())
+                    }))
                 }
                 Req::Logout => {
                     self.forget_session().await;
