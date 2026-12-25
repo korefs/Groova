@@ -988,6 +988,22 @@ impl App {
         }
     }
 
+    pub(super) fn sync_tv(&self, ctx: &egui::Context) -> bool {
+        let tv = self.destination.kind() == Some(crate::destination::Kind::Tv);
+        let screen = &self.audio.status.tv;
+        if tv && let Some(track) = self.playing_track() {
+            let lyrics = self.lyric_choice().filter(|_| self.lyrics.as_ref().is_some_and(|(id, _)| id == &track.id));
+            let offset = lyrics.map_or(0.0, |l| self.lyric_prefs.offset(&track.id, l.provider, l.sync == crate::lyrics::Sync::Word));
+            let bg = &self.look().background;
+            let moving = self.anim_bg && !self.flat_bg && matches!(bg.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverFullbleed);
+            let speed = if moving { self.bg_speed * bg.speed } else { 0.0 };
+            screen.publish(ctx, track, lyrics, offset, speed);
+        } else {
+            screen.clear();
+        }
+        tv
+    }
+
     /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
     pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
         let now = std::time::Instant::now();
@@ -997,7 +1013,8 @@ impl App {
         if playing && !heard && self.lyrics_ask.waiting() {
             ctx.request_repaint_after(super::lyrics_ask::STALLED);
         }
-        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        let tv = self.sync_tv(ctx);
+        let seen = super::lyrics_ask::Seen { on_screen: tv || self.lyrics_on_screen(), hidden: self.window_hidden && !tv, playing: heard };
         match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
@@ -1632,7 +1649,7 @@ mod tests {
         let here = Destination::Local(None);
         assert_eq!(shown_stream_info(info(), &here, false), info());
         assert_eq!(shown_stream_info(info(), &Destination::Local(Some("usb".into())), false), info());
-        for kind in [Kind::Chromecast, Kind::AirPlay] {
+        for kind in Kind::ALL {
             assert_eq!(shown_stream_info(info(), &Destination::Remote { kind, members: vec!["tv".into()] }, false), None);
         }
         assert_eq!(shown_stream_info(info(), &here, true), None);
