@@ -195,6 +195,10 @@ impl Lists {
         self.running.contains_key(id)
     }
 
+    pub fn current_load(&self, id: &str, load: u64) -> bool {
+        self.running.get(id).is_some_and(|l| l.load == load)
+    }
+
     /// More of the kept copy is still coming in, page by page.
     pub fn receiving(&self, id: &str) -> bool {
         self.running.get(id).is_some_and(|l| self.get(id).is_some_and(|o| o.load == l.load))
@@ -309,7 +313,7 @@ impl Lists {
     /// A playlist's next page: onto the kept copy when it's from that load. An empty last
     /// one also ends a load that failed. `None` when it isn't from the load under way.
     pub fn page(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, keep: &[&str]) -> Option<Page> {
-        if self.running.get(id).is_none_or(|l| l.load != load) {
+        if !self.current_load(id, load) {
             return None;
         }
         self.edits.prune();

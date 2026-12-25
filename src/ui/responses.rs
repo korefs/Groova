@@ -1056,10 +1056,15 @@ impl App {
             Resp::Reachable(_) => {}
             Resp::Offline { browsing } => self.on_offline(None, browsing),
             Resp::CollectionOffline { id, load } => {
-                // Only a failure that actually ended the pending play was a listener action.
                 let playing = matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == &id);
-                self.collection_more(id, load, Vec::new(), Vec::new(), false, true);
-                self.on_offline(None, !(playing && self.play_pending.is_none()));
+                let current = self.lists.current_load(&id, load);
+                self.collection_more(id.clone(), load, Vec::new(), Vec::new(), false, true);
+                let download = failed_download(&mut self.kept_asking, &id, current, self.lists.loading(&id), self.kept_pending.contains_key(&id));
+                if download {
+                    self.kept_followup.remove(&id);
+                }
+                let played = playing && self.play_pending.is_none();
+                self.on_offline(None, !played && !download);
             }
         }
     }
@@ -1523,6 +1528,12 @@ impl App {
     }
 }
 
+/// A first download waiting for the playlist, not automatic sync. Release the
+/// request for retry only if this very load ended without a replacement or check.
+fn failed_download(asking: &mut HashSet<String>, id: &str, current: bool, reloading: bool, checking: bool) -> bool {
+    current && !reloading && !checking && asking.remove(id)
+}
+
 fn quiet_on_downloads(on_downloads: bool, browsing: bool) -> bool {
     on_downloads && browsing
 }
@@ -1545,6 +1556,35 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
 #[cfg(test)]
 mod ends_waits_tests {
     use super::{current_charts, ends_waits, quiet_on_downloads};
+
+    #[test]
+    fn download_from_an_unloaded_playlist_card_can_be_retried_on_downloads() {
+        use super::{failed_download, HashSet, LibTab, Page};
+        use crate::ui::lists::Lists;
+
+        // Signed in with keep_downloaded_playlists: Download starts the first
+        // load and marks this list as asking, unlike a launch-time sync.
+        let mut lists = Lists::default();
+        let mut asking = HashSet::from(["PL".to_owned(), "other".to_owned()]);
+        let first = lists.load("PL", false, false).unwrap();
+        let sync = lists.load("sync", false, false).unwrap();
+        let page = Page::Library(LibTab::Downloads);
+        let offline = |lists: &mut Lists, asking: &mut HashSet<String>, id: &str, load| {
+            let current = lists.current_load(id, load);
+            let _ = lists.page(id, load, vec![], vec![], false, &[]);
+            let download = failed_download(asking, id, current, lists.loading(id), false);
+            !quiet_on_downloads(page == Page::Library(LibTab::Downloads), !download)
+        };
+        assert!(!offline(&mut lists, &mut asking, "sync", sync.load));
+        assert!(offline(&mut lists, &mut asking, "PL", first.load));
+        assert!(!asking.contains("PL") && !lists.loading("PL"));
+        assert!(asking.insert("PL".to_owned()));
+        let retry = lists.load("PL", false, false).unwrap();
+        assert!(!offline(&mut lists, &mut asking, "PL", first.load));
+        assert!(asking.contains("PL") && lists.current_load("PL", retry.load));
+        assert!(offline(&mut lists, &mut asking, "PL", retry.load));
+        assert!(asking.contains("other"));
+    }
 
     #[test]
     fn only_background_browsing_is_quiet_on_downloads() {
