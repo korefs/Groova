@@ -38,3 +38,5 @@ backend-channel-not-saved = De kanaalkeuze kon niet worden opgeslagen
 status-another-channel = een ander kanaal
 audio-no-device = Geen audio-uitvoerapparaat
 audio-seek-failed = Spoelen mislukt: { $error }
+
+backend-cookie-no-sapisid = deze cookies hebben geen SAPISID-cookie, dus komen ze niet van een ingelogde sessie; log opnieuw in

@@ -60,3 +60,13 @@ palette-actions = Działania
 palette-title = Paleta poleceń
 palette-search = Szukaj stron, ustawień, playlist i działań
 palette-search-for = Szukaj „{ $query }”
+
+window-mac-settings = Ustawienia…
+window-mac-window = Okno
+window-mac-close = Zamknij
+window-startup-error-title = Groova nie mógł się otworzyć
+window-startup-error-log = Szczegóły zapisano w { $path }.
+widget-hide-from-sidebar = Ukryj na pasku bocznym
+widget-show-in-sidebar = Pokaż na pasku bocznym
+widget-pin-speed-dial = Przypnij do Posłuchaj ponownie
+widget-unpin-speed-dial = Odepnij od Posłuchaj ponownie

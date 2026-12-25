@@ -55,3 +55,13 @@ palette-actions = 行动
 palette-title = 命令面板
 palette-search = 搜索页面、设置、播放列表和操作
 palette-search-for = 搜索“{ $query }”
+
+window-mac-settings = 设置…
+window-mac-window = 窗口
+window-mac-close = 关闭
+window-startup-error-title = Groova 无法打开
+window-startup-error-log = 详细信息已写入 { $path }。
+widget-hide-from-sidebar = 从侧边栏隐藏
+widget-show-in-sidebar = 在侧边栏显示
+widget-pin-speed-dial = 固定到再听一遍
+widget-unpin-speed-dial = 从再听一遍取消固定

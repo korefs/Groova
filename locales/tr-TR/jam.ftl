@@ -63,3 +63,7 @@ jam-queue-limit = Sıranız dolu ({ $count }). Biri çaldıktan sonra yeni şark
 jam-explicit-skipped = { $name } adlı kişinin eklediği müstehcen şarkı atlandı
 jam-guest-added = { $name }, “{ $title }” şarkısını ekledi
 jam-guest-queued-next = { $name }, “{ $title }” şarkısını sıradaki yaptı
+
+jam-guest-waiting = Misafir başına şarkı
+jam-guest-waiting-desc = Her misafirin aynı anda kaç şarkıyı sırada bekletebileceği.
+jam-guest-waiting-unlimited = Sınırsız

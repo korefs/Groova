@@ -47,3 +47,6 @@ status-skipped-track = ข้าม “{ $title }”: { $reason }
 status-track-failed = ไม่สามารถเล่น “{ $title }”: { $reason }
 status-track-from-device = รับ “{ $title }” จากอุปกรณ์อื่นของคุณ กดเล่นเพื่อดำเนินการต่อ
 status-track-disconnected = สูญเสียการเชื่อมต่อขณะเล่น “{ $title }” กดเล่นเพื่อดำเนินการต่อ
+
+status-playlist-exported = ส่งออก “{ $title }” แล้ว
+status-export-repeated-page = YouTube Music ส่งหน้าเดียวกันของเพลย์ลิสต์นี้มาสองครั้ง จึงไม่ได้ส่งออก ลองอีกครั้งในภายหลัง

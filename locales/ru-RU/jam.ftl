@@ -63,3 +63,7 @@ jam-queue-limit = В вашей очереди уже { $count }. Добавьт
 jam-explicit-skipped = Трек с пометкой E от { $name } пропущен
 jam-guest-added = { $name } добавил(а) «{ $title }»
 jam-guest-queued-next = { $name } поставил(а) «{ $title }» следующим
+
+jam-guest-waiting = Треков на гостя
+jam-guest-waiting-desc = Сколько треков каждый гость может держать в ожидании одновременно.
+jam-guest-waiting-unlimited = Без ограничений

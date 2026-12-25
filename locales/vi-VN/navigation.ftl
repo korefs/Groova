@@ -71,3 +71,8 @@ nav-all-downloads = Tất cả nội dung tải xuống
 nav-offline-track-missing = Tệp không khả dụng
 nav-offline-downloads = Bài hát được lưu trên máy tính này. Họ chơi từ các tập tin của mình nên họ làm việc ngoại tuyến và không cần đăng nhập.
 nav-no-downloads = Chưa có lượt tải xuống nào. Tải xuống một bài hát từ menu ⋮ hoặc toàn bộ album hoặc danh sách phát từ trang của bài hát đó.
+
+link-artist-not-found = Không tìm thấy hồ sơ nghệ sĩ cho { $artist }
+nav-new-albums-singles = Album và đĩa đơn mới
+nav-showing-results-for = Đang hiện kết quả cho { $query }
+nav-did-you-mean = Có phải bạn muốn tìm { $query }?

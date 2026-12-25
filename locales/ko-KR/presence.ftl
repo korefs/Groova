@@ -42,3 +42,5 @@ discord-preview-paused = 일시 정지 중에는 카드가 숨겨집니다. 일�
 discord-preview-buttons = 다른 사람들만 버튼을 볼 수 있습니다.
 discord-listening-to = { $name } 듣기
 discord-listen-on-youtube = YouTube Music에서 들어보세요
+
+discord-status-both-desc = 이름 아래 두 줄을 “1번째 줄 - 2번째 줄”처럼 함께 보여 줍니다. 프로필 카드의 첫 줄에도 둘 다 표시됩니다.

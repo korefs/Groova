@@ -88,3 +88,6 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Fim da faixa
 player-most-replayed = Trecho mais repetido
 player-most-replayed-at = Trecho mais repetido · { $time }
+
+player-search-lyrics = Buscar letras…
+player-reset-lyrics = Voltar às letras automáticas

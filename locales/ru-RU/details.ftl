@@ -38,3 +38,5 @@ backend-channel-not-saved = Не удалось сохранить выбор к
 status-another-channel = другой канал
 audio-no-device = Нет устройства вывода звука
 audio-seek-failed = Не удалось перемотать: { $error }
+
+backend-cookie-no-sapisid = в этих cookie нет cookie SAPISID, поэтому они не из сеанса со входом; войдите снова

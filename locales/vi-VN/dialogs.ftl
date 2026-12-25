@@ -54,3 +54,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Vẫn thêm
 dialog-skip-duplicates = Bỏ qua bản trùng
+
+dialog-lyrics-title = Tìm lời bài hát
+dialog-lyrics-field-title = Tiêu đề
+dialog-lyrics-hint-title = Tiêu đề bài hát
+dialog-lyrics-field-artist = Nghệ sĩ
+dialog-lyrics-hint-artist = Tên nghệ sĩ
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Không bắt buộc
+dialog-lyrics-field-duration = Thời lượng
+dialog-lyrics-hint-duration = ví dụ 3:45
+dialog-lyrics-search = Tìm
+dialog-lyrics-import = Nhập tệp…
+dialog-lyrics-searching = Đang tìm…
+dialog-lyrics-no-results = Không tìm thấy lời bài hát. Hãy thử chỉnh tiêu đề hoặc nghệ sĩ, hoặc nhập một tệp.
+dialog-lyrics-import-empty = Tệp đó không chứa lời bài hát dùng được.
+dialog-lyrics-import-failed = Không đọc được tệp: { $error }
+dialog-lyrics-import-too-large = Tệp đó quá lớn cho lời bài hát (hơn { $limit } MB).
+dialog-lyrics-import-not-utf8 = Tệp đó không phải văn bản UTF-8 hoặc UTF-16, nên không thể đọc thành lời bài hát.
+dialog-lyrics-search-failed = Không kết nối được các dịch vụ lời bài hát. Hãy kiểm tra kết nối và thử lại.
+dialog-lyrics-file-filter = Lời bài hát
+lyrics-source-local-file = Tệp cục bộ
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } dòng
+    }
+dialog-export-playlist = Xuất danh sách phát
+dialog-export-csv = Lưu dạng CSV…
+dialog-export-json = Lưu dạng JSON…
+dialog-export-extension = Dùng phần mở rộng tệp .{ $extension } cho định dạng này.

@@ -69,3 +69,8 @@ nav-all-downloads = 모든 다운로드
 nav-offline-track-missing = 파일을 사용할 수 없음
 nav-offline-downloads = 이 컴퓨터에 저장된 노래입니다. 파일에서 재생하므로 로그인하지 않고도 오프라인으로 작업할 수 있습니다.
 nav-no-downloads = 아직 다운로드가 없습니다. ⋮ 메뉴에서 노래를 다운로드하거나 페이지에서 전체 앨범이나 재생목록을 다운로드하세요.
+
+link-artist-not-found = { $artist }의 아티스트 프로필을 찾지 못했습니다
+nav-new-albums-singles = 새 앨범 및 싱글
+nav-showing-results-for = { $query } 검색 결과
+nav-did-you-mean = { $query }을(를) 찾으셨나요?

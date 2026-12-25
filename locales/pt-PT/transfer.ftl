@@ -161,3 +161,75 @@ transfer-error-no-songs = Essa lista de reprodução do Spotify não tem música
 transfer-error-library-sign-in = O Spotify não devolveu a sua biblioteca; inicie sessão no Spotify novamente
 transfer-error-liked-sign-in = O Spotify não devolveu as Músicas de que gostou; inicie sessão no Spotify novamente
 transfer-error-expired = A sua sessão do Spotify expirou. Inicie sessão no Spotify novamente
+
+transfer-start-batch = Iniciar { $count } transferências
+transfer-batch-destination = Cada lista de reprodução recebe uma lista privada separada. As faixas de que gosta no Spotify vão para Música de que gosta no YouTube Music.
+transfer-batch-sequence = As transferências correm uma de cada vez e pausam quando uma correspondência precisa de revisão.
+transfer-batch-pending = { $count ->
+    [one] 1 transferência na fila
+   *[other] { $count } transferências na fila
+    }
+transfer-sp-dc-desc = Cole o cookie sp_dc de open.spotify.com a partir do seu navegador.
+transfer-paste-sp-dc = Colar cookie sp_dc
+transfer-sp-dc-instructions = Abra open.spotify.com no navegador e abra as ferramentas de programador (F12, ou ⌥⌘I num Mac). Em Aplicação (Armazenamento no Firefox) › Cookies, copie o valor de sp_dc.
+transfer-sp-dc-hint = Valor do cookie sp_dc
+transfer-pick-song = Clique numa música para a usar.
+transfer-open-playlist-part = Abrir parte { $part }
+transfer-batch-complete = Transferência em lote concluída
+sync-title = Listas de reprodução sincronizadas
+sync-keep = Manter sincronizada
+sync-keep-desc = Músicas adicionadas depois no Spotify também entram aqui.
+sync-check-now = Verificar agora
+sync-open-playlist = Abrir a lista de reprodução
+sync-stop = Parar de sincronizar
+sync-review = Rever
+sync-use-sign-in = Usar este início de sessão
+sync-other-sign-in = Feita com outro início de sessão do YouTube Music
+sync-checking = A verificar o Spotify…
+sync-up-to-date = Atualizada
+sync-never-checked = ainda não verificada
+sync-checked-now = verificada agora
+sync-checked-minutes = verificada há { $count } minutos
+sync-checked-hours = { $count ->
+    [one] verificada há 1 hora
+   *[other] verificada há { $count } horas
+    }
+sync-checked-days = { $count ->
+    [one] verificada ontem
+   *[other] verificada há { $count } dias
+    }
+sync-added = { $count ->
+    [one] 1 música adicionada
+   *[other] { $count } músicas adicionadas
+    }
+sync-to-review = { $count ->
+    [one] 1 música nova precisa de revisão
+   *[other] { $count } músicas novas precisam de revisão
+    }
+sync-nothing-to-review = Nenhuma música está à espera de revisão
+sync-error-other-account = Esta lista de reprodução foi sincronizada com outro início de sessão do YouTube Music
+sync-paused-sign-in = Em pausa · inicie sessão novamente no Spotify
+sync-unreadable = Não é possível ler: a lista de reprodução do Spotify foi eliminada ou ficou privada
+sync-playlist-gone = A lista de reprodução do YouTube Music foi eliminada
+sync-needs-you = Precisa de revisão
+sync-notice = { $count ->
+    [one] Adicionada 1 música a { $name }
+   *[other] Adicionadas { $count } músicas a { $name }
+    }
+sync-auto = Verificar listas de reprodução sincronizadas
+sync-auto-desc = Procura músicas novas no Spotify enquanto a aplicação está aberta.
+sync-auto-off = Desligado
+sync-auto-start = Quando a aplicação inicia
+sync-auto-hours = A cada 6 horas
+sync-remove = Remover músicas removidas no Spotify
+sync-removed = { $count ->
+    [one] 1 música removida
+   *[other] { $count } músicas removidas
+    }
+sync-notice-removed = { $count ->
+    [one] Removida 1 música de { $name }
+   *[other] Removidas { $count } músicas de { $name }
+    }
+sync-error-empty = O Spotify devolveu uma lista de reprodução vazia, pelo que nada foi removido
+sync-error-remove = Não foi possível remover músicas da lista de reprodução do YouTube Music
+sync-tag = Sincronizada do Spotify

@@ -80,3 +80,8 @@ player-sleep-timer = Uyku zamanlayıcısı
 player-sleep-off = Kapalı
 player-sleep-minutes = { $minutes } dk
 player-sleep-song-end = Şarkının sonu
+
+player-most-replayed = En çok yeniden çalınan
+player-most-replayed-at = En çok yeniden çalınan · { $time }
+player-search-lyrics = Şarkı sözü ara…
+player-reset-lyrics = Otomatik şarkı sözlerine dön

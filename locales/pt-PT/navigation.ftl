@@ -69,3 +69,8 @@ nav-all-downloads = Todas as transferências
 nav-offline-track-missing = Ficheiro indisponível
 nav-offline-downloads = Faixas guardadas neste computador. Podes reproduzir os ficheiros offline e sem entrar na conta.
 nav-no-downloads = Ainda não há transferências. Transfira uma faixa pelo menu ⋮ ou um álbum ou lista de reprodução inteira pela página.
+
+link-artist-not-found = Não foi possível encontrar um perfil de artista para { $artist }
+nav-new-albums-singles = Novos álbuns e singles
+nav-showing-results-for = A mostrar resultados para { $query }
+nav-did-you-mean = Queria dizer { $query }?

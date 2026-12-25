@@ -63,3 +63,7 @@ jam-queue-limit = Deine Warteschlange ist voll ({ $count }). Füge einen Titel h
 jam-explicit-skipped = Ein expliziter Titel von { $name } wurde übersprungen
 jam-guest-added = { $name } hat „{ $title }“ hinzugefügt
 jam-guest-queued-next = { $name } hat „{ $title }“ als Nächstes eingereiht
+
+jam-guest-waiting = Titel pro Gast
+jam-guest-waiting-desc = Wie viele Titel jeder Gast gleichzeitig in der Warteschlange haben darf.
+jam-guest-waiting-unlimited = Unbegrenzt

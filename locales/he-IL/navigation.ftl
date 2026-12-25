@@ -69,3 +69,8 @@ nav-all-downloads = כל ההורדות
 nav-offline-track-missing = הקובץ לא זמין
 nav-offline-downloads = שירים ששמורים במחשב הזה. הם מתנגנים מהקבצים עצמם, ולכן עובדים אופליין וללא התחברות.
 nav-no-downloads = אין הורדות עדיין. אפשר להוריד שיר מהתפריט ⋮ שלו, או אלבום או פלייליסט שלמים מהדף שלהם.
+
+link-artist-not-found = לא נמצא פרופיל אומן עבור { $artist }
+nav-new-albums-singles = אלבומים וסינגלים חדשים
+nav-showing-results-for = מוצגות תוצאות עבור { $query }
+nav-did-you-mean = האם התכוונת ל-{ $query }?

@@ -83,3 +83,8 @@ player-sleep-timer = Minuteur de veille
 player-sleep-off = Désactivé
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Fin du titre
+
+player-most-replayed = Les plus réécoutés
+player-most-replayed-at = Les plus réécoutés · { $time }
+player-search-lyrics = Rechercher des paroles…
+player-reset-lyrics = Revenir aux paroles automatiques

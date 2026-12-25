@@ -48,3 +48,6 @@ status-skipped-track = « { $title } » ignoré : { $reason }
 status-track-failed = Impossible de lire « { $title } » : { $reason }
 status-track-from-device = « { $title } » repris depuis votre autre appareil. Appuyez sur Lecture pour continuer.
 status-track-disconnected = Connexion perdue pendant « { $title } ». Appuyez sur Lecture pour reprendre.
+
+status-playlist-exported = « { $title } » exportée
+status-export-repeated-page = YouTube Music a renvoyé deux fois la même page de cette playlist, elle n’a donc pas été exportée. Réessayez plus tard.

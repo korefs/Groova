@@ -63,3 +63,7 @@ jam-queue-limit = 你的待播清單滿了（{ $count }）。等播完一首再�
 jam-explicit-skipped = 已略過 { $name } 加入的兒童不宜歌曲
 jam-guest-added = { $name } 加了「{ $title }」
 jam-guest-queued-next = { $name } 把「{ $title }」排到下一首
+
+jam-guest-waiting = 每位來賓的歌曲數
+jam-guest-waiting-desc = 每位來賓同時可以排隊等的歌曲數量。
+jam-guest-waiting-unlimited = 不限

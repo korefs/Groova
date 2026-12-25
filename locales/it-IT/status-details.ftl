@@ -58,3 +58,35 @@ discord-view-album = Vai all’album
 status-kept-downloaded = Tenuta scaricata: i brani aggiunti a questa playlist vengono scaricati anche loro
 status-not-kept-downloaded = Non è più tenuta scaricata. I brani già scaricati restano
 status-resumed-at = Riprendi da dove avevi lasciato, a { $time }
+
+status-added-playlists =
+    { $count ->
+        [one] Aggiunto alla playlist
+       *[other] Aggiunto a { $count } playlist
+    }
+status-removed-playlists =
+    { $count ->
+        [one] Rimosso dalla playlist
+       *[other] Rimosso da { $count } playlist
+    }
+status-playlists-updated = Playlist aggiornate
+status-speed-dial-pinned = Fissato in Ascolta di nuovo
+status-speed-dial-unpinned = Sbloccato da Ascolta di nuovo
+status-hidden-from-sidebar = Nascosto dalla barra laterale. Mostralo di nuovo dal suo menu in Raccolta › Playlist.
+status-upload-premium = i brani caricati richiedono YouTube Music Premium in questa app per ora
+status-monthly-audience = { $count ->
+    [one] { $shown } ascoltatore mensile
+   *[other] { $shown } ascoltatori mensili
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Eliminato 1 brano uscito da una playlist tenuta
+   *[other] Eliminati { $count } brani usciti dalle playlist tenute
+    }
+status-settings-exported = Impostazioni esportate
+status-settings-export-failed = Impossibile esportare le impostazioni: { $error }
+status-settings-imported = Impostazioni importate. Riavvio…
+status-settings-not-a-settings-file = Non è un file di impostazioni di questa app, oppure è danneggiato. Non è stato cambiato nulla.
+status-settings-from-newer-app = Quelle impostazioni sono di una versione più recente dell’app. Aggiornala prima. Non è stato cambiato nulla.
+status-settings-file-empty = Quel file di impostazioni non contiene impostazioni. Non è stato cambiato nulla.
+status-settings-file-unreadable = Impossibile leggere quel file. Non è stato cambiato nulla.
+status-settings-bad-value = Quel file di impostazioni ha un valore che l’app non può usare per «{ $setting }». Non è stato cambiato nulla.

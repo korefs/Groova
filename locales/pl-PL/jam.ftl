@@ -63,3 +63,7 @@ jam-queue-limit = Twoja kolejka jest pełna ({ $count }). Dodaj kolejny utwór, 
 jam-explicit-skipped = Pominięto utwór z oznaczeniem E dodany przez { $name }
 jam-guest-added = { $name } dodał(a) „{ $title }”
 jam-guest-queued-next = { $name } dodał(a) „{ $title }” jako następny utwór
+
+jam-guest-waiting = Utwory na gościa
+jam-guest-waiting-desc = Ile utworów każdy gość może mieć jednocześnie w oczekiwaniu.
+jam-guest-waiting-unlimited = Bez limitu

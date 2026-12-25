@@ -77,3 +77,5 @@ status-settings-from-newer-app = より新しいバージョンのアプリの�
 status-settings-file-empty = 設定ファイルに設定が含まれていません。設定は変更されていません。
 status-settings-file-unreadable = ファイルを読み込めませんでした。設定は変更されていません。
 status-settings-bad-value = 設定ファイル内の「{ $setting }」に、このアプリで使用できない値が含まれています。設定は変更されていません。
+
+status-upload-premium = アップロードした曲の再生には、このアプリでは当面 YouTube Music Premium が必要です

@@ -48,3 +48,6 @@ status-skipped-track = “{ $title }” को छोड़ दिया गय�
 status-track-failed = “{ $title }” नहीं चला सकते: { $reason }
 status-track-from-device = आपके अन्य डिवाइस से “{ $title }” उठाया। जारी रखने के लिए प्ले दबाएँ।
 status-track-disconnected = “{ $title }” खेलते समय कनेक्शन टूट गया। जारी रखने के लिए प्ले दबाएँ.
+
+status-playlist-exported = “{ $title }” निर्यात की गई
+status-export-repeated-page = YouTube Music ने इस प्लेलिस्ट का वही पेज दो बार भेजा, इसलिए यह निर्यात नहीं हुई। बाद में फिर कोशिश करें।

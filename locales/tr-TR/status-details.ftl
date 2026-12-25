@@ -52,3 +52,35 @@ discord-view-album = Albümü görüntüle
 status-kept-downloaded = İndirilmiş tut: bu çalma listesine eklenen şarkılar da indirilir
 status-not-kept-downloaded = Artık indirilmiş tutulmuyor. İndirilmiş şarkılar durur
 status-resumed-at = Kaldığınız yerden, { $time } konumundan
+
+status-added-playlists =
+    { $count ->
+        [one] Çalma listesine eklendi
+       *[other] { $count } çalma listesine eklendi
+    }
+status-removed-playlists =
+    { $count ->
+        [one] Çalma listesinden kaldırıldı
+       *[other] { $count } çalma listesinden kaldırıldı
+    }
+status-playlists-updated = Çalma listeleri güncellendi
+status-speed-dial-pinned = Tekrar dinle'ye sabitlendi
+status-speed-dial-unpinned = Tekrar dinle sabitlemesi kaldırıldı
+status-hidden-from-sidebar = Kenar çubuğundan gizlendi. Kitaplık › Çalma listeleri içindeki menüsünden yeniden gösterin.
+status-upload-premium = yüklenen şarkılar bu uygulamada şimdilik YouTube Music Premium gerektiriyor
+status-monthly-audience = { $count ->
+    [one] { $shown } aylık dinleyici
+   *[other] { $shown } aylık dinleyici
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Tutulan bir çalma listesinden çıkan 1 şarkı silindi
+   *[other] Tutulan çalma listelerinden çıkan { $count } şarkı silindi
+    }
+status-settings-exported = Ayarlar dışa aktarıldı
+status-settings-export-failed = Ayarlar dışa aktarılamadı: { $error }
+status-settings-imported = Ayarlar içe aktarıldı. Yeniden başlatılıyor…
+status-settings-not-a-settings-file = Bu, bu uygulamadan bir ayar dosyası değil veya bozulmuş. Hiçbir şey değiştirilmedi.
+status-settings-from-newer-app = Bu ayarlar uygulamanın daha yeni bir sürümünden. Önce güncelleyin. Hiçbir şey değiştirilmedi.
+status-settings-file-empty = Bu ayar dosyasında ayar yok. Hiçbir şey değiştirilmedi.
+status-settings-file-unreadable = Bu dosya okunamadı. Hiçbir şey değiştirilmedi.
+status-settings-bad-value = Bu ayar dosyasında uygulamanın “{ $setting }” için kullanamayacağı bir değer var. Hiçbir şey değiştirilmedi.

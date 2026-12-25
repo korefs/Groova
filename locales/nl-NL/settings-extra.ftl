@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Het systeem liet Groova geen sneltoetsen instellen.
 extra-unavailable-here = Hier niet beschikbaar
 extra-shortcut-app-conflict = Mogelijk in gebruik door een andere app
 extra-reset = Herstellen
+
+extra-shortcut-clear = Wissen
+extra-shortcuts-on = Systeembrede sneltoetsen gebruiken
+extra-shortcuts-focused = Alleen als dit venster vooraan staat
+extra-shortcuts-focused-desc = Als een andere app vooraan staat, krijgt die deze toetsen. Venster tonen of verbergen blijft werken.

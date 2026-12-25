@@ -85,3 +85,5 @@ player-most-replayed = 最も繰り返し再生された部分
 player-most-replayed-at = 最も繰り返し再生された部分 · { $time }
 player-search-lyrics = 歌詞を検索…
 player-reset-lyrics = 歌詞の自動取得に戻す
+
+player-likes = 高評価 · { $shown }

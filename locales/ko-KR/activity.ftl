@@ -47,3 +47,6 @@ status-skipped-track = 건너뛴 “{ $title }”: { $reason }
 status-track-failed = “{ $title }”를 재생할 수 없습니다: { $reason }
 status-track-from-device = 다른 장치에서 “{ $title }”를 선택했습니다. 계속하려면 재생을 누르세요.
 status-track-disconnected = “{ $title }”를 재생하는 동안 연결이 끊어졌습니다. 계속하려면 재생을 누르세요.
+
+status-playlist-exported = “{ $title }”를 내보냈습니다
+status-export-repeated-page = YouTube Music이 이 재생목록의 같은 페이지를 두 번 보내서 내보내지 못했습니다. 나중에 다시 시도하세요.

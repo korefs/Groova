@@ -63,3 +63,7 @@ jam-queue-limit = आपकी कतार भरी हुई है ({ $count
 jam-explicit-skipped = जोड़ा गया एक स्पष्ट गाना { $name } छोड़ दिया गया
 jam-guest-added = { $name } ने “{ $title }” जोड़ा
 jam-guest-queued-next = { $name } अगली पंक्ति में “{ $title }” है
+
+jam-guest-waiting = प्रति मेहमान गाने
+jam-guest-waiting-desc = हर मेहमान एक साथ कितने गाने प्रतीक्षा में रख सकता है।
+jam-guest-waiting-unlimited = असीमित

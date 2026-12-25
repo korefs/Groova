@@ -83,3 +83,8 @@ player-sleep-timer = Sleep-Timer
 player-sleep-off = Aus
 player-sleep-minutes = { $minutes } Min.
 player-sleep-song-end = Ende des Songs
+
+player-most-replayed = Am häufigsten wiederholt
+player-most-replayed-at = Am häufigsten wiederholt · { $time }
+player-search-lyrics = Liedtext suchen…
+player-reset-lyrics = Auf automatischen Liedtext zurücksetzen

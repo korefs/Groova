@@ -55,3 +55,13 @@ palette-actions = การดำเนินการ
 palette-title = ชุดคำสั่ง
 palette-search = ค้นหาหน้า การตั้งค่า เพลย์ลิสต์ และการดำเนินการ
 palette-search-for = ค้นหา “{ $query }”
+
+window-mac-settings = การตั้งค่า…
+window-mac-window = หน้าต่าง
+window-mac-close = ปิด
+window-startup-error-title = Groova เปิดไม่ได้
+window-startup-error-log = รายละเอียดถูกเขียนไปที่ { $path }
+widget-hide-from-sidebar = ซ่อนจากแถบด้านข้าง
+widget-show-in-sidebar = แสดงในแถบด้านข้าง
+widget-pin-speed-dial = ปักหมุดไว้ที่โปรดฟังอีกครั้ง
+widget-unpin-speed-dial = เลิกปักหมุดจากโปรดฟังอีกครั้ง

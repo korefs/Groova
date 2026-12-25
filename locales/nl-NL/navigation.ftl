@@ -69,3 +69,8 @@ nav-all-downloads = Alle downloads
 nav-offline-track-missing = Bestand niet beschikbaar
 nav-offline-downloads = Nummers op deze computer. Ze spelen af vanuit het bestand, ook offline en zonder inloggen.
 nav-no-downloads = Nog geen downloads. Download een nummer via het ⋮-menu, of een heel album of een afspeellijst via de bijbehorende pagina.
+
+link-artist-not-found = Geen artiestenprofiel gevonden voor { $artist }
+nav-new-albums-singles = Nieuwe albums en singles
+nav-showing-results-for = Resultaten voor { $query }
+nav-did-you-mean = Bedoelde je { $query }?

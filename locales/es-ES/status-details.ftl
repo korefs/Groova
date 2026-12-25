@@ -58,3 +58,33 @@ discord-view-album = Ir al álbum
 status-kept-downloaded = Se mantiene descargada: las canciones que se añadan a esta lista también se descargan
 status-not-kept-downloaded = Ya no se mantiene descargada. Las canciones ya descargadas siguen
 status-resumed-at = Retomando donde lo dejaste, en { $time }
+
+status-added-playlists = { $count ->
+    [one] Añadida a la lista
+   *[other] Añadida a { $count } listas
+    }
+status-removed-playlists = { $count ->
+    [one] Quitada de la lista
+   *[other] Quitada de { $count } listas
+    }
+status-playlists-updated = Listas actualizadas
+status-speed-dial-pinned = Fijada en Volver a escuchar
+status-speed-dial-unpinned = Quitada de Volver a escuchar
+status-hidden-from-sidebar = Oculta de la barra lateral. Vuelve a mostrarla desde su menú en Biblioteca › Listas.
+status-upload-premium = las canciones subidas necesitan YouTube Music Premium en esta app por ahora
+status-monthly-audience = { $count ->
+    [one] { $shown } oyente mensual
+   *[other] { $shown } oyentes mensuales
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Se borró 1 canción que salió de una lista mantenida
+   *[other] Se borraron { $count } canciones que salieron de listas mantenidas
+    }
+status-settings-exported = Ajustes exportados
+status-settings-export-failed = No se pudieron exportar los ajustes: { $error }
+status-settings-imported = Ajustes importados. Reiniciando…
+status-settings-not-a-settings-file = Ese no es un archivo de ajustes de esta app, o está dañado. No se cambió nada.
+status-settings-from-newer-app = Esos ajustes son de una versión más nueva de la app. Actualízala primero. No se cambió nada.
+status-settings-file-empty = Ese archivo de ajustes no tiene ningún ajuste. No se cambió nada.
+status-settings-file-unreadable = No se pudo leer ese archivo. No se cambió nada.
+status-settings-bad-value = Ese archivo de ajustes tiene un valor que la app no puede usar en «{ $setting }». No se cambió nada.

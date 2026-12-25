@@ -69,3 +69,8 @@ nav-all-downloads = 全部下载
 nav-offline-track-missing = 文件不可用
 nav-offline-downloads = 保存在此计算机上的歌曲。他们根据自己的文件进行游戏，因此可以离线工作且无需登录。
 nav-no-downloads = 尚未下载。从其菜单下载歌曲，或从其页面下载整个专辑或播放列表。
+
+link-artist-not-found = 找不到 { $artist } 的艺术家主页
+nav-new-albums-singles = 新专辑和单曲
+nav-showing-results-for = 正在显示 { $query } 的结果
+nav-did-you-mean = 你是不是要找 { $query }？

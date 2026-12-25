@@ -87,3 +87,8 @@ player-sleep-timer = مؤقت النوم
 player-sleep-off = متوقف
 player-sleep-minutes = { $minutes } د
 player-sleep-song-end = نهاية الأغنية
+
+player-most-replayed = الأكثر إعادة
+player-most-replayed-at = الأكثر إعادة · { $time }
+player-search-lyrics = البحث عن الكلمات…
+player-reset-lyrics = إعادة الكلمات التلقائية

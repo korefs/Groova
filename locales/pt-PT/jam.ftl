@@ -63,3 +63,7 @@ jam-queue-limit = A tua fila está cheia ({ $count }). Adicione outra faixa quan
 jam-explicit-skipped = Uma faixa explícita adicionada por { $name } foi pulada
 jam-guest-added = { $name } adicionou «{ $title }»
 jam-guest-queued-next = { $name } colocou «{ $title }» a seguir
+
+jam-guest-waiting = Músicas por convidado
+jam-guest-waiting-desc = Quantas músicas cada convidado pode ter à espera ao mesmo tempo.
+jam-guest-waiting-unlimited = Sem limite

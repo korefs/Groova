@@ -63,3 +63,7 @@ jam-queue-limit = Antrean Anda penuh ({ $count }). Tambahkan lagu lain setelah s
 jam-explicit-skipped = Lagu eksplisit yang ditambahkan { $name } dilewati
 jam-guest-added = { $name } menambahkan “{ $title }”
 jam-guest-queued-next = { $name } menempatkan “{ $title }” sebagai lagu berikutnya
+
+jam-guest-waiting = Lagu per tamu
+jam-guest-waiting-desc = Berapa banyak lagu yang dapat menunggu sekaligus untuk setiap tamu.
+jam-guest-waiting-unlimited = Tanpa batas

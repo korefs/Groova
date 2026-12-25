@@ -83,3 +83,8 @@ player-sleep-timer = Slaaptimer
 player-sleep-off = Uit
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Einde van het nummer
+
+player-most-replayed = Meest herhaald
+player-most-replayed-at = Meest herhaald · { $time }
+player-search-lyrics = Songtekst zoeken…
+player-reset-lyrics = Terug naar automatische songtekst

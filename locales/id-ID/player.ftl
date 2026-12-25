@@ -80,3 +80,8 @@ player-sleep-timer = Pengatur waktu tidur
 player-sleep-off = Mati
 player-sleep-minutes = { $minutes } mnt
 player-sleep-song-end = Akhir lagu
+
+player-most-replayed = Paling sering diputar ulang
+player-most-replayed-at = Paling sering diputar ulang · { $time }
+player-search-lyrics = Cari lirik…
+player-reset-lyrics = Kembalikan ke lirik otomatis

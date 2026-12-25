@@ -69,3 +69,8 @@ nav-all-downloads = Tüm indirilenler
 nav-offline-track-missing = Dosya kullanılamıyor
 nav-offline-downloads = Bu bilgisayarda kayıtlı şarkılar. Dosyalarından oynuyorlar, böylece çevrimdışı ve oturum açmadan çalışıyorlar.
 nav-no-downloads = Henüz indirme yok. ⋮ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.
+
+link-artist-not-found = { $artist } için sanatçı profili bulunamadı
+nav-new-albums-singles = Yeni albümler ve single'lar
+nav-showing-results-for = { $query } için sonuçlar gösteriliyor
+nav-did-you-mean = Bunu mu demek istediniz: { $query }?
