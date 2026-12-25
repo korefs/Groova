@@ -667,6 +667,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// Session-only override; None follows Song info.
+    charts_country: Option<String>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     similar: Option<Vec<Track>>,
@@ -1494,6 +1496,7 @@ impl App {
             home_loading: home_first,
             home_stale: true,
             explore: None,
+            charts_country: None,
             mood: None,
             similar: None,
             search: None,
@@ -2100,9 +2103,17 @@ impl App {
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
-            // Explore's own list: asked for only when opened without it (a restart, a link).
-            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore | Page::NewReleases if self.page == Page::Explore || self.explore.is_none() => {
+                // Changing the charts or retrying them leaves releases and moods in place.
+                if let (Some(e), Some(code)) = (&self.explore, &self.charts_country)
+                    && e.asked != self.charts_country
+                {
+                    Some(Req::Charts { country: code.clone(), load: page_load })
+                } else {
+                    let release_artists = self.explore.as_ref().map(|e| e.release_artists.clone()).unwrap_or_default();
+                    Some(Req::Explore { preferred_artists: self.preferred_artist_ids(), country: self.charts_country.clone(), release_artists, load: page_load })
+                }
+            }
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
@@ -2136,7 +2147,8 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore | Page::NewReleases => self.explore.is_some(),
+            Page::Explore => self.explore.as_ref().is_some_and(|e| e.asked == self.charts_country),
+            Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
@@ -3340,6 +3352,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        crate::dlna::shutdown();
         self.settle_now();
         self.poll_snapshots(true);
         offline_playlists::flush();
