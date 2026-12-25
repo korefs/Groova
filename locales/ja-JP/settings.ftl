@@ -242,7 +242,7 @@ settings-earlier = 早く
 
 settings-netease-source-desc = タイトル、アーティスト、長さから NetEase Cloud Music で曲を検索します。中国語の曲に強く、中国語訳やローマ字表記があることも多いです。
 settings-lyrics-sources = 歌詞の配信元
-settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに選ぶには、歌詞の下のツールバーを使います。
+settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに選ぶには、再生中の画面の ⋯ メニューを使います。
 settings-lower = 下へ
 settings-higher = 上へ
 
@@ -283,7 +283,7 @@ settings-flat-background-colour = 背景色
 settings-frosted-glass = すりガラス効果
 settings-frosted-glass-desc = 対応テーマでは、メニューやフローティング バーの背後をぼかします。オフにすると少し不透明になります。
 settings-classic-title-bar = クラシックなタイトルバー
-settings-classic-title-bar-desc = 2.0.2より前のウィンドウボタンです。右上に四角く並び、切り欠きの中には入りません。再生中のボタンとアカウントボタンもその横に戻ります。
+settings-classic-title-bar-desc = ウィンドウボタンは右上に四角く並び、切り欠きの中には入りません。再生中のボタンとアカウントボタンもその横に並びます。
 settings-pulse-with-the-music = 音楽に合わせて脈動
 settings-pulse-with-the-music-desc = 背景が動くテーマでは、音楽のビートに合わせて背景が広がります。
 settings-visualizer = ビジュアライザー
