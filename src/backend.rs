@@ -2152,26 +2152,19 @@ impl Backend {
                     Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
-                    let fetched = async {
-                        let Some(url) = url else { return Ok(None) };
+                    let art = async {
+                        // Don't wait for a network timeout. A corrupt tag should still allow web art.
+                        let id = key.clone();
+                        let saved = tokio::task::spawn_blocking(move || {
+                            crate::downloads::cover(&id).and_then(|bytes| crate::art::process(&bytes).ok())
+                        }).await?;
+                        let Some(url) = url.filter(|_| saved.is_none()) else { return Ok(saved) };
                         // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                         let url = model::sized(&url, 2 * crate::art::SIZE);
                         let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
                         anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??))
-                    };
-                    let art = match fetched.await {
-                        Ok(art) => Ok(art),
-                        // Offline, or what came wasn't an image: a downloaded song still has
-                        // its cover, in its file.
-                        Err(e) => {
-                            let id = key.clone();
-                            async {
-                                let saved = tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await?.ok_or(e)?;
-                                anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&saved)).await??))
-                            }
-                            .await
-                        }
-                    };
+                    }
+                    .await;
                     // Failed, it's answered all the same: without an answer the colours
                     // would stay the song before's.
                     let art = art.unwrap_or_else(|e| {
