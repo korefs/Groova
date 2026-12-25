@@ -270,6 +270,13 @@ impl Req {
         }
     }
 
+    /// Whether it only loads a page or list to show, rather than doing something the
+    /// listener asked for. Some are asked for without a visit: Home and the library at
+    /// launch, the playlists kept downloaded.
+    fn browses(&self) -> bool {
+        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore { .. } | Req::Charts { .. } | Req::Mood(_) | Req::Similar { .. } | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::ArtistReleases { .. } | Req::Playlist { .. } | Req::Library | Req::History | Req::Uploads)
+    }
+
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
         matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
@@ -762,8 +769,11 @@ pub enum Resp {
     SpeedDialChanged { pinned: bool },
     Error(String),
     /// A request failed because YouTube Music can't be reached at all (no connection):
-    /// one plain message for all of them, not each one's error (#353).
-    Offline,
+    /// one plain message for all of them, not each one's error (#353). `browsing`: it only
+    /// loaded something to show (`Req::browses`).
+    Offline { browsing: bool },
+    /// End this list and report its failure together: play may be waiting on this load.
+    CollectionOffline { id: String, load: u64 },
     /// A page's load (`Backend::request_load`) answered `Error` or `Offline`: that answer,
     /// with the load it was for, so a late one ends only its own page's wait.
     LoadFailed { load: u64, failed: Box<Resp> },
@@ -1776,13 +1786,16 @@ impl Backend {
                 Err(_) => None,
             };
             // An album or playlist load that failed ends too, so its page stops waiting.
-            if let Some((id, load)) = collection
-                && !matches!(resp, Some(Resp::Collection { .. } | Resp::CollectionMore { .. }))
-            {
-                let _ = this.tx.send(Resp::ended(id, load));
-            }
+            let resp = match (collection, resp) {
+                (Some((id, load)), Some(Resp::Offline { .. })) => Some(Resp::CollectionOffline { id, load }),
+                (Some((id, load)), other) if !matches!(other, Some(Resp::Collection { .. } | Resp::CollectionMore { .. })) => {
+                    let _ = this.tx.send(Resp::ended(id, load));
+                    other
+                }
+                (_, resp) => resp,
+            };
             let resp = match (load, resp) {
-                (Some(load), Some(failed @ (Resp::Error(_) | Resp::Offline))) => Some(Resp::LoadFailed { load, failed: Box::new(failed) }),
+                (Some(load), Some(failed @ (Resp::Error(_) | Resp::Offline { .. }))) => Some(Resp::LoadFailed { load, failed: Box::new(failed) }),
                 (_, resp) => resp,
             };
             // Asked as another sign-in or channel than the one now used: it isn't this one's.
@@ -1923,7 +1936,7 @@ impl Backend {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
-        let (what, quiet) = (req.name(), req.quiet());
+        let (what, quiet, browsing) = (req.name(), req.quiet(), req.browses());
         let res: anyhow::Result<Option<Resp>> = async {
             Ok(Some(match req {
                 Req::Home(params, videos) => Resp::Home(ytm::home(api, params.as_deref(), me, videos).await?),
@@ -2614,7 +2627,7 @@ impl Backend {
         res.unwrap_or_else(|e| {
             log::warn!("{what} failed: {e:#}");
             match unreachable(&e) {
-                true => (!quiet).then_some(Resp::Offline),
+                true => (!quiet).then_some(Resp::Offline { browsing }),
                 false => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = e.to_string()))),
             }
         })
@@ -4827,6 +4840,23 @@ mod lyrics_edit_tests {
         // An older edit arriving late changes nothing.
         assert!(!newest_edit(&mut edits, "v", 1));
         assert_eq!(lyrics_edit_now(&edits, "v"), started);
+    }
+}
+
+#[cfg(test)]
+mod browses_tests {
+    use super::Req;
+
+    #[test]
+    fn only_loading_something_to_show_is_browsing() {
+        assert!(Req::Home(None, false).browses());
+        assert!(Req::Library.browses());
+        // A playlist kept downloaded, at launch.
+        assert!(Req::Playlist { id: "PL1".into(), load: 1, stream: true, background: true }.browses());
+        assert!(Req::Charts { country: "JP".into(), load: 2 }.browses());
+        assert!(!Req::Radio { seed: "s".into(), song_of: None, smart: false, mix: None, ask: 1 }.browses());
+        assert!(!Req::Like { video_id: "a".into(), like: true }.browses());
+        assert!(!Req::DeletePlaylist("PL1".into()).browses());
     }
 }
 
