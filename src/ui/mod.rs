@@ -2978,7 +2978,10 @@ impl eframe::App for App {
         }
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("song-downloads"), Arc::clone(&self.song_downloads)));
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks));
+            d.insert_temp(egui::Id::unique("hide-explicit"), self.hide_explicit);
+        });
         // The snapshots are consumed by page widgets. Keep their allocations while the
         // page is covered, then publish the latest state as soon as it is drawn again.
         if !self.fullscreen && np < 1.0 {
