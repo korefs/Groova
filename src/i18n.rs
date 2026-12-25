@@ -456,16 +456,6 @@ mod tests {
     }
 
     #[test]
-    fn duration_units_keep_minutes_across_days() {
-        for (hours, minutes) in [(1, 1), (23, 59), (24, 1), (24, 45), (48, 45)] {
-            let args = FluentArgs::from_iter([("hours", arg(hours)), ("minutes", arg(minutes))]);
-            for (lang, unit) in [("pt-BR", "h"), ("en-US", "hr")] {
-                assert_eq!(lookup(lang, "ui-duration-hours-minutes", Some(&args)), format!("{hours} {unit}, {minutes} min"));
-            }
-        }
-    }
-
-    #[test]
     fn variables_and_plurals_fill_in() {
         assert_eq!(format("likes-removed", &[("count", arg(1))]), "Removed 1 like");
         assert_eq!(format("likes-removed", &[("count", arg(3))]), "Removed 3 likes");

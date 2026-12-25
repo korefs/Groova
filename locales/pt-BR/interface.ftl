@@ -1,11 +1,6 @@
 ### Shared labels, player controls and list actions.
 
 ui-try-again = Tentar novamente
-ui-duration-seconds = { $seconds } s
-ui-duration-minutes = { $minutes } min
-ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
-ui-duration-hours = { $hours } h
-ui-duration-hours-minutes = { $hours } h, { $minutes } min
 ui-new-playlist = Nova playlist
 ui-play = Reproduzir
 ui-pause = Pausar
