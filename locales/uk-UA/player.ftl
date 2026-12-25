@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписати в екран
 player-fill-video = Заповнити екран
 player-comments = Коментарі
+player-likes = Вподобання · { $shown }
 player-related = Схожі
 player-loading-related = Завантаження схожих…
 player-no-related = Немає схожих для цього треку

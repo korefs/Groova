@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = In Bildschirm einpassen
 player-fill-video = Bildschirm ausfüllen
 player-comments = Kommentare
+player-likes = Likes · { $shown }
 player-related = Ähnliche Titel
 player-loading-related = Ähnliche Titel werden geladen…
 player-no-related = Keine ähnlichen Titel für diesen Titel

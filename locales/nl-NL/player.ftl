@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Aan scherm aanpassen
 player-fill-video = Scherm vullen
 player-comments = Reacties
+player-likes = Likes · { $shown }
 player-related = Gerelateerd
 player-loading-related = Gerelateerd laden…
 player-no-related = Niets gerelateerd voor dit nummer

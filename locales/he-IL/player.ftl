@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = התאמה למסך
 player-fill-video = מילוי המסך
 player-comments = תגובות
+player-likes = לייקים · { $shown }
 player-related = קשור
 player-loading-related = טוען תוכן קשור…
 player-no-related = אין תוכן קשור לשיר הזה

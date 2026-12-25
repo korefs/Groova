@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Potrivește la ecran
 player-fill-video = Umple ecranul
 player-comments = Comentarii
+player-likes = Aprecieri · { $shown }
 player-related = Similare
 player-loading-related = Se încarcă muzica similară…
 player-no-related = Nu există muzică similară pentru această piesă
