@@ -786,7 +786,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     let mut sign_in = None;
                     nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut sign_in);
                     if sign_in.is_some() {
-                        app.start_sign_in(ui.ctx());
+                        app.dialog = Some(super::Dialog::SignIn);
                     }
                 } else {
                     ui.multiply_opacity(2.0 * t - 1.0);

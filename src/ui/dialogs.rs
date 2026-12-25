@@ -280,6 +280,7 @@ impl App {
             Dialog::Description { title, .. } => title.as_str(),
             Dialog::ManualLyrics(_) => crate::tr!("dialog-lyrics-title"),
             Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
+            Dialog::SignIn => crate::tr!("nav-sign-in"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -305,15 +306,22 @@ impl App {
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ConfirmJamList(_) => 10,
                 Dialog::TransferJam(_) => 11,
+                Dialog::SignIn => 12,
                 Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
         widgets::modal_extras(ctx, modal_id);
+        let width: f32 = if matches!(&dialog, Dialog::SignIn) { 500.0 } else { 440.0 };
+        let sign_in_loading = matches!(&dialog, Dialog::SignIn) && self.reusing_session.load(std::sync::atomic::Ordering::Relaxed);
         let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            ui.set_width(width.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                if sign_in_loading {
+                    self.sign_in_loading(ui);
+                    return;
+                }
                 ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(18.0);
                 match &mut dialog {
@@ -464,6 +472,7 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::SignIn => self.sign_in_dialog(ui),
                     Dialog::ManualLyrics(_) | Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
@@ -473,6 +482,56 @@ impl App {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
+        }
+    }
+
+    /// The sidebar's Sign in button: choose between Google's sign-in window and the
+    /// session already signed in in the browser. Stays open while either runs, showing
+    /// a loader, and closes when the sign-in succeeds.
+    /// The browser-session sign-in while it runs: a centered loader and the current step,
+    /// with the sign-in choices out of the way.
+    fn sign_in_loading(&self, ui: &mut Ui) {
+        let text = self.reuse_progress.clone().unwrap_or_else(|| crate::tr!("settings-reuse-session-busy").to_owned());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 190.0), egui::Sense::hover());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)));
+        child.spacing_mut().interact_size.y = 42.0;
+        child.add_space(52.0);
+        widgets::loader(&mut child);
+        child.add_space(18.0);
+        child.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+    }
+
+    fn sign_in_dialog(&mut self, ui: &mut Ui) {
+        let signing_in = self.signing_in.load(std::sync::atomic::Ordering::Relaxed);
+        let reusing = self.reusing_session.load(std::sync::atomic::Ordering::Relaxed);
+        let google_busy = signing_in && !reusing;
+        let reuse_busy = signing_in && reusing;
+        let google = sign_in_option(
+            ui,
+            crate::tr!("settings-not-signed-in"),
+            crate::tr!("settings-not-signed-in-desc"),
+            crate::tr!("settings-sign-in-with-google"),
+            Some(theme::icon::CIRCLE_USER),
+            google_busy,
+            !signing_in,
+        );
+        ui.add_space(8.0);
+        pages::divider(ui);
+        ui.add_space(8.0);
+        let reuse = sign_in_option(
+            ui,
+            crate::tr!("settings-reuse-session"),
+            crate::tr!("settings-reuse-session-desc"),
+            crate::tr!("settings-reuse-session-button"),
+            None,
+            reuse_busy,
+            !signing_in,
+        );
+        if google {
+            self.start_sign_in(ui.ctx());
+        }
+        if reuse {
+            self.start_reuse_session(ui.ctx());
         }
     }
 
@@ -997,6 +1056,35 @@ fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     });
     ui.add_space(22.0);
     done_button(ui)
+}
+
+/// One of the sign-in choices in the Sign in dialog: text on the left, its button or
+/// loader on the right. `busy` shows this choice's loader; `idle` draws its button.
+fn sign_in_option(ui: &mut Ui, title: &str, desc: &str, label: &str, glyph: Option<char>, busy: bool, idle: bool) -> bool {
+    let w = ui.available_width();
+    let control_w = widgets::pill_width(ui, label, glyph);
+    let text_w = (w - control_w - 20.0).max(200.0);
+    let base = widgets::ui_base();
+    let title_g = widgets::galley_wrapped_based(ui, title, theme::semibold(14.5), theme::text(), text_w, 2, base);
+    let title_h = title_g.size().y;
+    let desc_g = widgets::galley_wrapped_based(ui, desc, theme::regular(12.5), theme::text_dim(), text_w, 4, base);
+    let text_h = title_h + 3.0 + desc_g.size().y;
+    let h = (text_h + 26.0).max(58.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let top = rect.center().y - text_h / 2.0;
+    let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
+    ui.painter().galley(egui::pos2(x(&title_g), top), title_g, theme::text());
+    ui.painter().galley(egui::pos2(x(&desc_g), top + title_h + 3.0), desc_g, theme::text_dim());
+    let ctl = egui::Rect::from_min_max(egui::pos2(rect.left() + w - control_w, rect.top()), rect.max);
+    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    if busy {
+        widgets::loader(&mut cui);
+        false
+    } else if idle {
+        widgets::pill(&mut cui, label, glyph, true).clicked()
+    } else {
+        false
+    }
 }
 
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.
