@@ -1,71 +1,141 @@
 <p align="center">
-  <img src="assets/icon/groova.svg" width="120" height="120" alt="Groova — a black cat wearing pink headphones">
+  <img src="assets/icon/groova.svg" width="88" height="88" alt="Groova’s black cat wearing pink headphones">
 </p>
 
 <h1 align="center">Groova</h1>
 
 <p align="center">
-  A desktop player for YouTube Music. Listen together, share a queue, and take turns picking the next song.
+  <strong>A native YouTube Music player for your desktop.</strong><br>
+  Share a queue with friends, follow the lyrics, and bring your Spotify playlists along.
 </p>
 
 <p align="center">
-  <a href="https://groova.cc/" target="_blank">Download Groova</a> ·
-  <a href="https://groova.cc/#video" target="_blank">Watch the demo</a> ·
+  <strong><a href="https://groova.cc/">Download for Windows or macOS</a></strong> ·
+  <a href="https://groova.cc/#video">Watch the 32-second demo</a> ·
   <a href="https://github.com/korefs/Groova/releases">Releases</a> ·
-  <a href="server/README.md">Host a relay</a>
+  <a href="#build-from-source">Build from source</a>
 </p>
 
+![Groova showing the Falling In Reverse artist page, synced lyrics for God Is A Weapon, and the mini player](docs/readme/current/hero.png)
+
+## Listen together
+
+Open **Listen together**, start a room, and send a friend the invitation link or six-character code. Friends can enter the code manually or choose **Open in Groova** on the invitation page to fill it in. Only **Join** connects them. Everyone listens in sync through their own YouTube Music account.
+
 <p align="center">
-  <a href="https://groova.cc/#video" target="_blank">
+  <a href="https://groova.cc/#video">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/groova-still.webp">
-      <img src="docs/readme/groova.webp" width="900" alt="Watch the 32-second Groova intro: start a room, listen in sync, and share a queue">
+      <img src="docs/readme/groova.webp" width="500" alt="Watch the 32-second demo of starting a room and sharing a queue">
     </picture>
   </a>
 </p>
 
-## Listen together
+### Everyone gets a turn
 
-1. Open **Listen together**, start a room, and share the invitation link or six-character code.
-2. Friends open the invitation, choose **Open in Groova**, then click **Join**. Each listener streams from YouTube Music with their own account.
-3. Guests can control playback, edit the shared queue, and add unlimited songs by default. You can change these permissions, set a per-guest limit, or hand the room to another listener without sharing your private queue.
+Ana queues three songs before Ben and Jo add one each. Switch to **By listener** and both friends get a turn before Ana’s second pick.
 
-The room queue is temporary. Replacing it with an album or playlist never changes a saved playlist. After 15 minutes without guests, the room closes and local playback continues.
+| Queue order | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| As added | Ana ① | Ana ② | Ana ③ | Ben ① | Jo ① |
+| By listener | Ana ① | Ben ① | Jo ① | Ana ② | Ana ③ |
 
-Groova tries a direct WebRTC connection between the host and each guest. **Peers may see each other’s IP addresses.** A relay handles invitations, membership, and recovery. It also carries playback updates when a proxy is active or direct connections fail. Neither WebRTC nor the relay carries audio.
+**Live version or studio cut?** Put on headphones and hold **Listen privately** for 1.5 seconds to preview up to 15 seconds of a track. The room keeps playing. Let go and you’re back at the same point as everyone else. This [experimental feature](docs/private-jam-preview.md) requires local audio output.
 
-**Trouble joining?** Open the extracted app once so your browser can find it. You can also enter the code in **Listen together**. Invitations fill in the code without changing your server. Everyone needs to select the same server under **Settings → Advanced → Network**. The default is `jam.groova.cc`.
+<details>
+<summary>Guest permissions, host changes, and help joining</summary>
+
+By default, guests can control playback, edit the queue, and add unlimited songs. For requests only, turn off editing and playback control, leave song requests on, and set a limit per guest. Queue editors can share entire lists and bypass that limit.
+
+Room edits leave saved playlists intact. You can hand the shared queue to a new host without sharing the rest of your queue. After 15 minutes without guests, the room closes and local playback continues.
+
+If the link won’t open, launch the extracted app once or type the code in **Listen together**. Invitations use the host’s relay for that room without changing your saved preference. For manual codes, match the host’s server under **Settings → Advanced → Network**. The default is `jam.groova.cc`.
+
+</details>
+
+## More ways to listen
+
+| Feature | What you can do |
+| --- | --- |
+| **Song recognition** | Hear something in another app? Use **Recognize song** to find it on YouTube Music. This experimental feature sends Shazam an audio fingerprint. The recording stays on your computer. |
+| **Spotify sync** | Paste a public playlist link or sign in for private playlists and Liked Songs. Review uncertain matches and choose whether to sync future playlist additions to YouTube Music. |
+| **Synced lyrics** | Loop a section and slow it down without changing pitch. Follow individual words or syllables when timing is available, with a translation or romanization alongside the original. |
+| **Audio controls** | Play live sets without gaps, crossfade with **Bass swap**, or tune the 10-band equalizer. Your EQ settings stay local during a jam. |
+| **Downloads** | Download albums and playlists with cover art. Turn on **Keep downloaded** to pick up new additions while signed in. |
+| **Speakers and TVs** | Choose a compatible AirPlay or Chromecast speaker. On supported DLNA TVs, send audio alone or show the cover and synced lyrics without sharing your desktop. |
+
+DLNA support landed in source after [0.12.0](CHANGELOG.md). Check the [release notes](https://github.com/korefs/Groova/releases) for availability in your build.
+
+## Make it yours
+
+The Groova theme pairs lime green controls with colors from the album cover. Let the background pulse with the beat, or pin just the lyrics above your other windows.
+
+![The Groova theme on the Listen together screen, 10-band equalizer, standard mini player, and pill mini player](docs/readme/current/player-styles.png)
+
+The mini player can open automatically when you switch apps. The experimental **Pill mini player** reveals its controls on hover and requires OpenGL.
+
+## Privacy and connections
+
+Groova runs natively in **Rust** with **egui**. It requires no separate Groova account and sends no app analytics, telemetry, or crash reports.
+
+Each listener streams directly from YouTube Music. **Room connections never carry audio or YouTube credentials.** Direct peers may see each other’s IP addresses.
+
+<details>
+<summary>How rooms stay in sync</summary>
+
+The [host](src/ui/jam.rs) checks permissions, orders requests, and publishes playback state. The [relay](server/README.md) handles invitations, membership, and recovery. It receives room activity and shared track details, including any songs you choose to share from a private playlist.
+
+Groova [tries WebRTC automatically](src/jam.rs) between the host and each guest. When a proxy is active or a direct connection fails, the relay carries playback updates over WebSocket.
+
+[Host your own relay](server/README.md#self-hosted-relay-coolify) · [Test a room locally](server/README.md#develop-and-test)
+
+</details>
+
+[See which services each feature contacts](PRIVACY.md) · [Report a security issue](SECURITY.md)
 
 ## Install
 
-[Download the portable ZIP](https://groova.cc/) for Windows x64, macOS Apple Silicon, or macOS Intel. Extract it into a writable folder and open `Groova.exe` or `Groova.app`.
+[Download the portable ZIP](https://groova.cc/) for **Windows x64**, **macOS Apple Silicon**, or **macOS Intel**. Extract it to a writable folder and open `Groova.exe` or `Groova.app`. For Linux, [build from source](#build-from-source).
 
-Starting with 0.2.0, Groova checks for updates on startup and every six hours. It downloads the matching ZIP from [Groova releases](https://github.com/korefs/Groova/releases), verifies its SHA-256, and installs it when you quit. You can also choose **Restart to update** or change **Automatic updates** in Settings. Closing a window to the tray doesn't quit the app.
+Compare the ZIP’s SHA-256 with `SHA256SUMS.txt` on the [matching release](https://github.com/korefs/Groova/releases). Windows ZIP builds lack an Authenticode signature. macOS builds aren’t notarized. Apple Silicon builds use an ad hoc signature.
 
-Under **Settings → About → Updates → Update channel**, Stable receives releases promoted for everyone; Nightly also receives experimental prereleases. Switching back to Stable won't downgrade your installed version: it will receive the next newer stable release.
+<details>
+<summary>Automatic updates, Stable and Nightly, and upgrading from 0.1.0</summary>
 
-**Upgrading from 0.1.0?** That build cannot update itself. Quit it and replace `Groova.exe` or `Groova.app` once with the new one. Keep `portable.txt` and the `data` folder in place.
+Starting with 0.2.0, portable builds check for updates on startup and every six hours by default. Groova downloads the matching ZIP, verifies its SHA-256, and installs it when you quit. Closing to the tray keeps Groova running. Choose **Restart to update** to install immediately.
 
-These builds have no Windows Authenticode signature or Apple Developer ID notarization. Apple Silicon uses an ad hoc signature. Compare your ZIP’s SHA-256 with `SHA256SUMS.txt` on the release page.
+Under **Settings → About → Updates**, you can disable **Automatic updates** or choose an **Update channel**. **Nightly** includes experimental prereleases. Switching back to **Stable** keeps your installed version until a newer stable release is available.
+
+On 0.1.0, quit Groova and replace `Groova.exe` or `Groova.app` manually once. Keep `portable.txt` and the `data` folder in place.
+
+</details>
 
 ## Build from source
 
-Install [Rust](https://rustup.rs/) and the native build tools for your platform (MSVC C++ Build Tools on Windows or Xcode Command Line Tools on macOS).
+<details>
+<summary>Prerequisites and commands for Windows, macOS, and Linux</summary>
+
+Install [Rust](https://rustup.rs/) and your platform’s build tools. Use MSVC C++ Build Tools on Windows, Xcode Command Line Tools on macOS, or the [Linux dependencies in CI](.github/workflows/tests.yml).
 
 ```sh
 git clone https://github.com/korefs/Groova.git
 cd Groova
 cargo build --locked --release
+cargo run --locked --release
 ```
 
-Run `cargo run --locked --release` to start the player. For Linux dependencies, see the [test workflow](.github/workflows/tests.yml). To package a portable build, follow the [Windows and macOS build steps](.github/workflows/party.yml). Last.fm requires your own `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time.
+Last.fm requires your own `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time. See [Contributing](CONTRIBUTING.md) for key handling and the [packaging workflow](.github/workflows/party.yml) for portable builds.
 
-See [Contributing](CONTRIBUTING.md) for checks and release instructions, or [the relay guide](server/README.md#develop-and-test) to test a room locally.
+</details>
+
+## Contribute
+
+[Report a bug or suggest a feature](https://github.com/korefs/Groova/issues/new/choose) · [Help translate Groova](TRANSLATING.md) · [Read the contribution guide](CONTRIBUTING.md)
 
 ## License
 
-Groova is distributed under the [GNU General Public License, version 3](LICENSE), without warranty. It is an independent client, not affiliated with YouTube or Google.
+Groova is an independent client with no affiliation with YouTube or Google. It’s distributed under the [GNU General Public License, version 3](LICENSE), without warranty.
 
 ## Credits
 
-Groova is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs). Thanks to its authors and contributors for the native player and the original Jam feature.
+Groova builds on [ytm-rs](https://github.com/grapedjuice/ytm-rs). Thanks to its authors and contributors for the native player and the original Jam feature.

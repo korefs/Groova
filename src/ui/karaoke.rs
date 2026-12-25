@@ -1040,7 +1040,8 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
     let rtl = crate::bidi::rtl_base(&l.text);
     let own = if cfg.centered { Align::Center } else { Align::Left };
     let align = match (cfg.agent_align, agent) {
-        (AgentAlign::Stock, Some("v2" | "v3")) => Align::Right,
+        // The pill shows one row at a time: a soloist switch shouldn't move the reading edge.
+        (AgentAlign::Stock, Some("v2" | "v3")) if !cfg.active_row => Align::Right,
         (AgentAlign::Stock, Some("v1000")) => Align::Center,
         (AgentAlign::OnlyV1Left, Some("v1") | None) => Align::Left,
         (AgentAlign::OnlyV1Left, Some(_)) => Align::Right,
@@ -4428,6 +4429,39 @@ mod tests {
         for gap in [0.7, 2.0, 2.0, 5.0, 0.3, 2.0] {
             now += gap;
             assert!(!frame(now, t, false), "a frame {gap} s after the last one started animating again");
+        }
+    }
+
+    #[test]
+    fn pill_singers_share_the_reading_edge_but_not_the_chorus() {
+        let ctx = shot_ctx();
+        let style = &crate::preset::get("lucid").lyrics;
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(245.0, 54.0));
+        for pill in [true, false] {
+            let own = if pill {
+                Own { size: Some(13.0), anchor: Some(0.5), padding: Some(0.0), follow: true, active_row: true, ..Own::default() }
+            } else {
+                Own::default()
+            };
+            for (text, roman, rtl) in [("Hello", None, false), ("سلام", None, true), ("سلام", Some(Roman::Text("Salam")), false)] {
+                for agent in [None, Some("v1"), Some("v2"), Some("v3"), Some("v1000")] {
+                    let line = Line { start: 1000, dur: 3000, text: text.into(), agent: agent.map(str::to_owned), ..Default::default() };
+                    let lyrics = Lyrics { lines: vec![line], sync: Sync::Line, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+                    let mut view = View::default();
+                    ctx.run_ui(Default::default(), |ui| {
+                        let f = Frame { lyrics: &lyrics, key: 1, roman: vec![roman], trans: vec![], roman_only: true, t: 1.5, playing: true, now: 100.0, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                        view.show(ui, f);
+                    }).textures_delta.clear();
+                    let expected = if agent == Some("v1000") {
+                        Align::Center
+                    } else if rtl ^ (!pill && matches!(agent, Some("v2" | "v3"))) {
+                        Align::Right
+                    } else {
+                        Align::Left
+                    };
+                    assert!(view.layout.as_ref().unwrap().blocks[0].align == expected, "pill={pill} rtl={rtl} agent={agent:?}");
+                }
+            }
         }
     }
 
