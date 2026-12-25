@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Dopasuj do ekranu
 player-fill-video = Wypełnij ekran
 player-comments = Komentarze
+player-likes = Polubienia · { $shown }
 player-related = Powiązane
 player-loading-related = Wczytywanie powiązanych…
 player-no-related = Brak powiązanych dla tego utworu
