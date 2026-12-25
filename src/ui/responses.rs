@@ -1042,7 +1042,7 @@ impl App {
             }
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
-                Resp::Offline => self.on_offline(Some(load)),
+                Resp::Offline { browsing } => self.on_offline(Some(load), browsing),
                 Resp::Error(e) => self.on_error(e, Some(load), false),
                 other => self.on_resp(other, now),
             },
@@ -1054,7 +1054,13 @@ impl App {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
-            Resp::Offline => self.on_offline(None),
+            Resp::Offline { browsing } => self.on_offline(None, browsing),
+            Resp::CollectionOffline { id, load } => {
+                // Only a failure that actually ended the pending play was a listener action.
+                let playing = matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == &id);
+                self.collection_more(id, load, Vec::new(), Vec::new(), false, true);
+                self.on_offline(None, !(playing && self.play_pending.is_none()));
+            }
         }
     }
 
@@ -1068,9 +1074,13 @@ impl App {
         self.uploads = Some(t);
     }
 
-    fn on_offline(&mut self, load: Option<u64>) {
-        // On Downloads already, it doesn't point there.
-        let here = self.page == super::Page::Library(super::LibTab::Downloads);
+    fn on_offline(&mut self, load: Option<u64>, browsing: bool) {
+        let here = self.page == Page::Library(LibTab::Downloads);
+        if quiet_on_downloads(here, browsing) {
+            // End the background waits, not a local disk read or an unrelated dialog.
+            self.end_waits(load, true, false);
+            return;
+        }
         self.on_error(super::offline_text(here).to_owned(), load, true);
     }
 
@@ -1488,7 +1498,13 @@ impl App {
                 self.dialog = None;
             }
         }
+        self.end_waits(load, offline, true);
+        self.toast(e);
+    }
+
+    fn end_waits(&mut self, load: Option<u64>, offline: bool, affects_page: bool) {
         let (page, home) = ends_waits(load, self.page_load, self.home_load, self.page == Page::Home);
+        let page = page && affects_page;
         // A page still waiting for its first data shows a retry instead of loading forever.
         if page && self.page_waiting() {
             self.load_failed = true;
@@ -1504,8 +1520,11 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        self.toast(e);
     }
+}
+
+fn quiet_on_downloads(on_downloads: bool, browsing: bool) -> bool {
+    on_downloads && browsing
 }
 
 // The same country can be picked again before its first request finishes.
@@ -1525,7 +1544,17 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
 
 #[cfg(test)]
 mod ends_waits_tests {
-    use super::{current_charts, ends_waits};
+    use super::{current_charts, ends_waits, quiet_on_downloads};
+
+    #[test]
+    fn only_background_browsing_is_quiet_on_downloads() {
+        assert!(quiet_on_downloads(true, true));
+        assert!(!quiet_on_downloads(true, false));
+        assert!(!quiet_on_downloads(false, true));
+        assert!(!quiet_on_downloads(false, false));
+        // A late Home failure still ends Home's wait, not a later page's.
+        assert_eq!(ends_waits(Some(1), 2, 1, false), (false, true));
+    }
 
     #[test]
     fn chart_switch_rejects_late_results_and_only_fails_the_current_wait() {
