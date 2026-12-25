@@ -200,9 +200,15 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str,
     Ok(bin)
 }
 
+/// The app's yt-dlp binary, fetched or refreshed as `ensure` does, for reading browser
+/// cookies (`browser_cookies`).
+pub(crate) async fn ensure_bin(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathBuf> {
+    ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await
+}
+
 /// A system or portable yt-dlp config can reject the command before it reads
 /// Groova's cookies, or change where it writes the result.
-fn command(bin: &Path) -> Command {
+pub(crate) fn command(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
     cmd.arg("--ignore-config").stdin(std::process::Stdio::null());
     #[cfg(windows)]
@@ -334,7 +340,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
 
 // Cookie contents must be private from creation, even with a permissive umask.
 // Exclusive creation also rejects an existing file or symlink without touching it.
-fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
