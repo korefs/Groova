@@ -29,7 +29,8 @@
       - any-glob-to-any-file:
           - "src/{airplay,audio,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
-          - "src/{awake,chromecast,destination,heatmap,hook,jsc,m4a,node,opus,quality,sponsorblock,stream,video,webmusic,ytdlp}.rs"
+          - "src/{awake,chromecast,destination,dlna,heatmap,hook,jsc,m4a,node,opus,pull,quality,sponsorblock,stream,tv,video,webmusic,ytdlp}.rs"
+          - "src/tv/{picture,transport}.rs"
           - src/testdata/opus.webm
           - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,volume_wheel}.rs"
           - assets/ejs/**
@@ -60,7 +61,7 @@
 "area: integrations":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - "src/{browser_cookies,deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
           - src/jam/**
           - src/ui/jam/**
           - src/scrobble_*.rs
