@@ -652,6 +652,7 @@ fn scan_file(path: &Path, site: &mut bool, auth: &mut bool) {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
