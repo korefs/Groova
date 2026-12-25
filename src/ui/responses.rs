@@ -1,6 +1,7 @@
 //! What the backend answers, applied to the app.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use souvlaki::MediaControlEvent;
@@ -280,9 +281,20 @@ impl App {
                     h.loading_more = None;
                 }
             }
-            Resp::Explore(e) => {
-                self.explore = Some(e);
-                self.loading = false;
+            Resp::Explore { load, page } => {
+                if load == self.page_load && matches!(self.page, Page::Explore | Page::NewReleases) {
+                    self.explore = Some(page);
+                    self.loading = false;
+                }
+            }
+            Resp::Charts { load, country, charts } => {
+                if let Some(e) = &mut self.explore
+                    && current_charts(load, self.page_load, &country, self.charts_country.as_deref())
+                {
+                    e.asked = Some(country);
+                    e.charts = charts;
+                    self.loading = false;
+                }
             }
             Resp::Similar { load, tracks } => {
                 if load == self.page_load && matches!(self.page, Page::Similar { .. }) {
@@ -1018,6 +1030,16 @@ impl App {
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
+            Resp::ReuseProgress(text) => self.reuse_progress = Some(text),
+            Resp::ReuseSession(result) => {
+                self.reusing_session.store(false, Ordering::Relaxed);
+                self.signing_in.store(false, Ordering::Relaxed);
+                self.reuse_progress = None;
+                match result {
+                    Ok(()) => self.on_logged_in(true, now),
+                    Err(e) => self.toast(e),
+                }
+            }
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_offline(Some(load)),
@@ -1368,6 +1390,11 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
+        self.reuse_progress = None;
+        // Signed in with the Sign in dialog open: the choice is answered.
+        if matches!(self.dialog, Some(Dialog::SignIn)) {
+            self.dialog = None;
+        }
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
@@ -1481,6 +1508,11 @@ impl App {
     }
 }
 
+// The same country can be picked again before its first request finishes.
+fn current_charts(load: u64, page_load: u64, country: &str, picked: Option<&str>) -> bool {
+    load == page_load && picked == Some(country)
+}
+
 /// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
 /// load it was asked for, `page` the page shown's load, `home` the last Home request's;
 /// that one is the page's too while Home is shown. One asked for without a load (a page
@@ -1493,7 +1525,21 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
 
 #[cfg(test)]
 mod ends_waits_tests {
-    use super::ends_waits;
+    use super::{current_charts, ends_waits};
+
+    #[test]
+    fn chart_switch_rejects_late_results_and_only_fails_the_current_wait() {
+        // JP → Global → JP, with both earlier requests still in flight.
+        let picked = Some("JP");
+        assert!(!current_charts(4, 6, "JP", picked));
+        assert!(!current_charts(5, 6, "ZZ", picked));
+        assert!(!current_charts(6, 6, "JP", None));
+        assert!(!ends_waits(Some(5), 6, 1, false).0);
+        assert_eq!(ends_waits(Some(6), 6, 1, false), (true, false));
+        // Retry has its own load, even though the country hasn't changed.
+        assert!(!current_charts(6, 7, "JP", picked));
+        assert!(current_charts(7, 7, "JP", picked));
+    }
 
     #[test]
     fn only_the_page_own_load_fails_it() {
