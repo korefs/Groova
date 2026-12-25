@@ -3340,6 +3340,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        crate::dlna::shutdown();
         self.settle_now();
         self.poll_snapshots(true);
         offline_playlists::flush();

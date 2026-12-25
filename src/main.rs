@@ -8,6 +8,7 @@ mod autostart;
 mod fullscreen;
 mod hls;
 mod proxy;
+mod pull;
 mod quality;
 mod perf;
 mod persist;
@@ -26,6 +27,8 @@ mod cache;
 mod canvas;
 mod deeplink;
 mod destination;
+mod dlna;
+mod tv;
 mod discord;
 #[cfg(target_os = "macos")]
 mod dock_icon;
