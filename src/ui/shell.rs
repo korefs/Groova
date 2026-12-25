@@ -464,10 +464,37 @@ fn cover_play_rect(cover: Rect) -> Rect {
     Rect::from_center_size(cover.center(), Vec2::splat(side))
 }
 
+/// The gaps around the sidebar's divider in a window too low for the usual ones.
+const LOW_GAP: f32 = 8.0;
+
+/// What fits of the signed-out sidebar's prompt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SignInRoom {
+    /// The gaps tighten and the divider above Settings goes, for the prompt to fit.
+    low: bool,
+    note: bool,
+    button: bool,
+}
+
+/// How the prompt fits in `room`, from under the sidebar's rows to above Settings and its
+/// divider (`divider_h`): its note (`note_h`, the gap after it included) and its button. The
+/// button comes first: it's what the prompt is for. `t`: how far the sidebar is folded to its rail.
+fn sign_in_room(room: f32, note_h: f32, button_h: f32, t: f32, divider_h: f32) -> SignInRoom {
+    // The rail has no note.
+    let note_h = if t < 0.5 { note_h } else { 0.0 };
+    let usual = room - 1.0 - 14.0 - (14.0 - 4.0 * t);
+    if usual >= note_h + button_h {
+        return SignInRoom { low: false, note: true, button: true };
+    }
+    let tight = room - 1.0 - 2.0 * LOW_GAP + divider_h;
+    SignInRoom { low: true, note: tight >= note_h + button_h, button: tight >= button_h }
+}
+
 /// The expanded sidebar's width where the theme sets none and it was never dragged (points).
 pub const SIDEBAR_W: f32 = 236.0;
 
-/// The least the player bar's title gets before the thumbs-down makes way for it.
+/// The least the player bar's title gets before the thumbs-down, and then other buttons,
+/// make way for it.
 const MIN_TITLE_W: f32 = 80.0;
 /// The least of an album name the player bar's byline shows after the artists.
 const ALBUM_MIN_W: f32 = 48.0;
@@ -747,13 +774,6 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     };
     nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
 
-    ui.add_space(14.0);
-    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    if !item.hide_divider {
-        ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
-    }
-    ui.add_space(14.0 - 4.0 * t);
-
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
     // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).
     let (ready, available) = match app.updater.as_ref().map(|u| u.state()) {
@@ -767,22 +787,40 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     // 58 pt, the update's 52.
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
     let show_settings = !app.hide_sidebar_settings;
-    let divider_h = if item.hide_divider { 0.0 } else { 1.0 + 16.0 + ui.spacing().item_spacing.y };
+    let divider_h = if !show_settings || item.hide_divider { 0.0 } else { 1.0 + 16.0 + ui.spacing().item_spacing.y };
     let settings_h = if show_settings { nav_h + 8.0 + divider_h } else { 0.0 };
     let bottom_h = settings_h + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
+    let asks = !app.logged_in;
+    let ask = asks.then(|| {
+        let note_h = widgets::galley_wrapped(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim(), ui.available_width(), usize::MAX).size().y;
+        sign_in_room(ui.available_height() - bottom_h - ui.spacing().item_spacing.y, note_h + ui.spacing().item_spacing.y + 8.0, nav_h, t, divider_h)
+    });
+    let low = ask.is_some_and(|a| a.low);
+    let (above, below) = if low { (LOW_GAP, LOW_GAP) } else { (14.0, 14.0 - 4.0 * t) };
+    let bottom_h = if low { bottom_h - divider_h } else { bottom_h };
+
+    ui.add_space(above);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    if !item.hide_divider {
+        ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
+    }
+    ui.add_space(below);
     let list_h = (ui.available_height() - bottom_h).max(0.0);
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
-            // In a low window it scrolls, as the playlists do, rather than run under Settings: no
-            // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
+            // In a low window the note goes, then the button too rather than run under Settings.
+            let Some(ask) = ask.filter(|a| a.button) else { return };
+            // No taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
             // The note and the rail's icon scroll apart: the note's offset would clip the icon.
             egui::ScrollArea::vertical().id_salt(("sidebar-sign-in", t < 0.5)).auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
                 // Too wide to squeeze: cross-fade the message and the rail's icon.
                 if t < 0.5 {
                     ui.multiply_opacity(1.0 - 2.0 * t);
-                    widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-                    ui.add_space(8.0);
+                    if ask.note {
+                        widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                        ui.add_space(8.0);
+                    }
                     let mut sign_in = None;
                     nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut sign_in);
                     if sign_in.is_some() {
@@ -946,7 +984,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         });
     });
-    if show_settings && !item.hide_divider {
+    if show_settings && !item.hide_divider && !low {
         ui.add_space(8.0);
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
@@ -3018,10 +3056,10 @@ fn transport_half(tight: bool, fold: usize, look: [f32; 2]) -> f32 {
 /// With the song on the left of a bar spanning `row`, the transport's middle, `half` its
 /// half width: the bar's, or off it so it never runs under the volume's icon (32, and a
 /// few points before it) and the buttons, `right` wide, right of it, nor, if it can help
-/// it, past the bar's left or under the song's title starting at `song_x` with some room
-/// and its buttons, `tail` wide, after it.
+/// it, past the bar's left or under the song's title starting at `song_x`, at its least
+/// width, and its buttons, `tail` wide, after it.
 fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, tail: f32) -> f32 {
-    let least = song_x.map_or(row.min, |x| x + 10.0 + tail + 32.0) + half;
+    let least = song_x.map_or(row.min, |x| x + MIN_TITLE_W + tail + 32.0) + half;
     row.center().max(least).min(row.max - right - 36.0 - half)
 }
 
@@ -3053,17 +3091,17 @@ fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f3
 
 /// With the song on the left of a bar spanning `row`, its title starting at `song_x` (none
 /// without a song), and `speed` wide for the speed button: how many of the buttons that have
-/// another way in fold away. A window narrower than the least it asks for, as a tiling window
-/// manager makes it (#685), gives them up in turn, until the transport fits in the bar and the
-/// title has some room before it: where it plays (in Settings), the mini player and lyrics (in
-/// the command palette), shuffle and repeat (both), the song's heart and menu (a right click
-/// on the song has them), the queue (Q).
+/// another way in fold away. A window about as narrow as it gets, or narrower still, as a tiling
+/// window manager makes it (#685), gives them up in turn, until the transport fits in the bar and
+/// the title has its least width before it: where it plays (in Settings), the mini player and
+/// lyrics (in the command palette), shuffle and repeat (both), the song's heart and menu (a right
+/// click on the song has them), the queue (Q).
 fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
             let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold) + speed, time_w, fold, disliked, look);
             let left = mid - half;
-            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= 10.0)
+            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= MIN_TITLE_W - 0.01)
         })
         .unwrap_or(6)
 }
@@ -3543,7 +3581,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
+    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, sign_in_room, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
 
     #[test]
     fn jade_song_menu_leaves_the_start_of_the_seek_line_free() {
@@ -3719,12 +3757,37 @@ mod tests {
     }
 
     #[test]
+    fn a_low_window_keeps_the_sign_in_button_before_its_note() {
+        let at = |room| sign_in_room(room, 43.0, 38.0, 0.0, 25.0);
+        assert_eq!(at(400.0), SignInRoom { low: false, note: true, button: true });
+        // The shortest window: the note alone was left, cut off.
+        assert_eq!(at(56.0), SignInRoom { low: true, note: false, button: true });
+        assert!(!at(20.0).button);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (fold, height) in [(0.0, 40.0), (1.0, 62.0)] {
+                for divider in [0.0, 25.0] {
+                    let limit = (height + 17.0 - divider) * scale;
+                    let room = |pixels| sign_in_room(pixels / scale, 80.0, height, fold, divider);
+                    assert!(!room(limit - 1.0).button);
+                    assert!(room(limit).button);
+                    assert_eq!(room(limit + 1.0).note, fold == 1.0);
+                }
+            }
+        }
+        // More room never shows less.
+        let shown = |r: SignInRoom| usize::from(r.note) + usize::from(r.button);
+        for room in 0..200 {
+            assert!(shown(at(room as f32 + 1.0)) >= shown(at(room as f32)), "{room}");
+        }
+    }
+
+    #[test]
     fn a_narrow_bar_folds_buttons_rather_than_overlap_them() {
         let flat = [1.0, 1.0];
         // A song on the left, its title 67 in, disliked or not, and none playing; the time 80 wide (#685).
         for (song, disliked) in [(Some(67.0), false), (Some(67.0), true), (None, false)] {
             let mut folded = 0;
-            for width in (300..=1400).rev().step_by(5) {
+            for width in (300..=1400).rev() {
                 // The bar's row, inside its padding.
                 let row = egui::Rangef::new(16.0, width as f32 - 16.0);
                 let song_x = song.map(|x| row.min + x);
@@ -3749,8 +3812,13 @@ mod tests {
                     let least = if disliked { 355 + 36 } else { 355 };
                     assert!(width < least || x + title + tail + 14.0 <= mid - half, "{width} {disliked}: fold {fold}");
                 }
-                // As wide as the window's least, or wider, nothing folds and it's in the middle.
+                // As wide as the window's least, or wider, the title keeps its least width with
+                // no more than one button gone; a little wider, none is and it's in the middle.
                 if width >= 760 && !disliked {
+                    assert!(song_x.is_none_or(|x| mid - half - 32.0 - least_tail(fold, disliked) - x >= MIN_TITLE_W - 0.01), "{width} {song:?}");
+                    assert!(fold <= 1, "{width} {song:?}: fold {fold}");
+                }
+                if width >= 820 && !disliked {
                     assert_eq!(fold, 0, "{width} {song:?}");
                     assert_eq!(mid, row.center(), "{width} {song:?}");
                 }
