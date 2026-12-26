@@ -65,4 +65,5 @@ recognize-cancel = ביטול
 recognize-dismiss = סגירה
 
 song-preview-tip = טיפ: לחצו לחיצה ארוכה על { $key } ורחפו מעל שיר כדי לשמוע קטע ממנו.
+song-preview-hold-tip = החזיקו את { $key } לחוץ כדי לשמוע עוד.
 song-preview-failed = התצוגה המקדימה לא זמינה

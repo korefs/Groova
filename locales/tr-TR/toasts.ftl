@@ -57,4 +57,5 @@ recognize-cancel = İptal
 recognize-dismiss = Kapat
 
 song-preview-tip = İpucu: Ön dinleme için { $key } tuşunu basılı tutup imleci şarkının üzerine getirin.
+song-preview-hold-tip = Daha uzun dinlemek için { $key } tuşunu basılı tutun.
 song-preview-failed = Ön dinleme kullanılamıyor

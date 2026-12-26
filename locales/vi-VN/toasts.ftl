@@ -57,4 +57,5 @@ recognize-cancel = Hủy
 recognize-dismiss = Đóng
 
 song-preview-tip = Mẹo: Giữ { $key } và di chuột lên bài hát để nghe thử.
+song-preview-hold-tip = Giữ { $key } để nghe lâu hơn.
 song-preview-failed = Không thể nghe thử

@@ -13,10 +13,10 @@ use crate::theme::{self, icon};
 use super::{App, mini, shell, widgets};
 
 /// A tap auditions two seconds of audio. Don't let a slow request start long after release.
-const MIN_PLAY: Duration = Duration::from_secs(2);
+pub(super) const MIN_PLAY: Duration = Duration::from_secs(2);
 /// Only explicit button holds wait. No backend work before the deadline.
 const BUTTON_HOLD: f64 = 1.5;
-const PREVIEW_KEY: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
+pub(super) const PREVIEW_KEY: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
 
 #[derive(Clone, Copy)]
 struct Hold {
@@ -348,6 +348,15 @@ impl HookPreview {
         want
     }
 
+    /// After next(), only a tap can still be playing with the modifier up.
+    /// Keep the hint out of the fading card and the one-time discovery toast.
+    fn tap_hint(&self, ctx: &Context) -> Option<String> {
+        let active = self.active.as_ref()?;
+        (matches!(active.source, Gesture::Hover(_)) && active.card.state == PreviewState::Playing
+            && active.card.elapsed < MIN_PLAY && ctx.input(|i| i.modifiers.is_none()))
+            .then(|| crate::tr!("song-preview-hold-tip", key = PREVIEW_KEY))
+    }
+
     /// Wait for a real hover, with a random delay so passing through a list
     /// doesn't always produce a tip at the same point.
     fn tip_due(&mut self, ctx: &Context, row: Option<Id>) -> bool {
@@ -414,7 +423,7 @@ pub(super) fn finish(app: &mut App, ctx: &Context) {
     let opacity = theme::anim_bool(ctx, "preview-visible", card.is_some(), 0.16);
     if card.is_some() || opacity <= 0.0 { st.fading = None; }
     if let Some(c) = card.or(st.fading.as_ref()) {
-        player(ctx, c, app.accent, opacity);
+        player(ctx, c, st.tap_hint(ctx).as_deref(), app.accent, opacity);
     }
     if !st.tip_seen {
         let row = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).tip);
@@ -427,7 +436,7 @@ pub(super) fn finish(app: &mut App, ctx: &Context) {
     }
 }
 
-fn player(ctx: &Context, p: &Card, accent: egui::Color32, opacity: f32) {
+fn player(ctx: &Context, p: &Card, hint: Option<&str>, accent: egui::Color32, opacity: f32) {
     let status = match (p.private, p.state) {
         (true, PreviewState::Loading) => crate::tr!("jam-preview-loading"),
         (true, PreviewState::Playing) => crate::tr!("jam-preview-playing"),
@@ -439,7 +448,9 @@ fn player(ctx: &Context, p: &Card, accent: egui::Color32, opacity: f32) {
     };
     let pill = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).pill);
     let screen = pill.unwrap_or_else(|| ctx.content_rect().shrink(12.0));
-    let size = vec2(screen.width().min(328.0), screen.height().min(if p.private { 90.0 } else { 76.0 }));
+    let body_h = if p.private { 90.0 } else { 76.0 };
+    let hint = hint.filter(|_| screen.height() >= body_h + 34.0);
+    let size = vec2(screen.width().min(328.0), screen.height().min(body_h + if hint.is_some() { 34.0 } else { 0.0 }));
     if size.x < 158.0 || size.y < 48.0 { return; }
     let mut pos = screen.right_top() - vec2(size.x, 0.0);
     if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| Rect::from_min_size(pos, size).expand(8.0).contains(at)) {
@@ -450,10 +461,19 @@ fn player(ctx: &Context, p: &Card, accent: egui::Color32, opacity: f32) {
         ui.set_opacity(opacity);
         let (r, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
         let artist = p.track.artist_line();
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} · {artist} {status}", p.track.title)));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} · {artist} {status} {}", p.track.title, hint.unwrap_or_default())));
         widgets::soft_shadow(ui, r, 14.0, 18.0, 0.25);
         ui.painter().rect_filled(r, 14.0, theme::menu_fill_solid());
         ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, theme::glass(0.14)), egui::StrokeKind::Inside);
+        // Keep the cover, song and private playback status still on release.
+        let r = if let Some(hint) = hint {
+            let split = r.top() + body_h;
+            let footer = r.with_min_y(split).shrink2(vec2(12.0, 0.0));
+            ui.painter().hline(footer.x_range(), split, egui::Stroke::new(1.0, theme::glass(0.10)));
+            let g = widgets::galley_wrapped(ui, hint, theme::semibold(12.5), theme::text(), footer.width(), 2);
+            ui.painter().galley(footer.center() - g.size() / 2.0, g, theme::text());
+            r.with_max_y(split)
+        } else { r };
         let side = (r.height() - 20.0).min(66.0);
         let cover = Rect::from_min_size(r.left_center() + vec2(10.0, -side / 2.0), vec2(side, side));
         widgets::paint_song_cover(ui, cover, &p.track, 8.0);
@@ -608,7 +628,7 @@ mod tests {
             let card = Card { track, private, state: PreviewState::Playing, elapsed: Duration::from_secs(1) };
             let draw = || {
                 let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
-                let mut output = ctx.run_ui(input, |_| player(&ctx, &card, theme::RED, 1.0));
+                let mut output = ctx.run_ui(input, |_| player(&ctx, &card, None, theme::RED, 1.0));
                 output.textures_delta.clear();
                 output
             };
@@ -635,17 +655,40 @@ mod tests {
                 let card = &mut h.st.active.as_mut().unwrap().card;
                 card.state = PreviewState::Playing;
                 card.elapsed = Duration::from_millis(elapsed);
+                assert!(h.st.tap_hint(&h.ctx).is_none());
                 // Loading time doesn't count toward the two audible seconds.
                 h.time += 3.0;
                 h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
                 assert_eq!(h.st.active.is_some(), elapsed < 2000);
+                assert_eq!(h.st.tap_hint(&h.ctx).is_some(), elapsed < 2000);
                 if let Some(p) = &mut h.st.active {
                     p.card.elapsed = MIN_PLAY;
                     h.frame(vec![]);
                     assert!(h.st.active.is_none());
+                    assert!(h.st.tap_hint(&h.ctx).is_none());
                 }
                 assert_eq!(h.starts, 1);
             }
+        }
+    }
+
+    #[test]
+    fn the_tap_hint_waits_for_sound_and_disappears_on_repress_without_restarting() {
+        for private in [false, true] {
+            let mut h = Harness::new();
+            h.room.active = private;
+            h.st.tip_seen = true;
+            let alt = Event::ModifiersChanged(Modifiers::ALT);
+            h.frame(vec![Event::PointerMoved(pos2(90.0, 26.0)), alt.clone()]);
+            h.st.active.as_mut().unwrap().card.state = PreviewState::Loading;
+            h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+            assert!(h.st.tap_hint(&h.ctx).is_none());
+            h.st.active.as_mut().unwrap().card.state = PreviewState::Playing;
+            h.frame(vec![]);
+            assert_eq!(h.st.tap_hint(&h.ctx), Some(crate::tr!("song-preview-hold-tip", key = PREVIEW_KEY)));
+            h.frame(vec![alt]);
+            assert!(h.st.tap_hint(&h.ctx).is_none());
+            assert_eq!(h.starts, 1);
         }
     }
 

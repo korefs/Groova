@@ -66,4 +66,5 @@ recognize-cancel = Cancelar
 recognize-dismiss = Fechar
 
 song-preview-tip = Dica: Para ouvir uma prévia, passe o mouse segurando { $key }.
+song-preview-hold-tip = Segure { $key } para ouvir mais.
 song-preview-failed = Prévia indisponível

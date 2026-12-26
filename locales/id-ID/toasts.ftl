@@ -59,4 +59,5 @@ recognize-cancel = Batal
 recognize-dismiss = Tutup
 
 song-preview-tip = Tips: Tahan { $key } dan arahkan kursor ke lagu untuk mendengar cuplikan.
+song-preview-hold-tip = Tahan { $key } untuk mendengarkan lebih lama.
 song-preview-failed = Cuplikan tidak tersedia

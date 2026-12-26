@@ -68,4 +68,5 @@ toast-lyrics-saved = Lyrics saved
 toast-lyrics-reset-failed = Couldn't reset the lyrics
 
 song-preview-tip = Tip: Hold { $key } and hover over a song to preview it.
+song-preview-hold-tip = Hold { $key } to hear more.
 song-preview-failed = Preview unavailable

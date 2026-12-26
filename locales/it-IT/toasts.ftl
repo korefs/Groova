@@ -63,4 +63,5 @@ recognize-cancel = Annulla
 recognize-dismiss = Chiudi
 
 song-preview-tip = Suggerimento: Tieni premuto { $key } e passa il cursore su un brano per ascoltarne un’anteprima.
+song-preview-hold-tip = Tieni premuto { $key } per ascoltare di più.
 song-preview-failed = Anteprima non disponibile

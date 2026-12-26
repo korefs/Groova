@@ -4883,7 +4883,13 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
 
 /// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
+    use super::hook_preview::{MIN_PLAY, PREVIEW_KEY};
     settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
+        let preview = tr!("settings-shortcut-preview-desc", key = PREVIEW_KEY, tap = MIN_PLAY.as_secs(), max = crate::hook::PREVIEW_SECS);
+        setting_row_wide(ui, tr!("settings-shortcut-preview"), Some(&preview), 66.0, |ui| {
+            keycap(ui, ui.available_rect_before_wrap().right_center(), PREVIEW_KEY);
+        });
+        divider(ui);
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),
@@ -6399,6 +6405,20 @@ mod settings_search_tests {
         });
         output.textures_delta.clear();
         (ran, height)
+    }
+
+    #[test]
+    fn preview_shortcut_is_searchable_by_its_platform_key() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, 420.0))), ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            FILTER.set(SettingsFilter { words: words(super::super::hook_preview::PREVIEW_KEY), ..Default::default() });
+            settings_shortcuts(ui);
+            FILTER.take();
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == tr!("settings-shortcut-preview"))));
     }
 
     #[test]

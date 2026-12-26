@@ -57,4 +57,5 @@ recognize-cancel = ยกเลิก
 recognize-dismiss = ปิด
 
 song-preview-tip = เคล็ดลับ: กด { $key } ค้างไว้แล้วเลื่อนเมาส์ไปวางบนเพลงเพื่อฟังตัวอย่าง
+song-preview-hold-tip = กด { $key } ค้างไว้เพื่อฟังต่อ
 song-preview-failed = ไม่สามารถฟังตัวอย่างได้

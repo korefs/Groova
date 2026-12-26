@@ -67,4 +67,5 @@ recognize-cancel = Отмена
 recognize-dismiss = Закрыть
 
 song-preview-tip = Совет: Удерживайте { $key } и наведите курсор на песню, чтобы послушать отрывок.
+song-preview-hold-tip = Удерживайте { $key }, чтобы слушать дольше.
 song-preview-failed = Предпрослушивание недоступно
