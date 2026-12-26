@@ -63,3 +63,8 @@ jam-queue-limit = Votre file est pleine ({ $count }). Ajoutez un titre après le
 jam-explicit-skipped = Un titre explicite ajouté par { $name } a été ignoré
 jam-guest-added = { $name } a ajouté « { $title } »
 jam-guest-queued-next = { $name } a mis « { $title } » en suivant
+
+jam-preview-loading = Extrait privé · Chargement…
+jam-preview-playing = Vous seul entendez cet extrait
+jam-preview-finished = Extrait privé terminé
+jam-preview-failed = Extrait privé indisponible

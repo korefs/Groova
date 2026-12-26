@@ -3,48 +3,53 @@
 use super::{AudioStatus, Shared, slider_gain};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rodio::{Source, buffer::SamplesBuffer, source::UniformSourceIterator};
-use std::sync::{Arc, atomic::{AtomicU8, AtomicU64, Ordering}};
+use std::time::Instant;
+use std::sync::{Arc, OnceLock, atomic::{AtomicU8, AtomicU64, Ordering}};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
-pub enum PrivateState {
+pub enum PreviewState {
     Loading = 0,
     Playing = 1,
     Finished = 2,
     Failed = 3,
 }
 
-/// The UI alone owns this guard. Dropping it invalidates a pending download,
-/// a queued clip, or the samples currently playing, without a resume command.
-pub struct PrivatePreview(Ticket);
+/// The UI owns the guard. Dropping it cancels pending work and private audio.
+/// Regular playback has its own epoch and an explicit EndPreview to resume the song.
+pub struct PreviewHandle(Ticket);
 
 #[derive(Clone)]
 pub(crate) struct Ticket {
     epoch: Arc<AtomicU64>,
     id: u64,
     state: Arc<AtomicU8>,
+    started: Arc<OnceLock<Instant>>,
 }
 
-impl PrivatePreview {
-    pub(crate) fn new(status: &AudioStatus) -> (Self, Ticket) {
-        let epoch = status.private_epoch.clone();
+impl PreviewHandle {
+    pub(crate) fn new(epoch: Arc<AtomicU64>) -> (Self, Ticket) {
         let id = epoch.fetch_add(1, Ordering::AcqRel) + 1;
-        let ticket = Ticket { epoch, id, state: Arc::new(AtomicU8::new(PrivateState::Loading as u8)) };
+        let ticket = Ticket { epoch, id, state: Arc::new(AtomicU8::new(PreviewState::Loading as u8)), started: Arc::default() };
         (Self(ticket.clone()), ticket)
     }
 
-    pub fn state(&self) -> PrivateState {
-        if !self.0.current() { return PrivateState::Finished; }
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.0.started.get().map(Instant::elapsed).unwrap_or_default()
+    }
+
+    pub fn state(&self) -> PreviewState {
+        if !self.0.current() { return PreviewState::Finished; }
         match self.0.state.load(Ordering::Acquire) {
-            0 => PrivateState::Loading,
-            1 => PrivateState::Playing,
-            2 => PrivateState::Finished,
-            _ => PrivateState::Failed,
+            0 => PreviewState::Loading,
+            1 => PreviewState::Playing,
+            2 => PreviewState::Finished,
+            _ => PreviewState::Failed,
         }
     }
 }
 
-impl Drop for PrivatePreview {
+impl Drop for PreviewHandle {
     fn drop(&mut self) {
         let t = &self.0;
         let _ = t.epoch.compare_exchange(t.id, t.id + 1, Ordering::AcqRel, Ordering::Relaxed);
@@ -57,11 +62,20 @@ impl Ticket {
     }
 
     pub(super) fn active(&self) -> bool {
-        self.current() && self.state.load(Ordering::Acquire) < PrivateState::Finished as u8
+        self.current() && self.state.load(Ordering::Acquire) < PreviewState::Finished as u8
+    }
+
+    pub(super) fn start(&self) {
+        self.started.get_or_init(Instant::now);
+        let _ = self.state.compare_exchange(PreviewState::Loading as u8, PreviewState::Playing as u8, Ordering::Release, Ordering::Relaxed);
+    }
+
+    pub(super) fn finish(&self) {
+        self.state.store(PreviewState::Finished as u8, Ordering::Release);
     }
 
     pub(crate) fn fail(&self) {
-        self.state.store(PrivateState::Failed as u8, Ordering::Release);
+        self.state.store(PreviewState::Failed as u8, Ordering::Release);
     }
 }
 
@@ -127,12 +141,12 @@ impl Local {
             return;
         }
         let Some(first) = samples.next() else {
-            ticket.state.store(PrivateState::Finished as u8, Ordering::Release);
+            ticket.finish();
             self.playing = None;
             return;
         };
-        if ticket.state.load(Ordering::Relaxed) == PrivateState::Loading as u8 {
-            ticket.state.store(PrivateState::Playing as u8, Ordering::Release);
+        if ticket.state.load(Ordering::Relaxed) == PreviewState::Loading as u8 {
+            ticket.start();
         }
         let volume = f32::from_bits(self.status.volume.load(Ordering::Relaxed));
         let gain = slider_gain(&self.status, volume) * *norm;
@@ -171,12 +185,12 @@ mod tests {
         status.staged_gen.store(7, Ordering::Relaxed);
         let (tx, mut output) = local(&status);
         let (_, mut reference) = local(&status);
-        let (guard, ticket) = PrivatePreview::new(&status);
-        assert_eq!(guard.state(), PrivateState::Loading);
+        let (guard, ticket) = PreviewHandle::new(status.private_epoch.clone());
+        assert_eq!(guard.state(), PreviewState::Loading);
         assert!(output.by_ref().take(500).eq(reference.by_ref().take(500)));
         tx.send(Clip { ticket, norm: 1.0, samples: samples(vec![-0.5; 1000]) }).unwrap();
         assert!(output.by_ref().take(400).all(|s| s == -0.25));
-        assert_eq!(guard.state(), PrivateState::Playing);
+        assert_eq!(guard.state(), PreviewState::Playing);
         status.volume.store(0.25f32.to_bits(), Ordering::Relaxed);
         status.playing.store(false, Ordering::Relaxed);
         status.wanted_gen.store(7, Ordering::Relaxed);
@@ -192,11 +206,11 @@ mod tests {
     #[test]
     fn a_bad_stream_never_yields_a_clip() {
         let status = AudioStatus::default();
-        let (guard, ticket) = PrivatePreview::new(&status);
+        let (guard, ticket) = PreviewHandle::new(status.private_epoch.clone());
         let shared = Shared::from_bytes(vec![0; 1024], 20_000, None);
         assert!(Clip::decode(ticket.clone(), &status, shared, std::time::Duration::ZERO).is_err());
         ticket.fail();
-        assert_eq!(guard.state(), PrivateState::Failed);
+        assert_eq!(guard.state(), PreviewState::Failed);
         assert!(!ticket.active());
     }
 
@@ -205,8 +219,8 @@ mod tests {
         let status = Arc::new(AudioStatus::default());
         status.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
         let (tx, mut output) = local(&status);
-        let (old, stale) = PrivatePreview::new(&status);
-        let (guard, ticket) = PrivatePreview::new(&status);
+        let (old, stale) = PreviewHandle::new(status.private_epoch.clone());
+        let (guard, ticket) = PreviewHandle::new(status.private_epoch.clone());
         drop(old);
         assert!(ticket.current());
         tx.send(Clip { ticket: stale, norm: 1.0, samples: samples(vec![-0.5; 500]) }).unwrap();
@@ -214,16 +228,16 @@ mod tests {
         tx.send(Clip { ticket, norm: 1.0, samples: samples(vec![-0.5; 4]) }).unwrap();
         assert!(output.by_ref().take(4).all(|s| s == -0.5));
         assert!(output.next().unwrap() > 0.0);
-        assert_eq!(guard.state(), PrivateState::Finished);
-        let (failed, t) = PrivatePreview::new(&status);
+        assert_eq!(guard.state(), PreviewState::Finished);
+        let (failed, t) = PreviewHandle::new(status.private_epoch.clone());
         t.fail();
-        assert_eq!(failed.state(), PrivateState::Failed);
+        assert_eq!(failed.state(), PreviewState::Failed);
         assert!(output.next().unwrap() > 0.0);
-        let (playing, t) = PrivatePreview::new(&status);
+        let (playing, t) = PreviewHandle::new(status.private_epoch.clone());
         tx.send(Clip { ticket: t, norm: 1.0, samples: samples(vec![-0.25; 500]) }).unwrap();
         assert!(output.by_ref().take(2).all(|s| s < 0.0));
         status.private_epoch.fetch_add(1, Ordering::AcqRel);
-        assert_eq!(playing.state(), PrivateState::Finished);
+        assert_eq!(playing.state(), PreviewState::Finished);
         assert!(output.by_ref().take(20).all(|s| s > 0.0));
         let slot = output.slot.clone();
         drop(output);

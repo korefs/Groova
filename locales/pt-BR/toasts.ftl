@@ -64,3 +64,6 @@ recognize-play = Tocar
 recognize-playlist = Adicionar à playlist
 recognize-cancel = Cancelar
 recognize-dismiss = Fechar
+
+song-preview-tip = Dica: Para ouvir uma prévia, passe o mouse segurando { $key }.
+song-preview-failed = Prévia indisponível

@@ -1,0 +1,58 @@
+name: Mirror yt-dlp
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Check the bucket even if the release is cached
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yt-dlp-mirror
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'korefs/Groova' && github.ref == 'refs/heads/main' && vars.YTDLP_R2_BUCKET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Identify the upstream release
+        id: release
+        run: |
+          curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/SHA2-256SUMS" \
+            https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS
+          echo "digest=$(sha256sum "$RUNNER_TEMP/SHA2-256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      # Only cache a receipt. No R2 traffic or binary downloads on a hit.
+      - uses: actions/cache@v5
+        id: published
+        with:
+          path: ${{ runner.temp }}/yt-dlp-published
+          key: yt-dlp-v1-${{ vars.YTDLP_R2_ACCOUNT_ID }}-${{ vars.YTDLP_R2_BUCKET }}-${{ steps.release.outputs.digest }}
+
+      - uses: actions/checkout@v5
+        if: steps.published.outputs.cache-hit != 'true' || inputs.force
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            src/ytdlp
+
+      - name: Verify release and publish missing objects
+        if: steps.published.outputs.cache-hit != 'true' || inputs.force
+        env:
+          YTDLP_R2_ACCOUNT_ID: ${{ vars.YTDLP_R2_ACCOUNT_ID }}
+          YTDLP_R2_BUCKET: ${{ vars.YTDLP_R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.YTDLP_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.YTDLP_R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          python3 .github/scripts/yt_dlp_mirror.py "$RUNNER_TEMP/SHA2-256SUMS"
+          touch "$RUNNER_TEMP/yt-dlp-published"

@@ -40,7 +40,7 @@ Ana queues three songs before Ben and Jo add one each. Switch to **By listener**
 | As added | Ana ① | Ana ② | Ana ③ | Ben ① | Jo ① |
 | By listener | Ana ① | Ben ① | Jo ① | Ana ② | Ana ③ |
 
-**Live version or studio cut?** Put on headphones and hold **Listen privately** for 1.5 seconds to preview up to 15 seconds of a track. The room keeps playing. Let go and you’re back at the same point as everyone else. This [experimental feature](docs/private-jam-preview.md) requires local audio output.
+**Live version or studio cut?** Put on headphones and hold **Listen privately** for 1.5 seconds to preview up to 30 seconds of a track. The room keeps playing. Let go and you’re back at the same point as everyone else. This [experimental feature](docs/private-jam-preview.md) requires local audio output.
 
 <details>
 <summary>Guest permissions, host changes, and help joining</summary>

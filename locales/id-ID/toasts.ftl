@@ -57,3 +57,6 @@ recognize-play = Putar
 recognize-playlist = Tambah ke playlist
 recognize-cancel = Batal
 recognize-dismiss = Tutup
+
+song-preview-tip = Tips: Tahan { $key } dan arahkan kursor ke lagu untuk mendengar cuplikan.
+song-preview-failed = Cuplikan tidak tersedia

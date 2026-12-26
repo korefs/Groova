@@ -55,3 +55,6 @@ recognize-play = เล่น
 recognize-playlist = เพิ่มไปยังเพลย์ลิสต์
 recognize-cancel = ยกเลิก
 recognize-dismiss = ปิด
+
+song-preview-tip = เคล็ดลับ: กด { $key } ค้างไว้แล้วเลื่อนเมาส์ไปวางบนเพลงเพื่อฟังตัวอย่าง
+song-preview-failed = ไม่สามารถฟังตัวอย่างได้

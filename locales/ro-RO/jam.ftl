@@ -66,3 +66,8 @@ jam-queue-limit = Ai atins limita de piese în așteptare ({ $count }). Poți ad
 jam-explicit-skipped = S-a omis o piesă cu conținut explicit adăugată de { $name }
 jam-guest-added = { $name } a adăugat „{ $title }”
 jam-guest-queued-next = { $name } a ales „{ $title }” ca piesă următoare
+
+jam-preview-loading = Previzualizare privată · Se încarcă…
+jam-preview-playing = Doar tu auzi fragmentul
+jam-preview-finished = Previzualizare privată încheiată
+jam-preview-failed = Previzualizare privată indisponibilă

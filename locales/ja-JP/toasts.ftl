@@ -58,3 +58,6 @@ recognize-dismiss = 閉じる
 
 toast-lyrics-saved = 歌詞を保存しました
 toast-lyrics-reset-failed = 歌詞の自動取得に戻せませんでした
+
+song-preview-tip = ヒント：{ $key } キーを押しながら曲にカーソルを合わせると試聴できます。
+song-preview-failed = 試聴できません

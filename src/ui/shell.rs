@@ -2009,7 +2009,7 @@ const ALT_WAIT: f64 = 0.25;
 /// Whether Alt has been held on its own a moment, in the focused window. A key with it
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
-pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
+pub(super) fn alt_alone(ctx: &egui::Context, wait: f64) -> bool {
     use egui::{Event, Key, Modifiers};
     // The modifier flags can recover even when a physical key-up was missed.
     // Don't let a stale left/right Command, Control or Shift veto future Alt holds.
@@ -2041,7 +2041,7 @@ pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
         *since
     });
     let Some(since) = since else { return false };
-    let left = ALT_WAIT - (now - since);
+    let left = wait - (now - since);
     if left > 0.0 && since.is_finite() {
         ctx.request_repaint_after_secs(left as f32);
     }
@@ -2255,7 +2255,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let on_bar = pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged) || ui.rect_contains_pointer(full);
     let was_open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     // Asked every frame: it keeps track of when Alt went down.
-    let alt = alt_alone(ui.ctx());
+    let alt = alt_alone(ui.ctx(), ALT_WAIT);
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };

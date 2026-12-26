@@ -63,3 +63,8 @@ jam-queue-limit = Twoja kolejka jest pełna ({ $count }). Dodaj kolejny utwór, 
 jam-explicit-skipped = Pominięto utwór z oznaczeniem E dodany przez { $name }
 jam-guest-added = { $name } dodał(a) „{ $title }”
 jam-guest-queued-next = { $name } dodał(a) „{ $title }” jako następny utwór
+
+jam-preview-loading = Prywatny odsłuch · Wczytywanie…
+jam-preview-playing = Tylko Ty to słyszysz
+jam-preview-finished = Prywatny odsłuch zakończony
+jam-preview-failed = Prywatny odsłuch niedostępny

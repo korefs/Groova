@@ -61,3 +61,6 @@ recognize-play = Tocar
 recognize-playlist = Adicionar à lista de reprodução
 recognize-cancel = Cancelar
 recognize-dismiss = Fechar
+
+song-preview-tip = Dica: Mantenha { $key } premida e passe o rato sobre uma música para ouvir um excerto.
+song-preview-failed = Excerto indisponível
