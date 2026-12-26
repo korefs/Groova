@@ -11,13 +11,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import statistics
 import subprocess
 import tempfile
 import threading
 import time
 
 
-CASES = ('startup', 'thumbs', 'index', 'idle', 'selection', 'short', 'large', 'seek',
+CASES = ('startup', 'thumbs', 'index', 'idle', 'idle-draw', 'selection', 'short', 'large', 'seek',
          'gapless', 'crossfade', 'switch', 'minimized', 'tray', '720p', '1080p',
          'soak', 'account', 'room')
 DEFAULT = ('startup', 'index', 'selection', 'short', 'large', 'seek', 'idle')
@@ -110,6 +111,70 @@ def usage(pid):
     return int(line[0]) / 1024, seconds
 
 
+def mac_reader():
+    """Extra per-process counters, independent of the usual ps samples."""
+    try:
+        import ctypes as c
+        read = c.CDLL('/usr/lib/libproc.dylib').proc_pid_rusage
+    except (ImportError, AttributeError, OSError):
+        return None
+    read.argtypes = (c.c_int, c.c_int, c.c_void_p)
+    read.restype = c.c_int
+    # Darwin sys/resource.h, rusage_info_v6: 16-byte UUID followed by 56 uint64s,
+    # including the nine reserved words. Keep all of them for the kernel's write.
+    words = (c.c_uint64 * 58)()
+
+    def counters(pid):
+        if read(pid, 6, words) != 0:
+            return None
+        return dict(footprint=words[9], peak=words[30], interrupts=words[5],
+                    instructions=words[31], energy_nj=words[42])
+    return counters
+
+
+def battery():
+    """System-wide snapshots, not energy attributable to Groova. Never save device IDs."""
+    import plistlib
+    from xml.parsers.expat import ExpatError
+    try:
+        data = subprocess.check_output(['ioreg', '-rc', 'AppleSmartBattery', '-a'], timeout=3)
+        devices = plistlib.loads(data)
+    except (OSError, subprocess.SubprocessError, ValueError, ExpatError, plistlib.InvalidFileException):
+        return None
+    if not isinstance(devices, list) or not devices or not isinstance(devices[0], dict):
+        return None
+    info = devices[0]
+    keys = ('ExternalConnected', 'CurrentCapacity', 'MaxCapacity', 'Voltage', 'Amperage', 'UpdateTime')
+    return {key: info[key] for key in keys if isinstance(info.get(key), int)} or None
+
+
+def mac_metrics(rows):
+    result = {}
+    if not rows:
+        return result
+    peak = max(row['peak'] for _, row in rows)
+    if peak:
+        result['peak_footprint_mib'] = round(peak / 1048576, 2)
+    steady = [(t, row) for t, row in rows if t >= 5]
+    if len(steady) < 2:
+        return result
+    footprints = [row['footprint'] for _, row in steady if row['footprint']]
+    if footprints:
+        result['footprint_mib'] = round(statistics.median(footprints) / 1048576, 2)
+    (start, a), (end, b) = steady[0], steady[-1]
+    elapsed = end - start
+    # Unsupported counters can read zero or stop advancing. Don't report a power saving.
+    if elapsed > 0:
+        for field, name in [('interrupts', 'interrupt_wakeups_s'), ('instructions', 'instructions_s')]:
+            if b[field] > a[field]:
+                result[name] = round((b[field] - a[field]) / elapsed, 2)
+        energy = b['energy_nj'] - a['energy_nj']
+        if energy > 0:
+            result.update(cpu_energy_j=round(energy / 1e9, 6), cpu_mw=round(energy / elapsed / 1e6, 3),
+                          energy_window_s=round(elapsed, 3))
+    return result
+
+
 def metrics(text):
     def numbers(pattern, convert=int):
         return list(map(convert, re.findall(pattern, text)))
@@ -119,6 +184,7 @@ def metrics(text):
     probes = [dict(re.findall(r'(\w+)=(\w+)', line)) for line in text.splitlines() if 'perf: second=' in line]
     result = dict(stages_ms=times, ui_passes=len(frames), probes=probes,
                   errors=len(re.findall(r'\bERROR\b|panicked at', text)),
+                  audio_warnings=text.count('audio: output device glitch') + text.count('audio: output device error'),
                   starts=text.count('audio: start generation'), gapless=text.count('audio: gapless switched'),
                   crossfades=text.count('crossfade into generation'), prefetches=text.count('prefetch x'),
                   selected=max(numbers(r'perf: selected=(\d+)'), default=0),
@@ -144,8 +210,11 @@ def run(args, root, profile, name, duration, **extra):
                YTM_MEM='1', RUST_LOG='warn,groova=info,groova::audio=debug,groova::backend=debug', **extra)
     if not args.legacy:
         env.update(YTM_PERF='1', YTM_PERF_QUIT=str(duration))
-        if name != 'idle':
+        if name not in ('idle', 'idle-draw'):
             env['YTM_PERF_PROBE'] = '1'
+    read_mac = mac_reader() if args.mac_energy else None
+    before = battery() if args.mac_energy else None
+    mac = []
     start = time.monotonic()
     p = subprocess.Popen([args.binary], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     samples = []
@@ -163,6 +232,10 @@ def run(args, root, profile, name, duration, **extra):
             if updated is None and home.exists() and home.stat().st_mtime_ns != stamp:
                 updated = round(age * 1000)
             if age >= next_sample:
+                if read_mac and age < duration:
+                    counters = read_mac(p.pid)
+                    if counters:
+                        mac.append((age, counters))
                 sample = usage(p.pid)
                 if sample and sample[0] > 0:  # ps can see the exiting process with zero RSS.
                     samples.append([round(age, 3), round(sample[0], 2), round(sample[1], 3)])
@@ -177,7 +250,7 @@ def run(args, root, profile, name, duration, **extra):
                 p.kill()
                 p.wait()
     result = metrics(log.read_text(errors='replace'))
-    result.update(case=name, cached=stamp is not None, ui_wall_ms=ui, home_write_ms=updated,
+    result.update(case=name, duration_s=duration, cached=stamp is not None, ui_wall_ms=ui, home_write_ms=updated,
                   elapsed_s=round(time.monotonic() - start, 3), samples=samples,
                   peak_mib=max((s[1] for s in samples), default=None), exit=p.returncode,
                   pass_exit=(args.legacy and stopped) or (not stopped and p.returncode == 0),
@@ -188,18 +261,24 @@ def run(args, root, profile, name, duration, **extra):
     if len(tail) > 1:
         a, b = tail[0], tail[-1]
         result['cpu_pct'] = round(100 * (b[2] - a[2]) / (b[0] - a[0]), 2)
+        result['steady_mib'] = round(statistics.median(s[1] for s in tail), 2)
+    if args.mac_energy:
+        result.update(mac_metrics(mac))
+        after = battery()
+        if before and after:
+            result.update(system_battery_start=before, system_battery_end=after)
     return result
 
 
 def passed(r, legacy):
     case = r['case']
-    if not r['pass_exit'] or not r['samples'] or r['index_bad'] or r['errors']:
+    if not r['pass_exit'] or not r['samples'] or r['index_bad'] or r['errors'] or r['audio_warnings']:
         return False
     if legacy:
         return r['ui_wall_ms'] is not None and (case not in ('short', 'large') or r['starts'] > 0)
     probes = r['probes']
     stages = r['stages_ms']
-    if case in ('cold', 'warm', 'idle', 'thumbs', 'index'):
+    if case in ('cold', 'warm', 'idle', 'idle-draw', 'thumbs', 'index'):
         return ('home_ready' in stages and 'first_ui' in stages and 'downloads_ready' in stages
                 and (case != 'warm' or r['cached']))
     if case == 'selection':
@@ -224,7 +303,13 @@ def passed(r, legacy):
         positions = [int(p['pos_ms']) for p in probes if p[case] == p['playing'] == 'true']
         return any(a < 8000 and b >= 14500 for a, b in zip(positions, positions[1:]))
     if case in ('tray', 'minimized'):
-        return any(p[case] == p['playing'] == 'true' for p in probes)
+        # Don't count a pause, a restored window or a player stuck just after hiding
+        # as a saving. Allow the same startup interval as the process counters.
+        if any(p[case] != 'true' or p['playing'] != 'true' for p in probes if int(p['second']) >= 5):
+            return False
+        hidden = [int(p['pos_ms']) for p in probes if p[case] == p['playing'] == 'true']
+        return (len(hidden) >= 2 and hidden[-1] >= (r['duration_s'] - 3) * 1000
+                and hidden[-1] - hidden[0] >= (r['duration_s'] - 5) * 1000)
     if case == 'gapless':
         return r['gapless'] > 0
     if case == 'crossfade':
@@ -251,8 +336,11 @@ def scenario(args, root, case):
             settings['start_page'] = 'downloads'
             library(profile, 10000, audio(root))
             extra.update(YTM_PERF_DRAW='1', YTM_PERF_SELECT='1')
-        elif case == 'idle':
+        elif case in ('idle', 'idle-draw'):
             duration = 20
+            if case == 'idle-draw':
+                # Exercise a drawn Home at the normal first-launch window size.
+                extra.update(YTM_PERF_DRAW='1', YTM_SIZE='1200x780')
         elif case == 'room':
             guest = profile / 'guest'
             guest.mkdir()
@@ -272,7 +360,8 @@ def scenario(args, root, case):
                 yield joined
             return
         elif case != 'startup':
-            large = case in ('large', 'seek', 'soak', 'switch')
+            hidden = case in ('minimized', 'tray')
+            large = case in ('large', 'seek', 'soak', 'switch') or (hidden and args.hidden_seconds >= 30)
             count = 101 if case == 'switch' else 5 if case == 'soak' else 2
             extra['YTM_SMOKE'] = library(profile, count, audio(root, large), 1800 if large else 30)
             if case in ('720p', '1080p'):
@@ -292,9 +381,9 @@ def scenario(args, root, case):
                 settings.update(gapless='1', crossfade=str(int(case == 'crossfade')), crossfade_secs='2')
                 extra['YTM_SEEK'] = '22'
                 duration = 13
-            elif case in ('minimized', 'tray'):
+            elif hidden:
                 extra['YTM_PERF_WINDOW'] = case
-                duration = 12
+                duration = args.hidden_seconds
         (profile / 'app.ron').write_text(json.dumps(settings))
         for name in (('cold', 'warm') if case == 'startup' else (case,)):
             yield run(args, root, profile, name, duration, **extra)
@@ -306,11 +395,17 @@ def main():
     parser.add_argument('--cases', choices=CASES, nargs='+', default=DEFAULT)
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--legacy', action='store_true', help='pre-instrumentation binary; terminate after sampling')
+    parser.add_argument('--mac-energy', action='store_true', help='macOS process counters and whole-system battery snapshots')
+    parser.add_argument('--hidden-seconds', type=int, default=12, help='duration of minimized and tray runs (12–1790 s)')
     parser.add_argument('--port', type=int, default=8787, help='local jam relay port')
     parser.add_argument('--test-account', type=Path, help='dedicated, already signed-in test profile only')
     parser.add_argument('--output', type=Path, required=True, help='append measurements in JSON Lines format')
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
+    if args.mac_energy and platform.system() != 'Darwin':
+        parser.error('--mac-energy requires macOS')
+    if not 12 <= args.hidden_seconds <= 1790:
+        parser.error('--hidden-seconds must be between 12 and 1790 to stay within one track')
     if args.repeat < 1 or not 1 <= args.port <= 65535:
         parser.error('invalid repeat count or port')
     if 'account' in args.cases:
