@@ -513,6 +513,17 @@ pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
     drag_strip_with(ui, rect, id, false)
 }
 
+// Controls are drawn after the background. Use the previous pass, as egui
+// does for hit testing, and ignore labels and other hover-only widgets.
+fn mini_background_at(ctx: &egui::Context, strip: &egui::Response, pos: Pos2) -> bool {
+    strip.enabled() && strip.interact_rect.contains(pos) && ctx.layer_id_at(pos) == Some(strip.layer_id) && ctx.viewport(|v| {
+        v.prev_pass.widgets.get_layer(strip.layer_id)
+            .filter(|w| w.enabled && (w.sense.senses_click() || w.sense.senses_drag()) && w.interact_rect.contains(pos))
+            .last()
+            .is_some_and(|w| w.id == strip.id)
+    })
+}
+
 fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
     // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
     // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
@@ -521,8 +532,15 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
     let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
+    // On the press frame egui can already have dropped the click target but
+    // won't report dragging until the next frame. Only recover mini presses.
+    let quick = id == "mini" && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
     if pressed {
-        let here = resp.is_pointer_button_down_on();
+        let here = if quick {
+            press.is_some_and(|p| mini_background_at(ui.ctx(), &resp, p))
+        } else {
+            resp.is_pointer_button_down_on()
+        };
         ui.ctx().data_mut(|d| d.insert_temp(pressed_here, here));
     } else if !down {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
@@ -530,7 +548,7 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // A press that began in the search box is the field's, whatever the platform's hit test
     // says is on top of it: starting a move there would take the drag text selection needs.
     let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
-    if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+    if !in_box && !resp.double_clicked() && down && (dragging || quick) && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
         // Once: the system moves the window until the button is let go.
         let from = press.map(|p| p * ui.input(|i| i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
@@ -1714,6 +1732,64 @@ mod tap_tests {
         // Outside it, and before the box was ever drawn, the bar still moves the window.
         assert!(!super::press_in_search_box(pos2(50.0, 30.0), Some((box_rect, 7)), 7));
         assert!(!super::press_in_search_box(inside, None, 7));
+    }
+
+    // Both ways of entering the mini use the same strip or pill. Automatic
+    // entry leaves focus in another window; the pill uses a child UI.
+    #[test]
+    fn mini_drag_uses_the_press_origin() {
+        let bg = pos2(50.0, 25.0);
+        let button = pos2(200.0, 25.0);
+        let mut crossed = [0; 2];
+        for pill in [false, true] {
+            for focused in [true, false] {
+                let run = |from, to, quick, cancel, twice| {
+                    let ctx = egui::Context::default();
+                    let rect = Rect::from_min_size(Pos2::ZERO, if pill { vec2(300.0, 56.0) } else { vec2(400.0, 112.0) });
+                    let control = Rect::from_center_size(button, vec2(32.0, 32.0));
+                    let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+                    let mut frames = vec![vec![]];
+                    for _ in 0..if twice { 2 } else { 1 } {
+                        let mut first = vec![Event::PointerMoved(from), press(from, true)];
+                        if quick { first.push(Event::PointerMoved(to)); }
+                        if cancel { first.push(press(to, false)); }
+                        frames.push(first);
+                        frames.push(vec![Event::PointerMoved(to)]);
+                        if !cancel { frames.push(vec![press(to, false)]); }
+                    }
+                    let (mut moves, mut clicks, mut doubles) = (0, 0, 0);
+                    for (n, events) in frames.into_iter().enumerate() {
+                        let raw = RawInput { screen_rect: Some(rect), focused, time: Some(n as f64 * 0.04), events, ..Default::default() };
+                        let mut out = ctx.run_ui(raw, |ui| {
+                            let child = pill.then(|| ui.new_child(egui::UiBuilder::new().max_rect(rect)));
+                            let strip = super::drag_strip(child.as_ref().unwrap_or(ui), rect, "mini");
+                            doubles += usize::from(strip.double_clicked());
+                            clicks += usize::from(ui.interact(control, egui::Id::unique("play"), egui::Sense::CLICK).clicked());
+                        });
+                        out.textures_delta.clear();
+                        for command in &out.viewport_output[&egui::ViewportId::ROOT].commands {
+                            if matches!(command, egui::ViewportCommand::StartDrag) {
+                                assert_eq!(n, if quick { 1 } else { 2 });
+                                moves += 1;
+                            }
+                        }
+                    }
+                    (moves, clicks, doubles)
+                };
+                for quick in [false, true] {
+                    let (moves, clicks, doubles) = run(bg, button, quick, false, false);
+                    assert_eq!((clicks, doubles), (0, 0));
+                    crossed[usize::from(quick)] += moves;
+                    assert_eq!(moves, 1);
+                    assert_eq!(run(bg, pos2(100.0, 25.0), quick, false, false), (1, 0, 0));
+                    assert_eq!(run(button, bg, quick, false, false), (0, 0, 0));
+                }
+                assert_eq!(run(button, button, false, false, false), (0, 1, 0));
+                assert_eq!(run(bg, bg, false, false, true), (0, 0, 1));
+                assert_eq!(run(bg, button, true, true, false), (0, 0, 0));
+            }
+        }
+        assert_eq!(crossed, [4, 4], "two frames, one frame");
     }
 
     #[test]
