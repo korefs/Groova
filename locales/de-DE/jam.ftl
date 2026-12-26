@@ -63,3 +63,8 @@ jam-queue-limit = Deine Warteschlange ist voll ({ $count }). Füge einen Titel h
 jam-explicit-skipped = Ein expliziter Titel von { $name } wurde übersprungen
 jam-guest-added = { $name } hat „{ $title }“ hinzugefügt
 jam-guest-queued-next = { $name } hat „{ $title }“ als Nächstes eingereiht
+
+jam-preview-loading = Private Vorschau · Wird geladen…
+jam-preview-playing = Nur du hörst mit
+jam-preview-finished = Private Vorschau beendet
+jam-preview-failed = Private Vorschau nicht verfügbar

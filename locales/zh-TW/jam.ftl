@@ -63,3 +63,8 @@ jam-queue-limit = 你的待播清單滿了（{ $count }）。等播完一首再�
 jam-explicit-skipped = 已略過 { $name } 加入的兒童不宜歌曲
 jam-guest-added = { $name } 加了「{ $title }」
 jam-guest-queued-next = { $name } 把「{ $title }」排到下一首
+
+jam-preview-loading = 私人試聽 · 載入中…
+jam-preview-playing = 只有你聽得到
+jam-preview-finished = 私人試聽已結束
+jam-preview-failed = 無法私人試聽

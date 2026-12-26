@@ -1822,7 +1822,7 @@ impl App {
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
-            hook_preview: Default::default(),
+            hook_preview: hook_preview::HookPreview::load(get("preview_tip_seen").as_deref() == Some("1")),
             jam: Default::default(),
             jam_server: Default::default(),
             jam_invite: None,
@@ -3527,6 +3527,7 @@ impl App {
         storage.set_string("media_controls", b(self.media_controls));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
+        storage.set_string("preview_tip_seen", b(self.hook_preview.tip_seen));
         storage.set_string("hide_sidebar_settings", b(self.hide_sidebar_settings));
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));

@@ -63,3 +63,8 @@ jam-queue-limit = 대기열이 꽉 찼습니다({ $count }). 한 곡이 재생�
 jam-explicit-skipped = 노골적인 노래 건너뛰기 { $name } 추가됨
 jam-guest-added = { $name }에 “{ $title }”가 추가되었습니다.
 jam-guest-queued-next = { $name }가 다음 대기열에 “{ $title }”를 추가했습니다.
+
+jam-preview-loading = 개인 미리 듣기 · 불러오는 중…
+jam-preview-playing = 나에게만 재생 중
+jam-preview-finished = 개인 미리 듣기 종료
+jam-preview-failed = 개인 미리 듣기를 사용할 수 없습니다

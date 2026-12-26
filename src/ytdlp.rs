@@ -5,8 +5,9 @@
 //! Node fetched for it (`node`), and with QuickJS while that's on its way.
 //!
 //! yt-dlp is downloaded into the app's data folder on first use and refreshed
-//! weekly; QuickJS likewise, only where there's no Node or Deno, and monthly. Both come
-//! from their latest GitHub release and must match the SHA-256 its API gives. The signed-in session is passed as a Netscape cookies file that exists
+//! weekly. Its GitHub release and the Groova fallback both use the upstream
+//! signed checksums. QuickJS comes from GitHub monthly where there's no Node
+//! or Deno. The signed-in session is passed as a Netscape cookies file that exists
 //! only for the duration of the call.
 
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ const ASSET: &str = "yt-dlp_macos";
 #[cfg(all(unix, not(target_os = "macos")))]
 const ASSET: &str = "yt-dlp_linux";
 
-const REPO: &str = "yt-dlp/yt-dlp";
+mod mirror;
 
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -172,38 +173,9 @@ async fn wait_until_open<F: Future<Output = Option<u16>>>(until: tokio::time::In
     }
 }
 
-/// Path to an up-to-date `name` in the data folder, downloading `asset` from the latest
-/// release of GitHub's `repo` if it's missing or older than `max_age`. When a newer one
-/// can't be fetched, the one there goes on being used, and the next song tries again.
-async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str, asset: &str, max_age: Duration) -> anyhow::Result<PathBuf> {
-    let bin = data_dir.join(name);
-    let fresh = std::fs::metadata(&bin)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age);
-    if fresh {
-        return Ok(bin);
-    }
-    match fetch(http, &bin, repo, asset).await {
-        Err(e) if bin.is_file() => {
-            let days = std::fs::metadata(&bin).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs() / 86400);
-            let age = days.map_or_else(String::new, |d| format!(", {d} days old"));
-            let version = if name == BIN {
-                let bin = bin.clone();
-                tokio::task::spawn_blocking(move || version_of(&bin)).await.ok().flatten().map(|v| format!(" {v}"))
-            } else {
-                None
-            };
-            log::warn!("couldn't fetch a newer {name}, using the one here ({name}{}{age}): {e:#}", version.unwrap_or_default());
-        }
-        r => r?,
-    }
-    Ok(bin)
-}
-
-/// The app's yt-dlp binary, fetched or refreshed as `ensure` does, for reading browser
-/// cookies (`browser_cookies`).
+/// All callers share the same on-demand check, including the first sign-in.
 pub(crate) async fn ensure_bin(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathBuf> {
-    ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await
+    mirror::ensure(http, data_dir).await
 }
 
 /// A system or portable yt-dlp config can reject the command before it reads
@@ -239,24 +211,36 @@ fn version_of(bin: &Path) -> Option<String> {
     Some(v)
 }
 
-/// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
-/// GitHub's API gives for it: it's a program this app runs, with the session's cookies.
-async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> anyhow::Result<()> {
-    let get = |url: String, secs: u64| async move { http.get(url).timeout(Duration::from_secs(secs)).send().await?.error_for_status() };
-    let release: Value = crate::update::github_api(http, &format!("https://api.github.com/repos/{repo}/releases/latest")).await?.json().await?;
-    let (url, want) = download_of(&release, asset).ok_or_else(|| anyhow::anyhow!("{repo}'s latest release has no {asset} with a SHA-256"))?;
-    log::info!("downloading {asset}");
-    let bytes = get(url, 120).await?.bytes().await?;
-    let got = format!("{:x}", Sha256::digest(&bytes));
-    anyhow::ensure!(got == want, "{asset}'s SHA-256 is {got}, not {want}");
-    let tmp = bin.with_extension("part");
-    std::fs::write(&tmp, &bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+/// QuickJS is independent of the yt-dlp mirror.
+async fn quickjs(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathBuf> {
+    let bin = data_dir.join(QJS);
+    if mirror::fresh(&bin, QJS_MAX_AGE) { return Ok(bin); }
+    let fetch = async {
+        let url = format!("https://api.github.com/repos/{QJS_REPO}/releases/latest");
+        let release: Value = crate::update::github_api(http, &url).await?.json().await?;
+        let (url, want) = download_of(&release, QJS_ASSET).ok_or_else(|| anyhow::anyhow!("missing {QJS_ASSET} or SHA-256"))?;
+        let bytes = http.get(url).timeout(Duration::from_secs(120)).send().await?.error_for_status()?.bytes().await?;
+        install(&bin, &bytes, &want)
+    };
+    if let Err(e) = fetch.await {
+        if !bin.is_file() { return Err(e); }
+        log::warn!("couldn't refresh {QJS}, keeping the installed version: {e:#}");
     }
-    std::fs::rename(&tmp, bin)?;
+    Ok(bin)
+}
+
+fn install(bin: &Path, bytes: &[u8], want: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    anyhow::ensure!(format!("{:x}", Sha256::digest(bytes)) == want, "helper SHA-256 mismatch");
+    crate::cache::write_with(bin, |f| {
+        f.write_all(bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -287,7 +271,7 @@ fn has_runtime() -> bool {
 
 /// `cancel`: the stream isn't wanted any more, so a wait for it ends (`Cancelled`).
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
-    let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
+    let bin = ensure_bin(http, data_dir).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
     // Node or Deno installed, or the Node fetched for it. Until that's here, QuickJS, at
     // about twice the time a song.
@@ -297,7 +281,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
         Some(format!("node:{}", node.display()))
     } else {
         crate::node::fetch_later(http, data_dir);
-        match ensure(http, data_dir, QJS, QJS_REPO, QJS_ASSET, QJS_MAX_AGE).await {
+        match quickjs(http, data_dir).await {
             Ok(p) => Some(format!("quickjs:{}", p.display())),
             Err(e) => {
                 log::warn!("no Node or Deno, and QuickJS couldn't be fetched: {e:#}");
@@ -836,8 +820,7 @@ WARNING: [youtube] n challenge solving failed
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let http = reqwest::Client::builder().user_agent(crate::APP_NAME).build().unwrap();
-            for (name, repo, asset, flag) in [(BIN, REPO, ASSET, "--version"), (QJS, QJS_REPO, QJS_ASSET, "--help")] {
-                let bin = ensure(&http, &dir, name, repo, asset, MAX_AGE).await.unwrap();
+            for (name, bin, flag) in [(BIN, ensure_bin(&http, &dir).await.unwrap(), "--version"), (QJS, quickjs(&http, &dir).await.unwrap(), "--help")] {
                 let out = std::process::Command::new(&bin).arg(flag).output().unwrap();
                 println!("{name}: {}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default());
                 assert!(!out.stdout.is_empty(), "{name} didn't run");

@@ -63,3 +63,8 @@ jam-queue-limit = قائمة الانتظار ممتلئة ({ $count }). أضف 
 jam-explicit-skipped = تم تخطي أغنية ذات محتوى صريح أضافها { $name }
 jam-guest-added = أضاف { $name } «{ $title }»
 jam-guest-queued-next = أضاف { $name } «{ $title }» لتُشغَّل تالياً
+
+jam-preview-loading = معاينة خاصة · جارٍ التحميل…
+jam-preview-playing = أنت وحدك تسمع المقتطف
+jam-preview-finished = انتهت المعاينة الخاصة
+jam-preview-failed = المعاينة الخاصة غير متاحة

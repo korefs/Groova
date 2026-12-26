@@ -65,3 +65,7 @@ recognize-cancel = Anulează
 recognize-dismiss = Închide
 toast-lyrics-saved = Versuri salvate
 toast-lyrics-reset-failed = Nu s-au putut reseta versurile
+
+song-preview-tip = Sfat: Ține apăsată tasta { $key } și treci cursorul peste o melodie pentru a asculta un fragment.
+song-preview-hold-tip = Ține apăsată tasta { $key } pentru a asculta mai mult.
+song-preview-failed = Previzualizare indisponibilă
