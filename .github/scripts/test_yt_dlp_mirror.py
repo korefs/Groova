@@ -76,6 +76,22 @@ class Publish(unittest.TestCase):
         mirror.publish(self.directory, release("2"))
         self.assertEqual(self.writes, [*wanted.values(), mirror.LATEST])
 
+    def test_rechecking_the_same_release_preserves_the_previous_files(self):
+        for self.version in ("1", "2"):
+            mirror.publish(self.directory, release(self.version))
+        before = self.bucket.copy()
+        self.writes.clear()
+        mirror.publish(self.directory, release("2"))
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.bucket, before)
+
+        # Repairing a missing file and refreshing metadata isn't a rotation.
+        missing = mirror.objects(release("2"))[mirror.ASSETS[0]]
+        del self.bucket[missing]
+        mirror.publish(self.directory, {**release("2"), "signature": "renewed"})
+        self.assertEqual(self.writes, [missing, mirror.LATEST])
+        self.assertEqual(set(self.bucket), set(before))
+
     def test_expiry_preserves_current_previous_and_unrelated_keys(self):
         self.bucket["yt-dlp/other.bin"] = b"unmanaged"
         for self.version in ("1", "2", "3"):

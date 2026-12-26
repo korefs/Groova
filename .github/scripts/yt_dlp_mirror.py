@@ -79,11 +79,14 @@ def publish(directory, manifest):
         r2("put-object", "--key", LATEST, "--body", latest,
            "--content-type", "application/json", "--cache-control", "public, max-age=3600")
 
-    # Keep the prior release for clients with cached metadata. Never expire
-    # the active release just because upstream has been quiet for a month.
-    keep = set(wanted.values())
-    if previous:
-        keep.update(objects(previous).values())
+    # Only a rotation gives us both releases to protect. On a recheck,
+    # latest.json already describes the current files, even after a repair.
+    if not previous:
+        return
+    prior = objects(previous)
+    if prior == wanted:
+        return
+    keep = set(wanted.values()) | set(prior.values())
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     for key, modified in existing.items():
         if key not in keep and re.fullmatch(r"yt-dlp/[0-9a-f]{64}\.bin", key):
