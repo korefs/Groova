@@ -6,6 +6,7 @@
 //! (Discord rate-limits activity updates) and reconnects every 15 s while Discord is
 //! closed.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
@@ -19,6 +20,30 @@ use crate::APP_NAME;
 const CLIENT_ID: &str = "1521756469433991299";
 
 const RETRY: Duration = Duration::from_secs(15);
+
+const MAX_SENDS: usize = 5;
+// Allow a second for the remote clock on top of Discord's 20 seconds.
+const WINDOW: Duration = Duration::from_secs(21);
+
+#[derive(Default)]
+struct SendWindow(VecDeque<Instant>);
+
+impl SendWindow {
+    fn wait(&self, now: Instant, next_try: Instant) -> Duration {
+        let retry = next_try.saturating_duration_since(now);
+        if self.0.len() < MAX_SENDS {
+            return retry;
+        }
+        retry.max(WINDOW.saturating_sub(now.saturating_duration_since(self.0[0])))
+    }
+
+    fn record(&mut self, now: Instant) {
+        if self.0.len() == MAX_SENDS {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
+    }
+}
 
 /// What a line of the card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,8 +414,12 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
     let mut want: Option<Card> = None;
     let mut dirty = false;
     let mut next_try = Instant::now();
+    let mut sent = SendWindow::default();
     loop {
-        match rx.recv_timeout(RETRY) {
+        // Keep receiving while rate limited or disconnected. A stop replaces
+        // any pending song; the clear itself also counts toward the limit.
+        let timeout = if dirty { sent.wait(Instant::now(), next_try) } else { RETRY };
+        match rx.recv_timeout(timeout) {
             Ok(p) => {
                 // Let a burst (skip, skip, seek) settle, then send only the last state.
                 std::thread::sleep(Duration::from_millis(400));
@@ -400,13 +429,10 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if !dirty {
+        if !dirty || !sent.wait(Instant::now(), next_try).is_zero() {
             continue;
         }
         if client.is_none() {
-            if Instant::now() < next_try {
-                continue;
-            }
             let mut c = DiscordIpcClient::new(id);
             match c.connect() {
                 Ok(()) => {
@@ -420,6 +446,8 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
             }
         }
         let c = client.as_mut().expect("connected above");
+        // A lost reply doesn't mean Discord missed the update.
+        sent.record(Instant::now());
         let res = match &want {
             Some(card) => c.set_activity(activity(card)),
             None => c.clear_activity(),
@@ -525,6 +553,24 @@ mod tests {
 
     const SONG_URL: &str = "https://music.youtube.com/watch?v=v1";
     const ARTIST_URL: &str = "https://music.youtube.com/channel/UC1";
+
+    #[test]
+    fn presence_limit_rolls_forward_even_after_reconnecting() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut sent = SendWindow::default();
+        for s in 0..5 {
+            assert_eq!(sent.wait(at(s), start), Duration::ZERO);
+            sent.record(at(s));
+        }
+        assert_eq!(sent.wait(at(5), start), Duration::from_secs(16));
+        assert_eq!(sent.wait(at(5), at(5) + RETRY), Duration::from_secs(16));
+        assert_eq!(sent.wait(at(20), at(25)), Duration::from_secs(5));
+        assert_eq!(sent.wait(at(21), start), Duration::ZERO);
+        sent.record(at(21));
+        assert_eq!(sent.wait(at(21), start), Duration::from_secs(1));
+        assert_eq!(sent.wait(at(22), start), Duration::ZERO);
+    }
 
     #[test]
     fn defaults_show_groova_and_app_icon() {
