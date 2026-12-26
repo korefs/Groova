@@ -63,3 +63,8 @@ jam-queue-limit = आपकी कतार भरी हुई है ({ $count
 jam-explicit-skipped = जोड़ा गया एक स्पष्ट गाना { $name } छोड़ दिया गया
 jam-guest-added = { $name } ने “{ $title }” जोड़ा
 jam-guest-queued-next = { $name } अगली पंक्ति में “{ $title }” है
+
+jam-preview-loading = निजी झलक · लोड हो रही है…
+jam-preview-playing = सिर्फ़ आपको सुनाई दे रहा है
+jam-preview-finished = निजी झलक समाप्त हुई
+jam-preview-failed = निजी झलक उपलब्ध नहीं है

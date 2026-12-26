@@ -1,21 +1,22 @@
 //! Outside a jam the hook replaces playback for a moment. In a jam only the local
 //! output hears a second stream; neither the queue nor the transport is involved.
 
-use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use egui::{Context, Event, Id, Key, LayerId, Modifiers, PointerButton, RawInput, Rect, Response, Ui, vec2};
 
-use crate::audio::{AudioCmd, PrivatePreview, PrivateState};
+use crate::audio::{AudioCmd, PreviewHandle, PreviewState};
 use crate::backend::Req;
 use crate::model::Track;
 use crate::theme::{self, icon};
 
 use super::{App, mini, shell, widgets};
 
-/// Passing over rows on the way somewhere doesn't start a preview of each.
-const REST: f64 = 0.2;
+/// A tap auditions two seconds of audio. Don't let a slow request start long after release.
+const MIN_PLAY: Duration = Duration::from_secs(2);
 /// Only explicit button holds wait. No backend work before the deadline.
 const BUTTON_HOLD: f64 = 1.5;
+const PREVIEW_KEY: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
 
 #[derive(Clone, Copy)]
 struct Hold {
@@ -44,6 +45,7 @@ struct Targets {
     /// can arrive together, before egui has done the next hit test.
     rows: Vec<(LayerId, Rect)>,
     hovered: Option<(Id, Track)>,
+    tip: Option<Id>,
     button: Option<(Hold, Track)>,
     held: Option<Hold>,
     pill: Option<Rect>,
@@ -62,22 +64,47 @@ impl Room {
     }
 }
 
-struct Private {
+struct Card {
+    track: Track,
+    private: bool,
+    state: PreviewState,
+    elapsed: Duration,
+}
+
+struct Active {
     source: Gesture,
-    id: String,
-    title: String,
-    handle: Option<PrivatePreview>,
-    state: PrivateState,
+    requested: f64,
+    handle: Option<PreviewHandle>,
+    card: Card,
+}
+
+impl Active {
+    fn refresh(&mut self) {
+        if let Some(handle) = &self.handle {
+            self.card.state = handle.state();
+            self.card.elapsed = handle.elapsed();
+            if matches!(self.card.state, PreviewState::Finished | PreviewState::Failed) {
+                self.handle = None;
+            }
+        }
+    }
+
+    fn complete_tap(&self, now: f64) -> bool {
+        matches!(self.source, Gesture::Hover(_)) && match self.card.state {
+            PreviewState::Loading => now - self.requested < MIN_PLAY.as_secs_f64(),
+            PreviewState::Playing => self.card.elapsed < MIN_PLAY,
+            PreviewState::Failed | PreviewState::Finished => false,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct HookPreview {
-    resting: Option<(String, f64)>,
-    hover: Option<(Id, f64)>,
     hold: Option<Hold>,
-    /// Outside a jam: a preview that ran its course doesn't start again meanwhile.
-    on: Option<String>,
-    private: Option<Private>,
+    active: Option<Active>,
+    fading: Option<Card>,
+    pub(super) tip_seen: bool,
+    tip_hover: Option<(Id, f64)>,
     captured: [bool; egui::NUM_POINTER_BUTTONS],
     /// Leaving or reconnecting must not turn a held Alt into another preview,
     /// especially a regular one that pauses playback.
@@ -85,38 +112,37 @@ pub(super) struct HookPreview {
 }
 
 impl HookPreview {
+    pub(super) fn load(tip_seen: bool) -> Self {
+        Self { tip_seen, ..Default::default() }
+    }
+
     /// An automatic scroll can put another row under a stationary pointer,
     /// even for one frame before the scroll offset is clamped. Defer it until
     /// release, including while the preview is loading or has run its course.
     pub(super) fn defer_queue_scroll(&self) -> bool {
-        self.private.is_some() || self.hover.is_some() || self.hold.is_some()
+        self.active.as_ref().is_some_and(|p| p.card.private) || self.hold.is_some()
     }
 
     pub(super) fn cancel_private(&mut self) {
-        self.private = None;
+        if self.active.as_ref().is_some_and(|p| p.card.private) { self.active = None; }
+        self.fading = None;
         self.hold = None;
-        self.hover = None;
-        self.resting = None;
         self.wait_for_release = true;
     }
 
-    fn begin(&mut self, ctx: &Context, room: Room) -> Option<Track> {
+    fn begin(&mut self, ctx: &Context, room: Room) {
         if room.active && (!room.ready || !ctx.input(|i| i.focused)) { self.cancel_private(); }
         if ctx.input(|i| i.focused && !i.modifiers.alt) { self.wait_for_release = false; }
         ctx.data_mut(|d| {
             d.insert_temp(row_id(), room);
-            if room.active {
-                let targets = d.get_temp_mut_or_default::<Targets>(row_id());
-                targets.rows.clear();
-                targets.hovered = None;
-                targets.button = None;
-                targets.pill = None;
-                targets.held = self.hold;
-            } else {
-                d.remove::<Targets>(row_id());
-            }
-            d.remove_temp::<Track>(row_id())
-        })
+            let targets = d.get_temp_mut_or_default::<Targets>(row_id());
+            targets.rows.clear();
+            targets.hovered = None;
+            targets.tip = None;
+            targets.button = None;
+            targets.pill = None;
+            targets.held = self.hold;
+        });
     }
 
     /// Remove the *press* before egui assigns it to a row, its drag grip, a
@@ -143,7 +169,11 @@ impl HookPreview {
                     let captured = &mut self.captured[*button as usize];
                     if !pressed { return !std::mem::take(captured); }
                     *captured = false;
-                    if jam && (*modifiers == Modifiers::ALT || (modifiers.is_none() && mods == Modifiers::ALT)) {
+                    let alt = *modifiers == Modifiers::ALT || (modifiers.is_none() && mods == Modifiers::ALT);
+                    // An Alt-click isn't a hover, even when the room captures
+                    // the click before it reaches the row.
+                    if alt { self.wait_for_release = true; }
+                    if jam && alt {
                         let top = ctx.layer_id_at(*pos);
                         *captured = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).rows.iter()
                             .any(|(layer, rect)| rect.contains(*pos) && top.is_none_or(|l| *layer == l)));
@@ -194,22 +224,27 @@ pub(super) fn pill_bounds(ctx: &Context, rect: Rect) {
 fn target(resp: &Response, t: &Track, regular: bool, id: Id) -> bool {
     let ctx = &resp.ctx;
     let room = ctx.data(|d| d.get_temp::<Room>(row_id())).unwrap_or_default();
-    if room.active {
-        capture_area(resp);
-        if room.allows(t) && resp.enabled() && resp.visible()
-            && let Some(at) = ctx.input(|i| i.pointer.hover_pos().filter(|_| i.modifiers == Modifiers::ALT && !i.pointer.any_down()))
-            && screen_rect(resp).contains(at) && ctx.layer_id_at(at).is_none_or(|l| l == resp.layer_id)
-        {
-            ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).hovered = Some((id, t.clone())));
-        }
-    } else if regular && ctx.input(|i| i.modifiers.alt) && widgets::pointer_on(resp) {
-        ctx.data_mut(|d| d.insert_temp(row_id(), t.clone()));
+    if room.active { capture_area(resp); }
+    let eligible = if room.active { room.allows(t) } else { regular };
+    if eligible && resp.enabled() && resp.visible()
+        && let Some((at, mods)) = ctx.input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()).map(|p| (p, i.modifiers)))
+        && screen_rect(resp).contains(at) && ctx.layer_id_at(at).is_none_or(|l| l == resp.layer_id)
+    {
+        ctx.data_mut(|d| {
+            let targets = d.get_temp_mut_or_default::<Targets>(row_id());
+            if mods == Modifiers::ALT {
+                let key = if room.active { id } else { row_id().with(&t.id) };
+                targets.hovered = Some((key, t.clone()));
+            } else if mods.is_none() && regular {
+                targets.tip = Some(row_id().with(&t.id));
+            }
+        });
     }
     ctx.data(|d| d.get_temp::<String>(playing_id())).is_some_and(|id| id == t.id)
 }
 
 pub(super) fn available(ui: &Ui, t: &Track) -> bool {
-    ui.data(|d| d.get_temp::<Room>(row_id())).is_some_and(|room| room.allows(t))
+    ui.data(|d| d.get_temp::<Room>(row_id())).is_some_and(|room| room.active && room.allows(t))
 }
 
 /// The release isn't a menu action. Require a fresh press so moving off and
@@ -242,8 +277,8 @@ pub(super) fn button(resp: Response, t: &Track) {
         }
         None
     });
-    let hint = crate::tr!("jam-preview-hint");
-    ctx.accesskit_node_builder(resp.id, |node| node.set_description(hint));
+    let hint = crate::tr!("jam-preview-hint", key = PREVIEW_KEY);
+    ctx.accesskit_node_builder(resp.id, |node| node.set_description(hint.as_str()));
     if let Some(hold) = hold {
         if matches!(hold.source, Gesture::Pointer(_)) { ctx.stop_dragging(); }
         let left = hold.deadline - ctx.input(|i| i.time);
@@ -258,152 +293,193 @@ pub(super) fn button(resp: Response, t: &Track) {
 }
 
 fn ready(app: &App, ctx: &Context) -> bool {
-    app.jam.connected() && !app.destination.is_remote() && !app.window_hidden && app.mini.layout(ctx) != mini::Layout::Blank
+    (!app.jam.active() || app.jam.connected()) && !app.destination.is_remote()
+        && !app.window_hidden && app.mini.layout(ctx) != mini::Layout::Blank && ctx.input(|i| i.focused)
 }
 
 /// Before layout, including logic-only frames while the window is hidden.
 pub(super) fn tick(app: &mut App, ctx: &Context) {
     let room = Room { active: app.jam.active(), ready: ready(app, ctx), hide_explicit: app.hide_explicit };
-    let st = &mut app.hook_preview;
-    let row = st.begin(ctx, room);
-    let alt = shell::alt_alone(ctx);
-    if room.active { return; }
-    let now = ctx.input(|i| i.time);
-    let row = row.filter(|_| !st.wait_for_release);
-    match &row {
-        Some(t) if st.resting.as_ref().is_some_and(|(id, _)| *id == t.id) => {}
-        Some(t) => st.resting = Some((t.id.clone(), now)),
-        None => st.resting = None,
-    }
-    let rested = st.resting.as_ref().map_or(0.0, |(_, since)| now - since);
-    let want = row.filter(|_| alt && rested >= REST);
-    if want.as_ref().map(|t| &t.id) != st.on.as_ref() {
+    if !room.ready {
         end_regular(app);
-        if let Some(t) = want {
-            let seq = app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed) + 1;
-            log::info!("hook preview of {} asked for", t.id);
-            app.hook_preview.on = Some(t.id.clone());
-            app.backend.request(Req::HookPreview { track: t, seq });
-        }
+        app.hook_preview.tip_hover = None;
     }
-    let st = &app.hook_preview;
-    let playing = st.on.clone().filter(|_| app.audio.status.previewing.load(Ordering::Relaxed));
-    set_playing(ctx, playing);
-    if st.on.is_some() {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
-    } else if st.resting.is_some() && rested < REST {
-        ctx.request_repaint_after_secs((REST - rested) as f32);
-    }
+    app.hook_preview.begin(ctx, room);
+    // Track chords even outside the list. Only the replay graph needs a delay.
+    shell::alt_alone(ctx, 0.0);
 }
 
-/// End a regular preview *before* opening a connection, never as part of
-/// starting or stopping a private one.
 pub(super) fn end_regular(app: &mut App) {
-    if app.hook_preview.on.take().is_some() {
-        app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed);
+    if app.hook_preview.active.as_ref().is_some_and(|p| !p.card.private) {
+        app.hook_preview.active = None;
         app.audio.send(AudioCmd::EndPreview);
     }
 }
 
-fn set_playing(ctx: &Context, playing: Option<String>) {
-    ctx.data_mut(|d| match playing {
-        Some(id) => { d.insert_temp(playing_id(), id); },
-        None => d.remove::<String>(playing_id()),
-    });
-}
-
 impl HookPreview {
-    /// Resolve this pass's hit: leaving the area or closing the menu drops the
-    /// guard immediately. A row can change under a stationary pointer when the
-    /// room advances. Keep the original excerpt until the gesture changes.
+    /// Resolve the row on the same pass as the key press. In a room a shared
+    /// song change can replace the track under a stationary pointer.
     fn next(&mut self, ctx: &Context) -> Option<(Gesture, Track)> {
         let (hovered, button) = ctx.data_mut(|d| {
             let targets = d.get_temp_mut_or_default::<Targets>(row_id());
             (targets.hovered.take(), targets.button.take())
         });
         self.hold = button.as_ref().map(|(hold, _)| *hold);
+        let now = ctx.input(|i| i.time);
         let want = if let Some((hold, track)) = button {
-            self.hover = None;
-            (ctx.input(|i| i.time) >= hold.deadline).then_some((hold.source, track))
-        } else if let Some((id, track)) = hovered.filter(|_| !self.wait_for_release) {
-            let now = ctx.input(|i| i.time);
-            let (last, since) = self.hover.get_or_insert((id, now));
-            if *last != id {
-                *last = id;
-                *since = now;
-            }
-            let left = REST - (now - *since);
-            if left > 0.0 { ctx.request_repaint_after_secs(left as f32); }
-            (shell::alt_alone(ctx) && left <= 0.0).then_some((Gesture::Hover(id), track))
+            (now >= hold.deadline).then_some((hold.source, track))
         } else {
-            self.hover = None;
-            None
+            hovered.filter(|_| !self.wait_for_release && shell::alt_alone(ctx, 0.0))
+                .map(|(id, track)| (Gesture::Hover(id), track))
         };
-        if want.as_ref().map(|(source, _)| *source) == self.private.as_ref().map(|p| p.source) {
-            return None;
+        if let Some(active) = &mut self.active {
+            active.refresh();
+            if want.as_ref().is_some_and(|(source, _)| *source == active.source) { return None; }
+            // Only an ordinary release gets a tail. New previews, clicks,
+            // shortcuts and loss of focus take precedence over a tap.
+            if want.is_none() && active.complete_tap(now)
+                && ctx.input(|i| i.focused && i.modifiers.is_none() && !i.pointer.any_down()
+                    && !i.events.iter().any(|e| matches!(e, Event::PointerButton { pressed: true, .. } | Event::Key { pressed: true, .. })))
+            {
+                return None;
+            }
+            self.fading = self.active.take().map(|p| p.card);
         }
-        self.private = None;
         want
+    }
+
+    /// Wait for a real hover, with a random delay so passing through a list
+    /// doesn't always produce a tip at the same point.
+    fn tip_due(&mut self, ctx: &Context, row: Option<Id>) -> bool {
+        use std::hash::BuildHasher;
+        let Some(id) = row else { self.tip_hover = None; return false };
+        if self.tip_seen { return false; }
+        let now = ctx.input(|i| i.time);
+        let due = match self.tip_hover {
+            Some((last, due)) if last == id => due,
+            _ => {
+                let jitter = std::collections::hash_map::RandomState::new().hash_one(id) % 800;
+                let due = now + 0.5 + jitter as f64 / 1000.0;
+                self.tip_hover = Some((id, due));
+                due
+            }
+        };
+        let left = due - now;
+        if left > 0.0 {
+            ctx.request_repaint_after_secs(left as f32);
+            return false;
+        }
+        self.tip_seen = true;
+        true
     }
 }
 
 pub(super) fn finish(app: &mut App, ctx: &Context) {
-    if !app.jam.active() { return; }
-    if !ready(app, ctx) || !ctx.input(|i| i.focused) {
-        app.hook_preview.cancel_private();
-        set_playing(ctx, None);
+    let private = app.jam.active();
+    if !ready(app, ctx) {
+        end_regular(app);
+        if private { app.hook_preview.cancel_private(); }
+        ctx.data_mut(|d| d.remove_temp::<String>(playing_id()));
         return;
     }
     let st = &mut app.hook_preview;
-    if let Some((source, track)) = st.next(ctx) {
-        st.private = Some(Private {
-            source, id: track.id.clone(), title: track.title.clone(),
-            handle: Some(app.backend.private_preview(track)), state: PrivateState::Loading,
+    let regular = st.active.as_ref().is_some_and(|p| !p.card.private);
+    let want = st.next(ctx);
+    if regular && st.active.is_none() { app.audio.send(AudioCmd::EndPreview); }
+    if let Some((source, track)) = want {
+        let handle = if private {
+            app.backend.private_preview(track.clone())
+        } else {
+            let (handle, ticket) = PreviewHandle::new(app.audio.status.preview_seq.clone());
+            app.backend.request(Req::HookPreview { track: track.clone(), ticket });
+            handle
+        };
+        if matches!(source, Gesture::Hover(_)) { st.tip_seen = true; }
+        st.active = Some(Active {
+            source, handle: Some(handle), requested: ctx.input(|i| i.time),
+            card: Card { track, private, state: PreviewState::Loading, elapsed: Duration::ZERO },
         });
     }
-    let Some(p) = &mut st.private else {
-        set_playing(ctx, None);
-        return;
-    };
-    if let Some(handle) = &p.handle {
-        p.state = handle.state();
-        if matches!(p.state, PrivateState::Finished | PrivateState::Failed) {
-            // Keep the result, not the handle, until the gesture ends.
-            p.handle = None;
+    let card = st.active.as_ref().map(|p| &p.card);
+    ctx.data_mut(|d| {
+        if let Some(c) = card.filter(|c| c.state == PreviewState::Playing) {
+            d.insert_temp(playing_id(), c.track.id.clone());
         } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            d.remove_temp::<String>(playing_id());
+        }
+    });
+    if st.active.as_ref().is_some_and(|p| p.handle.is_some()) {
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+    let opacity = theme::anim_bool(ctx, "preview-visible", card.is_some(), 0.16);
+    if card.is_some() || opacity <= 0.0 { st.fading = None; }
+    if let Some(c) = card.or(st.fading.as_ref()) {
+        player(ctx, c, app.accent, opacity);
+    }
+    if !st.tip_seen {
+        let row = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).tip);
+        let eligible = st.active.is_none() && app.playing() && app.toast.is_none() && app.dialog.is_none()
+            && app.current().is_some_and(|t| Some(row_id().with(&t.id)) != row);
+        if app.hook_preview.tip_due(ctx, row.filter(|_| eligible)) {
+            app.toast(crate::tr!("song-preview-tip", key = PREVIEW_KEY));
+            ctx.request_repaint();
         }
     }
-    set_playing(ctx, (p.state == PrivateState::Playing).then(|| p.id.clone()));
-    player(ctx, p, app.accent);
 }
 
-fn player(ctx: &Context, p: &Private, accent: egui::Color32) {
-    let status = match p.state {
-        PrivateState::Loading => crate::tr!("jam-preview-loading"),
-        PrivateState::Playing => crate::tr!("jam-preview-playing"),
-        PrivateState::Finished => crate::tr!("jam-preview-finished"),
-        PrivateState::Failed => crate::tr!("jam-preview-failed"),
+fn player(ctx: &Context, p: &Card, accent: egui::Color32, opacity: f32) {
+    let status = match (p.private, p.state) {
+        (true, PreviewState::Loading) => crate::tr!("jam-preview-loading"),
+        (true, PreviewState::Playing) => crate::tr!("jam-preview-playing"),
+        (true, PreviewState::Finished) => crate::tr!("jam-preview-finished"),
+        (true, PreviewState::Failed) => crate::tr!("jam-preview-failed"),
+        (false, PreviewState::Loading) => crate::tr!("ui-loading"),
+        (false, PreviewState::Failed) => crate::tr!("song-preview-failed"),
+        (false, _) => "",
     };
     let pill = ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(row_id()).pill);
     let screen = pill.unwrap_or_else(|| ctx.content_rect().shrink(12.0));
-    let size = vec2(screen.width().min(318.0), screen.height().min(62.0));
+    let size = vec2(screen.width().min(328.0), screen.height().min(if p.private { 90.0 } else { 76.0 }));
+    if size.x < 158.0 || size.y < 48.0 { return; }
     let mut pos = screen.right_top() - vec2(size.x, 0.0);
     if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| Rect::from_min_size(pos, size).expand(8.0).contains(at)) {
         pos = screen.left_bottom() - vec2(0.0, size.y);
     }
     // Never steal the hover which keeps the preview alive.
-    egui::Area::new(Id::unique("private-preview")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pos).show(ctx, |ui| {
+    egui::Area::new(Id::unique("hook-preview-card")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pos).show(ctx, |ui| {
+        ui.set_opacity(opacity);
         let (r, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} · {status}", p.title)));
+        let artist = p.track.artist_line();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} · {artist} {status}", p.track.title)));
         widgets::soft_shadow(ui, r, 14.0, 18.0, 0.25);
         ui.painter().rect_filled(r, 14.0, theme::menu_fill_solid());
         ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, theme::glass(0.14)), egui::StrokeKind::Inside);
-        let center = r.left_center() + vec2(31.0, 0.0);
-        ui.painter().circle_filled(center, 20.0, accent);
-        widgets::icon_at(ui, center, icon::HEADPHONES, 20.0, theme::on_fill(accent));
-        widgets::text_at_elided(ui, r.min + vec2(62.0, 11.0), &p.title, theme::semibold(15.0), theme::text(), r.width() - 76.0);
-        widgets::text_at_elided(ui, r.min + vec2(62.0, 33.0), status, theme::regular(13.0), theme::text_dim(), r.width() - 76.0);
+        let side = (r.height() - 20.0).min(66.0);
+        let cover = Rect::from_min_size(r.left_center() + vec2(10.0, -side / 2.0), vec2(side, side));
+        widgets::paint_song_cover(ui, cover, &p.track, 8.0);
+        let left = cover.right() + 12.0;
+        let width = r.right() - left - 42.0;
+        let top = r.top() + if r.height() < 66.0 { (r.height() - 38.0) / 2.0 } else if p.private { 9.0 } else { 12.0 };
+        let line = |y, text: &str, font, color| widgets::text_at_elided(ui, egui::pos2(left, y), text, font, color, width);
+        line(top, &p.track.title, theme::semibold(15.0), theme::text());
+        let extra = !status.is_empty() && r.height() >= 85.0;
+        line(top + 20.0, if !extra && !status.is_empty() { status } else { &artist }, theme::regular(13.0), theme::text_dim());
+        if extra { line(top + 38.0, status, theme::regular(12.0), accent); }
+        let center = r.right_center() - vec2(23.0, 4.0);
+        if p.state == PreviewState::Playing {
+            widgets::equalizer(ui, Rect::from_center_size(center, vec2(18.0, 18.0)), ctx.input(|i| i.time), true, accent);
+        } else {
+            widgets::icon_at(ui, center, icon::HEADPHONES, 18.0, accent);
+        }
+        if r.height() >= 66.0 {
+            let bar = Rect::from_min_size(egui::pos2(left, r.bottom() - 15.0), vec2(r.right() - left - 14.0, 3.0));
+            ui.painter().rect_filled(bar, 2.0, theme::glass(0.14));
+            let duration = p.track.duration.filter(|&s| s > 0).unwrap_or(crate::hook::PREVIEW_SECS).min(crate::hook::PREVIEW_SECS);
+            let progress = (p.elapsed.as_secs_f32() / duration as f32).min(1.0);
+            if progress > 0.0 {
+                ui.painter().rect_filled(bar.with_max_x(left + bar.width() * progress), 2.0, accent);
+            }
+        }
     });
 }
 
@@ -464,7 +540,7 @@ mod tests {
             self.st.filter(&ctx, &mut raw, self.room.active);
             let mut output = ctx.run_ui(raw, |ui| {
                 self.st.begin(&ctx, self.room);
-                shell::alt_alone(&ctx);
+                shell::alt_alone(&ctx, 0.0);
                 crate::ui::row_drag::grip(ui, &mut self.drag, Id::unique("list"), 0, &self.track);
                 let (r, resp) = ui.allocate_exact_size(vec2(380.0, 56.0), Sense::click());
                 row(&resp, &self.track, true);
@@ -475,9 +551,12 @@ mod tests {
                 if available(ui, &self.track) {
                     button(ui.interact(r.with_min_x(240.0), Id::unique("listen"), Sense::click()), &self.track);
                 }
-                if self.room.active && let Some((source, t)) = self.st.next(&ctx) {
+                if let Some((source, t)) = self.st.next(&ctx) {
                     self.starts += 1;
-                    self.st.private = Some(Private { source, id: t.id, title: t.title, handle: None, state: PrivateState::Failed });
+                    self.st.active = Some(Active {
+                        source, requested: ctx.input(|i| i.time), handle: None,
+                        card: Card { track: t, private: self.room.active, state: PreviewState::Failed, elapsed: Duration::ZERO },
+                    });
                 }
             });
             self.hint = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == crate::tr!("jam-preview-hold")));
@@ -517,26 +596,127 @@ mod tests {
     }
 
     #[test]
+    fn both_cards_show_the_song_and_artist_but_only_a_room_mentions_private_playback() {
+        let ctx = Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        for private in [false, true] {
+            let track = Track {
+                title: "First song".into(),
+                artists: vec![crate::model::Link { name: "First artist".into(), id: None }],
+                ..Default::default()
+            };
+            let card = Card { track, private, state: PreviewState::Playing, elapsed: Duration::from_secs(1) };
+            let draw = || {
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |_| player(&ctx, &card, theme::RED, 1.0));
+                output.textures_delta.clear();
+                output
+            };
+            // The first pass sizes the floating area.
+            let _ = draw();
+            let output = draw();
+            let labels: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            }).collect();
+            assert!(labels.contains(&"First song") && labels.contains(&"First artist"), "{labels:?}");
+            assert_eq!(labels.contains(&crate::tr!("jam-preview-playing")), private);
+        }
+    }
+
+    #[test]
+    fn a_tap_plays_two_seconds_from_audio_start_and_a_long_hold_ends_on_release() {
+        for private in [false, true] {
+            for elapsed in [0, 1999, 2000, 2100] {
+                let mut h = Harness::new();
+                h.room.active = private;
+                h.frame(vec![Event::PointerMoved(pos2(90.0, 26.0)), Event::ModifiersChanged(Modifiers::ALT)]);
+                assert_eq!(h.starts, 1);
+                let card = &mut h.st.active.as_mut().unwrap().card;
+                card.state = PreviewState::Playing;
+                card.elapsed = Duration::from_millis(elapsed);
+                // Loading time doesn't count toward the two audible seconds.
+                h.time += 3.0;
+                h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                assert_eq!(h.st.active.is_some(), elapsed < 2000);
+                if let Some(p) = &mut h.st.active {
+                    p.card.elapsed = MIN_PLAY;
+                    h.frame(vec![]);
+                    assert!(h.st.active.is_none());
+                }
+                assert_eq!(h.starts, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn pending_taps_expire_and_another_song_or_shortcut_interrupts_the_tail() {
+        let mut h = Harness::new();
+        h.room.active = false;
+        let alt = Event::ModifiersChanged(Modifiers::ALT);
+        let release = Event::ModifiersChanged(Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(pos2(90.0, 26.0)), alt.clone()]);
+        h.st.active.as_mut().unwrap().card.state = PreviewState::Loading;
+        h.frame(vec![release.clone()]);
+        assert!(h.st.active.is_some());
+        h.time += 2.0;
+        h.frame(vec![]);
+        assert!(h.st.active.is_none());
+
+        h.frame(vec![alt.clone()]);
+        h.st.active.as_mut().unwrap().card.state = PreviewState::Playing;
+        h.frame(vec![release]);
+        h.track.id = "second".into();
+        h.frame(vec![alt]);
+        assert_eq!(h.starts, 3);
+        let card = &mut h.st.active.as_mut().unwrap().card;
+        assert_eq!(card.track.id, "second");
+        card.state = PreviewState::Playing;
+        h.frame(vec![key(Key::ArrowLeft, true)]);
+        assert!(h.st.active.is_none());
+    }
+
+    #[test]
+    fn the_tip_needs_a_continuous_hover_and_is_not_repeated_after_reload() {
+        let mut h = Harness::new();
+        let row = Some(Id::unique("song"));
+        assert!(!h.st.tip_due(&h.ctx, row));
+        h.time += 2.0;
+        h.frame(vec![]);
+        assert!(!h.st.tip_due(&h.ctx, None));
+        assert!(!h.st.tip_due(&h.ctx, row));
+        h.time += 2.0;
+        h.frame(vec![]);
+        assert!(h.st.tip_due(&h.ctx, row));
+        assert!(!h.st.tip_due(&h.ctx, row));
+        h.st = HookPreview::load(h.st.tip_seen);
+        assert!(!h.st.tip_due(&h.ctx, row));
+        h.time += 2.0;
+        h.frame(vec![]);
+        assert!(!h.st.tip_due(&h.ctx, row));
+    }
+
+    #[test]
     fn hover_is_one_request_even_after_failure_or_a_shared_song_change() {
         let mut h = Harness::new();
         let at = pos2(40.0, 24.0);
         h.frame(vec![Event::ModifiersChanged(Modifiers::ALT), Event::PointerMoved(at)]);
-        assert_eq!(h.starts, 0);
+        assert_eq!(h.starts, 1);
         h.time += 0.4;
         h.frame(vec![]);
         h.track.id = "second".into();
         h.time += 1.0;
         h.frame(vec![]);
         assert_eq!(h.starts, 1);
-        assert_eq!(h.st.private.as_ref().unwrap().id, "first");
+        assert_eq!(h.st.active.as_ref().unwrap().card.track.id, "first");
         h.frame(vec![Event::PointerGone]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
         h.frame(vec![Event::PointerMoved(at)]);
         h.time += 0.4;
         h.frame(vec![]);
         assert_eq!(h.starts, 2);
         h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
     }
 
     #[test]
@@ -574,7 +754,7 @@ mod tests {
         assert_eq!(h.starts, 1);
         h.room.ready = false;
         h.frame(vec![]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
         h.room.ready = true;
         h.frame(vec![]);
         h.time += 1.0;
@@ -594,8 +774,8 @@ mod tests {
             h.time += 0.3;
             h.frame(vec![]);
             assert_eq!(h.starts, 2 * cycle + 1);
-            h.st.private.as_mut().unwrap().state = PrivateState::Finished;
-            h.time += 16.0;
+            h.st.active.as_mut().unwrap().card.state = PreviewState::Finished;
+            h.time += f64::from(crate::hook::PREVIEW_SECS) + 1.0;
             h.frame(vec![]);
             assert_eq!(h.starts, 2 * cycle + 1);
             h.frame(vec![Event::WindowFocused(false), Event::PointerGone]);
@@ -603,7 +783,7 @@ mod tests {
             h.frame(vec![Event::WindowFocused(true), Event::ModifiersChanged(Modifiers::ALT), Event::PointerMoved(at)]);
             h.time += 1.0;
             h.frame(vec![]);
-            assert!(h.st.private.is_none());
+            assert!(h.st.active.is_none());
             h.frame(vec![key(option, false), Event::ModifiersChanged(Modifiers::NONE)]);
             h.frame(vec![Event::PointerMoved(button), press(button, true, Modifiers::NONE)]);
             h.time += 1.6;
@@ -624,7 +804,7 @@ mod tests {
         h.frame(vec![]);
         assert_eq!(h.starts, 1);
         h.frame(vec![key(Key::SuperLeft, true), Event::ModifiersChanged(cmd | Modifiers::ALT)]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
         h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
         // Current flags say Command is up; the separate physical event was lost.
         for cycle in 0..3 {
@@ -645,17 +825,17 @@ mod tests {
         h.frame(vec![Event::WindowFocused(false), up.clone(), Event::WindowFocused(true), alt.clone()]);
         h.time += 2.0;
         h.frame(vec![]);
-        assert_eq!(h.starts, 0);
+        assert_eq!(h.starts, 1);
         for extra in [Modifiers::MAC_CMD | Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::CTRL] {
             h.frame(vec![up.clone(), alt.clone(), Event::ModifiersChanged(Modifiers::ALT | extra), alt.clone()]);
             h.time += 1.0;
             h.frame(vec![]);
-            assert_eq!(h.starts, 0);
+            assert_eq!(h.starts, 1);
         }
         h.frame(vec![up, alt]);
         h.time += 0.25;
         h.frame(vec![]);
-        assert_eq!(h.starts, 1);
+        assert_eq!(h.starts, 2);
     }
 
     #[test]
@@ -677,7 +857,7 @@ mod tests {
             h.room.ready = true;
             h.time += 1.0;
             h.frame(vec![]);
-            assert!(h.st.private.is_none());
+            assert!(h.st.active.is_none());
         }
     }
 
@@ -704,7 +884,7 @@ mod tests {
                     if !release { h.frame(vec![event(false)]); }
                     h.time += 20.0;
                     h.frame(vec![]);
-                    assert!(!h.hint && h.st.private.is_none() && h.st.hold.is_none());
+                    assert!(!h.hint && h.st.active.is_none() && h.st.hold.is_none());
                     assert_eq!((h.starts, h.clicks), (starts, 0));
                 }
             }
@@ -743,13 +923,13 @@ mod tests {
         h.frame(vec![]);
         assert_eq!(h.starts, 1);
         h.frame(vec![Event::PointerMoved(pos2(120.0, 26.0))]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
         h.frame(vec![Event::PointerMoved(at)]);
         h.frame(vec![press(at, false, Modifiers::NONE)]);
         assert_eq!((h.starts, h.clicks), (1, 0));
         h.frame(vec![press(at, true, Modifiers::NONE)]);
         h.frame(vec![press(at, false, Modifiers::NONE)]);
-        assert!(h.st.private.is_none());
+        assert!(h.st.active.is_none());
         assert_eq!((h.starts, h.clicks), (1, 0));
     }
 
@@ -764,13 +944,13 @@ mod tests {
             h.frame(vec![key(k, true)]);
             assert_eq!(h.starts, 1);
             h.frame(vec![key(k, false)]);
-            assert!(h.st.private.is_none());
+            assert!(h.st.active.is_none());
             h.frame(vec![key(k, true)]);
             h.frame(vec![Event::WindowFocused(false)]);
             h.time += BUTTON_HOLD;
             h.frame(vec![Event::WindowFocused(true)]);
             assert_eq!(h.starts, 1);
-            assert!(h.st.private.is_none() && !h.hint);
+            assert!(h.st.active.is_none() && !h.hint);
             assert_eq!(h.clicks, 0);
         }
     }

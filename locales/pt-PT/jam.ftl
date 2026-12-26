@@ -63,3 +63,8 @@ jam-queue-limit = A tua fila está cheia ({ $count }). Adicione outra faixa quan
 jam-explicit-skipped = Uma faixa explícita adicionada por { $name } foi pulada
 jam-guest-added = { $name } adicionou «{ $title }»
 jam-guest-queued-next = { $name } colocou «{ $title }» a seguir
+
+jam-preview-loading = Pré-escuta privada · A carregar…
+jam-preview-playing = Só ouve este excerto no seu dispositivo
+jam-preview-finished = Pré-escuta privada terminada
+jam-preview-failed = Pré-escuta privada indisponível

@@ -1087,7 +1087,7 @@ pub(crate) fn asset_sha256(asset: &serde_json::Value) -> Option<String> {
     asset["digest"].as_str()?.strip_prefix("sha256:").map(str::to_ascii_lowercase)
 }
 
-fn file_sha256(path: &Path) -> std::io::Result<String> {
+pub(crate) fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut hash = Sha256::new();
     std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))

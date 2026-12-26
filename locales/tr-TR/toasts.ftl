@@ -55,3 +55,6 @@ recognize-play = Oynat
 recognize-playlist = Çalma listesine ekle
 recognize-cancel = İptal
 recognize-dismiss = Kapat
+
+song-preview-tip = İpucu: Ön dinleme için { $key } tuşunu basılı tutup imleci şarkının üzerine getirin.
+song-preview-failed = Ön dinleme kullanılamıyor

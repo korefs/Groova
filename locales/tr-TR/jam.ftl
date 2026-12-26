@@ -63,3 +63,8 @@ jam-queue-limit = Sıranız dolu ({ $count }). Biri çaldıktan sonra yeni şark
 jam-explicit-skipped = { $name } adlı kişinin eklediği müstehcen şarkı atlandı
 jam-guest-added = { $name }, “{ $title }” şarkısını ekledi
 jam-guest-queued-next = { $name }, “{ $title }” şarkısını sıradaki yaptı
+
+jam-preview-loading = Özel ön dinleme · Yükleniyor…
+jam-preview-playing = Yalnızca sen duyuyorsun
+jam-preview-finished = Özel ön dinleme bitti
+jam-preview-failed = Özel ön dinleme kullanılamıyor

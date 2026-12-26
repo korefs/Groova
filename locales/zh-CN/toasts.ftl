@@ -55,3 +55,6 @@ recognize-play = 播放
 recognize-playlist = 添加到播放列表
 recognize-cancel = 取消
 recognize-dismiss = 关闭
+
+song-preview-tip = 提示：按住 { $key } 并将鼠标悬停在歌曲上即可试听。
+song-preview-failed = 无法试听

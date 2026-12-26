@@ -63,3 +63,8 @@ jam-queue-limit = התור שלך מלא ({ $count }). אפשר להוסיף ש�
 jam-explicit-skipped = דילגנו על שיר בעל תוכן בוטה ש-{ $name } הוסיף
 jam-guest-added = “{ $title }” נוסף על ידי { $name }
 jam-guest-queued-next = “{ $title }” נוסף כהבא בתור על ידי { $name }
+
+jam-preview-loading = טעינת קטע פרטי…
+jam-preview-playing = רק אתם שומעים את הקטע
+jam-preview-finished = הקטע הפרטי הסתיים
+jam-preview-failed = הקטע הפרטי לא זמין

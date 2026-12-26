@@ -61,3 +61,6 @@ recognize-play = Riproduci
 recognize-playlist = Aggiungi alla playlist
 recognize-cancel = Annulla
 recognize-dismiss = Chiudi
+
+song-preview-tip = Suggerimento: Tieni premuto { $key } e passa il cursore su un brano per ascoltarne un’anteprima.
+song-preview-failed = Anteprima non disponibile

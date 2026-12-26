@@ -63,3 +63,8 @@ jam-queue-limit = Antrean Anda penuh ({ $count }). Tambahkan lagu lain setelah s
 jam-explicit-skipped = Lagu eksplisit yang ditambahkan { $name } dilewati
 jam-guest-added = { $name } menambahkan “{ $title }”
 jam-guest-queued-next = { $name } menempatkan “{ $title }” sebagai lagu berikutnya
+
+jam-preview-loading = Cuplikan pribadi · Memuat…
+jam-preview-playing = Hanya kamu yang mendengar
+jam-preview-finished = Cuplikan pribadi selesai
+jam-preview-failed = Cuplikan pribadi tidak tersedia

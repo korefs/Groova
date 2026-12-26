@@ -31,6 +31,7 @@
           - "src/{airplay,audio,hls,media}/**"
           - "src/{awake,chromecast,destination,dlna,heatmap,hook,jsc,m4a,node,opus,pull,quality,sponsorblock,stream,tv,video,webmusic,ytdlp}.rs"
           - "src/tv/{picture,transport}.rs"
+          - src/ytdlp/**
           - src/testdata/opus.webm
           - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,volume_wheel}.rs"
           - assets/ejs/**

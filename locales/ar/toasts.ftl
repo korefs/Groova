@@ -69,3 +69,6 @@ recognize-play = تشغيل
 recognize-playlist = إضافة إلى قائمة التشغيل
 recognize-cancel = إلغاء
 recognize-dismiss = تجاهل
+
+song-preview-tip = تلميح: اضغط مطولًا على { $key } ومرّر المؤشر فوق أغنية لسماع مقتطف منها.
+song-preview-failed = المعاينة غير متاحة

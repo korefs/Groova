@@ -55,3 +55,6 @@ recognize-play = 재생
 recognize-playlist = 재생목록에 추가
 recognize-cancel = 취소
 recognize-dismiss = 닫기
+
+song-preview-tip = 팁: { $key } 키를 누른 채 곡 위에 마우스를 올리면 미리 들을 수 있어요.
+song-preview-failed = 미리 듣기를 사용할 수 없습니다

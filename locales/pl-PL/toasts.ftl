@@ -65,3 +65,6 @@ recognize-play = Odtwórz
 recognize-playlist = Dodaj do playlisty
 recognize-cancel = Anuluj
 recognize-dismiss = Zamknij
+
+song-preview-tip = Wskazówka: Przytrzymaj { $key } i najedź na utwór, aby usłyszeć fragment.
+song-preview-failed = Podgląd niedostępny

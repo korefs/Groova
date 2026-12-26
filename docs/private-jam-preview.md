@@ -1,11 +1,15 @@
 # Listen privately in a jam — experimental
 
-Hold Alt (Option on Mac) alone over a song, or press and hold **Listen privately** with the pointer, Space or Enter. Only the button shows **Keep holding** immediately and waits 1.5 seconds before requesting audio. Releasing before then cancels it. Release it or move away to hear the room again. The preview lasts up to 15 seconds. It works for a host or guest and doesn't grant any permissions. Use headphones: “private” means this app's local output, not protection against someone in the room hearing your speakers, operating-system routing, or screen/audio capture.
+Hold Alt (Option on Mac) over a song to preview up to 30 seconds. A quick tap plays two seconds from the start of the audio. After that, release the key to return to the room immediately. The card shows the song, artist, progress and a reminder that only you hear it.
+
+You can also hold **Listen privately** with the pointer, Space or Enter for 1.5 seconds. Releasing the button before then cancels the request. Once playing, release the button or move away to hear the room again.
+
+Hosts and guests can preview songs without changing room permissions. Use headphones to keep people nearby from hearing your preview. Your computer can still route or record the local audio.
 
 ## What changes locally
 
 - A guard belongs to one gesture, not the current playback generation. Dropping the guard, replacing it, or changing the output invalidates pending and queued work. A track change in the jam is not a request to resume the old song. Automatic queue scrolling waits until release so a host skip doesn't move a different row under the pointer and restart the preview.
-- The backend looks for a download, then an enabled cache entry, then resolves a separate stream. It uses a known hook or a time-based guess. It doesn't request lyrics or a replay graph for this gesture. It gives the playing stream priority and stops waiting after about 12 seconds. Some formats need much or all of a file to seek. Decoding the excerpt before playing it costs latency and temporary memory (about 5.5 MiB of PCM for 15 seconds of stereo at 48 kHz, plus conversion and decoder buffers).
+- The backend looks for a download, then an enabled cache entry, then resolves a separate stream. It uses a known hook or a time-based guess. It doesn't request lyrics or a replay graph for this gesture. It gives the playing stream priority and stops waiting after about 12 seconds. Some formats need much or all of a file to seek. Decoding the excerpt before playing it costs latency and temporary memory (about 11 MiB of PCM for 30 seconds of stereo at 48 kHz, plus conversion and decoder buffers).
 - The room mixer keeps pulling samples through effects and transitions. Only the local device's final frames are replaced, starting with the first ready preview frame. The preview follows the current volume, uses normalization at decode time, and bypasses room effects. Stopping reveals the room's **current** output, including silence if paused. Device buffering still applies. The normal device-loss policy can pause playback independently of preview.
 - A network speaker never gets this input. The experiment is unavailable when a remote destination is selected. Operating-system virtual devices that identify themselves as local are not distinguishable from physical devices.
 
@@ -31,7 +35,7 @@ The Mac trigger is unknown. In a Linux egui harness with simulated Mac events, 1
 - A Command key-down without its matching physical key-up left a stale key in `keys_down` even when the modifier flags showed only Option. The button still worked. Changing the target and waiting did not help. A delayed key-up followed by a fresh hold restored hover. Modifier flags now determine whether Command, Control or Shift is active; ordinary held keys and quick shortcuts still block the gesture.
 - Releasing and pressing Option again in one input batch could leave the shortcut or reconnect lock in place. Observe the release in event order, not just the final flags. A held key alone on return must not restart a canceled preview.
 
-These are regression cases, not a diagnosis of the reported Mac session. On a Mac, repeat the steps across pages and through focus changes, with and without Command, and after the 15-second limit. If hover stops, note the last gesture, elapsed time, whether the button works, and what restores hover. An automated macOS build does not verify physical keyboard events.
+These are regression cases, not a diagnosis of the reported Mac session. On a Mac, repeat the steps across pages and through focus changes, with and without Command, and after the 30-second limit. If hover stops, note the last gesture, elapsed time, whether the button works, and what restores hover. An automated macOS build does not verify physical keyboard events.
 
 ## Prototype observations
 
