@@ -237,25 +237,17 @@ impl App {
             let (mut body_done, mut closed) = (false, false);
             // Not drawn once another song plays, so nothing is searched or saved for it.
             if !song_changed {
-                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
-                let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
-                    .id(id)
-                    .fixed_size(size)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .open(&mut open)
-                    .show(ctx, |ui| {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                            // The window sizes to what it holds: a set height, so the
-                            // results list below the buttons has the rest of it.
-                            ui.set_height(size.y - 24.0);
-                            body_done = self.manual_lyrics_dialog(ui, d, accent);
-                        });
+                let window = manual_lyrics_window(&d.video_id, size, &mut open).show(ctx, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        // The window sizes to what it holds: a set height, so the
+                        // results list below the buttons has the rest of it.
+                        ui.set_height(size.y - 24.0);
+                        body_done = self.manual_lyrics_dialog(ui, d, accent);
                     });
+                });
                 closed = window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             }
             if lyrics_search_stays(song_changed, body_done, closed) {
@@ -926,6 +918,19 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
+/// The "Search lyrics" window, kept on `Order::Foreground` like `egui::Modal` so the
+/// seek bar's heatmap and knob stay behind it.
+fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mut bool) -> egui::Window<'open> {
+    egui::Window::new(crate::tr!("dialog-lyrics-title"))
+        .id(egui::Id::unique(("lyrics-search-window", video_id)))
+        .order(egui::Order::Foreground)
+        .fixed_size(size)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(open)
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 /// Whether the lyrics search stays open: not once another song plays, its body is done
@@ -1526,6 +1531,50 @@ mod tests {
         assert!(!lyrics_search_stays(true, false, false));
         assert!(!lyrics_search_stays(false, true, false));
         assert!(!lyrics_search_stays(false, false, true));
+    }
+
+    #[test]
+    fn lyrics_search_window_stays_above_middle_overlays() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            check_lyrics_window(theme);
+        }
+    }
+
+    fn check_lyrics_window(theme: egui::Theme) {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut text = String::new();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut open = true;
+        let mut window_layer = None;
+        let mut window_rect = None;
+        for frame in 0..4 {
+            let events = if frame == 3 { vec![egui::Event::Text("song".into())] } else { vec![] };
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let window = super::manual_lyrics_window("song-1", egui::vec2(440.0, 480.0), &mut open)
+                    .show(ui.ctx(), |ui| {
+                        let edit = ui.text_edit_singleline(&mut text);
+                        if frame == 1 {
+                            edit.request_focus();
+                        }
+                    })
+                    .expect("lyrics search window is open");
+                window_layer = Some(window.response.layer_id);
+                window_rect = Some(window.response.rect);
+                let overlay = egui::Area::new(egui::Id::unique("seek-knob-hit"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ui.ctx(), |ui| ui.allocate_exact_size(screen.size(), egui::Sense::hover()));
+                ui.ctx().move_to_top(overlay.response.layer_id);
+            });
+            out.textures_delta.clear();
+        }
+        let layer = window_layer.unwrap();
+        assert_eq!(layer.order, egui::Order::Foreground);
+        assert_eq!(ctx.layer_id_at(window_rect.unwrap().center()), Some(layer));
+        assert!(ctx.egui_wants_keyboard_input());
+        assert_eq!(text, "song");
     }
 
     fn songs(ids: &[&str]) -> Vec<Track> {
