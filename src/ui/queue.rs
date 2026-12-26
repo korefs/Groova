@@ -831,6 +831,24 @@ impl Queue {
         (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned), e.row.clone())).collect(), self.index)
     }
 
+    /// Play next promotes this occurrence, even when it is already next. Keep
+    /// it ahead of transferred requests and out of Smart shuffle's cleanup.
+    pub fn move_next(&mut self, from: usize) -> bool {
+        if from >= self.entries.len() || self.index == Some(from) {
+            return false;
+        }
+        let moved = self.move_track(from, self.index.map_or(0, |i| i + 1));
+        let next = self.index.map_or(0, |i| i + 1);
+        if let Some(entry) = self.entries.get_mut(next)
+            && entry.occurrence_id().is_none()
+        {
+            entry.manual = true;
+            entry.carried = true;
+            self.mixed.remove(&entry.track.id);
+        }
+        moved
+    }
+
     /// Move song `from` to the gap `gap` between songs (0 is above the first), both counted
     /// before the move, as YouTube Music's own queue does: a song already played can come
     /// back after the one playing, and one to come can go before it. The song playing goes
@@ -1050,6 +1068,43 @@ mod tests {
         assert!(!q.plays_elsewhere());
         q.replace(vec![track("radio")], 0, None);
         assert!(!q.plays_elsewhere());
+    }
+
+    #[test]
+    fn moving_next_keeps_the_selected_occurrence_after_shuffle() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into(), None);
+        q.mix_in(vec![track("r1"), track("r2")]);
+        let at = q.entries.iter().position(|e| e.track.id == "r1").unwrap();
+        assert!(q.move_next(at));
+        q.toggle_shuffle();
+        assert_eq!(ids(&q).get(q.index.unwrap() + 1), Some(&"r1"));
+        assert!(!ids(&q).contains(&"r2"));
+    }
+
+    #[test]
+    fn moving_next_preserves_requests_and_does_not_convert_jam_entries() {
+        let mut q = queue(&["past", "now", "X", "last"], 1, Repeat::Off);
+        q.play_next(Entry { carried: true, ..Entry::manual(track("X")) });
+        assert!(q.move_next(0));
+        assert_eq!(ids(&q), ["now", "past", "X", "X", "last"]);
+        assert!(!q.move_next(1) && !q.move_next(0) && !q.move_next(99));
+        q.toggle_shuffle();
+        assert_eq!(&ids(&q)[..3], ["now", "past", "X"]);
+        q.toggle_shuffle();
+        let saved = q.clear().unwrap();
+        assert_eq!(ids(&q), ["now"]);
+        assert_eq!(q.restore(saved, |_| false), Some(false));
+        assert_eq!(ids(&q), ["now", "past", "X", "X", "last"]);
+        assert!(q.manual_to_come(false, false).is_empty());
+        assert!(q.manual_to_come(true, true).is_empty());
+        q.enqueue(Entry::new(track("guest"), Some(JamEntry::new("guest".into(), None))));
+        assert!(q.move_next(5));
+        assert!(!q.entries[1].manual && q.entries[1].jam.is_some());
+        let requests = q.manual_to_come(true, false);
+        q.replace(vec![track("new"), track("end")], 0, None);
+        q.add_many(requests, true);
+        assert_eq!(ids(&q), ["new", "past", "X", "end"]);
     }
 
     #[test]
