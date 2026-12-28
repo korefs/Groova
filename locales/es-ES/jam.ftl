@@ -63,3 +63,8 @@ jam-queue-limit = Tu cola está llena ({ $count }). Añade otra canción cuando 
 jam-explicit-skipped = Se omitió una canción explícita añadida por { $name }
 jam-guest-added = { $name } añadió «{ $title }»
 jam-guest-queued-next = { $name } puso «{ $title }» a continuación
+
+jam-preview-loading = Vista previa privada · Cargando…
+jam-preview-playing = Solo tú lo escuchas
+jam-preview-finished = Vista previa privada finalizada
+jam-preview-failed = Vista previa privada no disponible

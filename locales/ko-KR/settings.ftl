@@ -242,7 +242,7 @@ settings-earlier = 더 일찍
 
 settings-netease-source-desc = 제목, 아티스트, 길이로 NetEase Cloud Music에서 곡을 찾습니다. 중국어 곡에 강하며 중국어 번역과 로마자 표기가 있는 경우가 많습니다.
 settings-lyrics-sources = 가사 출처
-settings-lyrics-sources-note = 이 순서대로 시도했습니다. 건너뛰려면 하나를 끄세요. 가사 아래의 도구 모음은 단일 노래에 대해 다른 가사를 선택합니다.
+settings-lyrics-sources-note = 이 순서대로 시도합니다. 건너뛰려면 끄세요. 지금 재생 중의 ⋯ 메뉴에서 한 곡에만 다른 출처를 고를 수 있습니다.
 settings-lower = 하강
 settings-higher = 더 높음
 
@@ -283,7 +283,7 @@ settings-flat-background-colour = 배경색
 settings-frosted-glass = 젖빛 유리
 settings-frosted-glass-desc = 메뉴와 플로팅 바는 이를 사용하는 테마에서 뒤에 있는 내용을 흐리게 만듭니다. 꺼져, 좀 더 단단해졌어.
 settings-classic-title-bar = 클래식 제목 표시줄
-settings-classic-title-bar-desc = 2.0.2 이전의 창 단추입니다. 오른쪽 위에 네모로 놓이고, 파인 자리에는 들어가지 않습니다. 지금 재생 중 단추와 계정 단추가 다시 그 옆으로 돌아갑니다.
+settings-classic-title-bar-desc = 창 단추가 파인 자리 대신 오른쪽 위에 네모로 놓입니다. 지금 재생 중 단추와 계정 단추가 그 옆에 놓입니다.
 settings-pulse-with-the-music = 음악과 함께 펄스
 settings-pulse-with-the-music-desc = 배경이 움직이는 테마에서 배경은 비트에 따라 부풀어 오른다.
 settings-visualizer = 비주얼라이저
@@ -523,6 +523,9 @@ settings-space = 우주
 settings-next-previous-song = 다음/이전곡
 settings-ctrl = Ctrl
 settings-volume-up-down = 볼륨 업/다운
+settings-other-keyboard-shortcuts = 앱 내 기타 단축키
+settings-shortcut-preview = 노래 미리 듣기
+settings-shortcut-preview-desc = 노래 위에 마우스를 올리고 { $key } 키를 짧게 누르면 { $tap }초, 길게 누르면 최대 { $max }초까지 들을 수 있어요.
 settings-shortcut-seek = 곡에서 5초 뒤로 / 앞으로
 settings-shortcut-command-palette = 명령 팔레트: 페이지, 설정, 재생 목록 및 작업
 settings-search = 찾다

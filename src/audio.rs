@@ -20,8 +20,8 @@ pub use crate::stream::TrackDecoder;
 pub mod eq;
 pub mod limiter;
 mod private;
-pub use private::{PrivatePreview, PrivateState};
-pub(crate) use private::Clip;
+pub use private::{PreviewHandle, PreviewState};
+pub(crate) use private::{Clip, Ticket};
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
@@ -66,8 +66,8 @@ pub enum AudioCmd {
     /// a speaker's own volume alone.
     Refresh,
     /// Play a song's hook over the paused song, `decoder` placed at it, for `hook::PREVIEW_SECS`
-    /// at most; the song plays on afterwards. Dropped unless `seq` is `preview_seq`.
-    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared> },
+    /// at most; the song plays on afterwards. Dropped if the ticket expired.
+    Preview { ticket: Ticket, decoder: TrackDecoder, shared: Arc<Shared> },
     /// A fully buffered excerpt for the current local output only.
     Private(Clip),
     /// Stop the hook preview, and play the song it paused again.
@@ -123,13 +123,10 @@ pub struct AudioStatus {
     pub wanted_gen: AtomicU64,
     /// Generation of the gapless next track currently staged by the UI (0 = none).
     pub staged_gen: AtomicU64,
-    /// The hook preview the UI wants (`AudioCmd::Preview`): a later number calls off one
-    /// still on its way.
-    pub preview_seq: AtomicU64,
-    /// Independent of playback generations: room transitions must keep running.
-    private_epoch: Arc<AtomicU64>,
-    /// A hook preview is playing.
-    pub previewing: AtomicBool,
+    /// Regular previews are canceled by playback changes. Private ones survive
+    /// shared track changes and are canceled independently on device changes.
+    pub(crate) preview_seq: Arc<AtomicU64>,
+    pub(crate) private_epoch: Arc<AtomicU64>,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
@@ -165,6 +162,7 @@ pub struct AudioStatus {
     cast_clock: AtomicBool,
     /// How the network speakers picked are doing, for "Play on" to show.
     remote: std::sync::Mutex<RemoteState>,
+    pub tv: Arc<crate::tv::Screen>,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     crossfade_style: AtomicU32,
@@ -864,6 +862,7 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
 
 /// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` or once `stop` is set.
 struct PreviewSource {
+    ticket: Ticket,
     inner: TrackDecoder,
     stop: Arc<AtomicBool>,
     /// Its normalization, `f32` bits: the setting can change while it plays.
@@ -876,13 +875,13 @@ struct PreviewSource {
     out_at: Option<u64>,
 }
 
-const PREVIEW_FADE: Duration = Duration::from_millis(250);
+const PREVIEW_FADE: Duration = Duration::from_millis(10);
 
 impl PreviewSource {
-    fn new(inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
+    fn new(ticket: Ticket, inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
         let per_sec = rodio::Source::sample_rate(&inner).get() as u64 * rodio::Source::channels(&inner).get() as u64;
         let fade = per_sec * PREVIEW_FADE.as_millis() as u64 / 1000;
-        Self { inner, stop, gain, at: 0, fade, end: per_sec * crate::hook::PREVIEW_SECS as u64, out_at: None }
+        Self { ticket, inner, stop, gain, at: 0, fade, end: per_sec * crate::hook::PREVIEW_SECS as u64, out_at: None }
     }
 }
 
@@ -898,9 +897,11 @@ impl Iterator for PreviewSource {
             return None;
         }
         let into = (self.at as f32 / self.fade.max(1) as f32).min(1.0);
+        let sample = self.inner.next()?;
+        if self.at == 0 { self.ticket.start(); }
         self.at += 1;
         let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
-        self.inner.next().map(|x| x * gain * into * out)
+        Some(sample * gain * into * out)
     }
 }
 
@@ -921,6 +922,7 @@ impl rodio::Source for PreviewSource {
 
 /// A hook preview playing, on a player of its own beside the song's.
 struct Preview {
+    ticket: Ticket,
     player: Player,
     stop: Arc<AtomicBool>,
     gain: Arc<AtomicU32>,
@@ -932,6 +934,7 @@ struct Preview {
 impl Preview {
     /// Fades it out (it goes once quiet: `leaving`).
     fn end(self, leaving: &mut Vec<(Player, Arc<Shared>)>) -> bool {
+        self.ticket.finish();
         self.stop.store(true, Ordering::Relaxed);
         leaving.push((self.player, self.shared));
         self.paused_song
@@ -939,12 +942,12 @@ impl Preview {
 }
 
 /// Stops the hook previews at once, the one playing and those fading out: their device is gone.
-fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) {
+fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>) {
+    if let Some(p) = preview.as_ref() { p.ticket.finish(); }
     for (p, s) in preview.take().map(|p| (p.player, p.shared)).into_iter().chain(leaving.drain(..)) {
         p.stop();
         s.cancel();
     }
-    status.previewing.store(false, Ordering::Relaxed);
 }
 
 /// A song fading out under the next one, kept until it's silent.
@@ -1151,10 +1154,10 @@ const SLEEP_RISE: Duration = Duration::from_millis(300);
 /// fades out anyway.
 const HANDOFF_WAIT: Duration = Duration::from_secs(3);
 
-/// The players' share of the volume: the slider's, or nothing (full) while an AirPlay
-/// speaker plays, the slider then setting the speaker's own volume, which it changes at once.
+/// DLNA TVs can deny volume control even when they allow playback. Keep the
+/// app's gain for these, rather than sending full-scale audio to the TV.
 fn bar_gain(status: &AudioStatus, output: &Output, v: f32) -> f32 {
-    if output.remote.is_some() { 1.0 } else { slider_gain(status, v) }
+    if output.hardware_volume() { 1.0 } else { slider_gain(status, v) }
 }
 
 /// Gain for a volume slider position. Ears hear amplitude roughly logarithmically,
@@ -1334,9 +1337,13 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether a speaker fetches the mix over HTTP (Cast or DLNA).
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().and_then(destination::Stream::pull).is_some()
+    }
+
+    fn hardware_volume(&self) -> bool {
+        matches!(self.remote, Some(destination::Stream::AirPlay(_) | destination::Stream::Chromecast(_)))
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1414,7 +1421,7 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(stream.pull().is_some(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1456,9 +1463,10 @@ impl Output {
             self.connecting = Some((key, attempt));
             self.handshake = self.connecting.clone();
             let back = tx.clone();
+            let screen = status.tv.clone();
             let spawned = std::thread::Builder::new().name("speaker-connect".into()).spawn(move || {
                 let name = members.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
-                let session = destination::Session::connect(kind, &members);
+                let session = destination::Session::connect(kind, &members, screen);
                 let _ = back.send(AudioCmd::Connected { attempt, name, kind, session });
             });
             if let Err(e) = spawned {
@@ -2143,7 +2151,10 @@ fn run(
     // Earliest position in this track or after its latest seek.
     let mut position_start = Duration::ZERO;
     let song_pos = |ms: &AtomicU64| Duration::from_millis(ms.load(Ordering::Relaxed));
-    let tempo = |decoder, from, ms: &Arc<AtomicU64>| tempo::Tempo::new(decoder, status.speed.clone(), from, ms.clone());
+    let tempo = |decoder, from, ms: &Arc<AtomicU64>| {
+        status.tv.follow(ms);
+        tempo::Tempo::new(decoder, status.speed.clone(), from, ms.clone())
+    };
     // Drops any staged or queued gapless track and resets staging state. With `discard`
     // true (the player itself is being cleared, replaced, or ran out), drops a queued entry
     // even if it just started; with `discard` false (ClearNext, Pause, Seek, DeviceLost),
@@ -2218,7 +2229,12 @@ fn run(
             Some(_) => Duration::from_secs(3600),
         };
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
-        match rx.recv_timeout(timeout) {
+        let command = if preview.as_ref().is_some_and(|p| p.player.empty()) {
+            Ok(AudioCmd::EndPreview)
+        } else {
+            rx.recv_timeout(timeout)
+        };
+        match command {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
                     log::debug!("audio: dropping stale generation {generation}");
@@ -2229,7 +2245,6 @@ fn run(
                 status.preview_seq.fetch_add(1, Ordering::Relaxed);
                 if let Some(p) = preview.take() {
                     p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
                 }
                 // Starting up again after being let go is the listener's doing, not the next
                 // song coming along: a speaker that failed gets another go.
@@ -2292,7 +2307,7 @@ fn run(
                 let rate = rodio::Source::sample_rate(&decoder).get();
                 player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
+                if let Some(cast) = output.remote.as_ref().and_then(destination::Stream::pull) {
                     cast.track_ready();
                 }
                 // 0 means the stream didn't say; keep the length the UI already knows.
@@ -2369,6 +2384,7 @@ fn run(
                 current = q.generation;
                 fade_out = q.fade_out;
                 song_ms = q.song_ms;
+                status.tv.follow(&song_ms);
                 position_start = Duration::ZERO;
                 norm = q.norm;
                 seekable = false;
@@ -2434,18 +2450,20 @@ fn run(
                     }
                 }
             }
-            Ok(AudioCmd::Preview { seq, decoder, shared: s }) => {
-                if seq != status.preview_seq.load(Ordering::Relaxed) {
+            Ok(AudioCmd::Preview { ticket, decoder, shared: s }) => {
+                if !ticket.current() {
                     s.cancel();
                     continue;
                 }
                 // A speaker plays the song itself (or pauses all it's sent, AirPlay): nothing
                 // to play a preview beside it on.
                 if output.remote.is_some() || output.connecting.is_some() {
+                    ticket.fail();
                     s.cancel();
                     continue;
                 }
                 if (!output.is_open() || output.default_changed()) && !output.open(tx.clone(), &status) {
+                    ticket.fail();
                     s.cancel();
                     continue;
                 }
@@ -2467,23 +2485,11 @@ fn run(
                 let gain = Arc::new(AtomicU32::new(norm_gain(&status, Some(&s)).to_bits()));
                 let p = Player::connect_new(&output.mixer);
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
-                p.append(PreviewSource::new(decoder, stop.clone(), gain.clone()));
+                p.append(PreviewSource::new(ticket.clone(), decoder, stop.clone(), gain.clone()));
                 p.play();
-                log::info!("audio: hook preview {seq}");
-                preview = Some(Preview { player: p, stop, gain, shared: s, paused_song });
-                status.previewing.store(true, Ordering::Relaxed);
+                log::info!("audio: hook preview");
+                preview = Some(Preview { ticket, player: p, stop, gain, shared: s, paused_song });
                 wake();
-            }
-            Ok(AudioCmd::EndPreview) => {
-                if let Some(p) = preview.take() {
-                    status.previewing.store(false, Ordering::Relaxed);
-                    // Unless paused (or played) meanwhile by the listener: `paused_song` is
-                    // then off.
-                    if p.end(&mut leaving) && !status.playing.load(Ordering::Relaxed) {
-                        let _ = tx.send(AudioCmd::Resume);
-                    }
-                    wake();
-                }
             }
             // Paused by the listener (or the sleep timer) during a preview: it stays paused after.
             Ok(AudioCmd::Pause) if preview.as_ref().is_some_and(|p| p.paused_song) => {
@@ -2525,13 +2531,19 @@ fn run(
                 // So the UI (and the system media controls it syncs) see it even when idle.
                 wake();
             }
-            Ok(AudioCmd::Resume) => {
-                log::debug!("audio: resume (generation {current})");
-                status.preview_seq.fetch_add(1, Ordering::Relaxed);
-                if let Some(p) = preview.take() {
-                    p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
+            Ok(cmd @ (AudioCmd::Resume | AudioCmd::EndPreview)) => {
+                if matches!(cmd, AudioCmd::EndPreview) {
+                    // Resume here, before a fast switch can start a new preview.
+                    // Only an explicit Resume cancels pending requests.
+                    let Some(p) = preview.take() else { continue };
+                    let resume = p.end(&mut leaving);
+                    wake();
+                    if !resume || status.playing.load(Ordering::Relaxed) { continue; }
+                } else {
+                    status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                    if let Some(p) = preview.take() { p.end(&mut leaving); }
                 }
+                log::debug!("audio: resume (generation {current})");
                 if current != 0 {
                     output.remote_retry = true;
                     // Headphones may have come back (or gone) while paused.
@@ -2589,10 +2601,7 @@ fn run(
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().and_then(destination::Stream::pull);
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -2719,7 +2728,7 @@ fn run(
             }
             Ok(AudioCmd::DeviceLost) => {
                 status.private_epoch.fetch_add(1, Ordering::AcqRel);
-                drop_previews(&mut preview, &mut leaving, &status);
+                drop_previews(&mut preview, &mut leaving);
                 wake();
                 let was = output.device.clone();
                 // A speaker that hung up (on to another device, or turned off) isn't taken
@@ -2728,6 +2737,7 @@ fn run(
                     let reason = match remote {
                         destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
                         destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                        destination::Stream::Dlna(_) => crate::tr!("dlna-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());
@@ -2789,7 +2799,7 @@ fn run(
                     continue;
                 }
                 output.connecting = None;
-                drop_previews(&mut preview, &mut leaving, &status);
+                drop_previews(&mut preview, &mut leaving);
                 if !output.connected(&name, kind, session, tx.clone(), &status, current != 0 || !fading.is_empty()) && !output.open(tx.clone(), &status) {
                     let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
                     wake();
@@ -2823,9 +2833,6 @@ fn run(
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
         }
 
-        if preview.as_ref().is_some_and(|p| p.player.empty()) {
-            let _ = tx.send(AudioCmd::EndPreview);
-        }
         leaving.retain(|(p, s)| {
             let gone = p.empty();
             if gone {
@@ -2909,7 +2916,7 @@ fn run(
         }
         // The volume's the speaker's while one plays, and the players' otherwise. The slider
         // shows the speaker's own level meanwhile, the app's kept aside, and back after.
-        if output.remote.is_some() != on_speaker {
+        if output.hardware_volume() != on_speaker {
             on_speaker = !on_speaker;
             if let Some(level) = output.speaker_level.take().filter(|_| on_speaker) {
                 if status.kept().is_none() {

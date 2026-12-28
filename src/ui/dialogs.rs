@@ -237,25 +237,17 @@ impl App {
             let (mut body_done, mut closed) = (false, false);
             // Not drawn once another song plays, so nothing is searched or saved for it.
             if !song_changed {
-                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
-                let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
-                    .id(id)
-                    .fixed_size(size)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .open(&mut open)
-                    .show(ctx, |ui| {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                            // The window sizes to what it holds: a set height, so the
-                            // results list below the buttons has the rest of it.
-                            ui.set_height(size.y - 24.0);
-                            body_done = self.manual_lyrics_dialog(ui, d, accent);
-                        });
+                let window = manual_lyrics_window(&d.video_id, size, &mut open).show(ctx, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        // The window sizes to what it holds: a set height, so the
+                        // results list below the buttons has the rest of it.
+                        ui.set_height(size.y - 24.0);
+                        body_done = self.manual_lyrics_dialog(ui, d, accent);
                     });
+                });
                 closed = window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             }
             if lyrics_search_stays(song_changed, body_done, closed) {
@@ -280,6 +272,7 @@ impl App {
             Dialog::Description { title, .. } => title.as_str(),
             Dialog::ManualLyrics(_) => crate::tr!("dialog-lyrics-title"),
             Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
+            Dialog::SignIn => crate::tr!("nav-sign-in"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -305,15 +298,22 @@ impl App {
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ConfirmJamList(_) => 10,
                 Dialog::TransferJam(_) => 11,
+                Dialog::SignIn => 12,
                 Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
         widgets::modal_extras(ctx, modal_id);
+        let width: f32 = if matches!(&dialog, Dialog::SignIn) { 500.0 } else { 440.0 };
+        let sign_in_loading = matches!(&dialog, Dialog::SignIn) && self.reusing_session.load(std::sync::atomic::Ordering::Relaxed);
         let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            ui.set_width(width.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                if sign_in_loading {
+                    self.sign_in_loading(ui);
+                    return;
+                }
                 ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(18.0);
                 match &mut dialog {
@@ -464,6 +464,7 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::SignIn => self.sign_in_dialog(ui),
                     Dialog::ManualLyrics(_) | Dialog::ConfirmEndJam | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
@@ -473,6 +474,56 @@ impl App {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
+        }
+    }
+
+    /// The sidebar's Sign in button: choose between Google's sign-in window and the
+    /// session already signed in in the browser. Stays open while either runs, showing
+    /// a loader, and closes when the sign-in succeeds.
+    /// The browser-session sign-in while it runs: a centered loader and the current step,
+    /// with the sign-in choices out of the way.
+    fn sign_in_loading(&self, ui: &mut Ui) {
+        let text = self.reuse_progress.clone().unwrap_or_else(|| crate::tr!("settings-reuse-session-busy").to_owned());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 190.0), egui::Sense::hover());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)));
+        child.spacing_mut().interact_size.y = 42.0;
+        child.add_space(52.0);
+        widgets::loader(&mut child);
+        child.add_space(18.0);
+        child.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+    }
+
+    fn sign_in_dialog(&mut self, ui: &mut Ui) {
+        let signing_in = self.signing_in.load(std::sync::atomic::Ordering::Relaxed);
+        let reusing = self.reusing_session.load(std::sync::atomic::Ordering::Relaxed);
+        let google_busy = signing_in && !reusing;
+        let reuse_busy = signing_in && reusing;
+        let google = sign_in_option(
+            ui,
+            crate::tr!("settings-not-signed-in"),
+            crate::tr!("settings-not-signed-in-desc"),
+            crate::tr!("settings-sign-in-with-google"),
+            Some(theme::icon::CIRCLE_USER),
+            google_busy,
+            !signing_in,
+        );
+        ui.add_space(8.0);
+        pages::divider(ui);
+        ui.add_space(8.0);
+        let reuse = sign_in_option(
+            ui,
+            crate::tr!("settings-reuse-session"),
+            crate::tr!("settings-reuse-session-desc"),
+            crate::tr!("settings-reuse-session-button"),
+            None,
+            reuse_busy,
+            !signing_in,
+        );
+        if google {
+            self.start_sign_in(ui.ctx());
+        }
+        if reuse {
+            self.start_reuse_session(ui.ctx());
         }
     }
 
@@ -867,6 +918,19 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
+/// The "Search lyrics" window, kept on `Order::Foreground` like `egui::Modal` so the
+/// seek bar's heatmap and knob stay behind it.
+fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mut bool) -> egui::Window<'open> {
+    egui::Window::new(crate::tr!("dialog-lyrics-title"))
+        .id(egui::Id::unique(("lyrics-search-window", video_id)))
+        .order(egui::Order::Foreground)
+        .fixed_size(size)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(open)
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 /// Whether the lyrics search stays open: not once another song plays, its body is done
@@ -997,6 +1061,35 @@ fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     });
     ui.add_space(22.0);
     done_button(ui)
+}
+
+/// One of the sign-in choices in the Sign in dialog: text on the left, its button or
+/// loader on the right. `busy` shows this choice's loader; `idle` draws its button.
+fn sign_in_option(ui: &mut Ui, title: &str, desc: &str, label: &str, glyph: Option<char>, busy: bool, idle: bool) -> bool {
+    let w = ui.available_width();
+    let control_w = widgets::pill_width(ui, label, glyph);
+    let text_w = (w - control_w - 20.0).max(200.0);
+    let base = widgets::ui_base();
+    let title_g = widgets::galley_wrapped_based(ui, title, theme::semibold(14.5), theme::text(), text_w, 2, base);
+    let title_h = title_g.size().y;
+    let desc_g = widgets::galley_wrapped_based(ui, desc, theme::regular(12.5), theme::text_dim(), text_w, 4, base);
+    let text_h = title_h + 3.0 + desc_g.size().y;
+    let h = (text_h + 26.0).max(58.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let top = rect.center().y - text_h / 2.0;
+    let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
+    ui.painter().galley(egui::pos2(x(&title_g), top), title_g, theme::text());
+    ui.painter().galley(egui::pos2(x(&desc_g), top + title_h + 3.0), desc_g, theme::text_dim());
+    let ctl = egui::Rect::from_min_max(egui::pos2(rect.left() + w - control_w, rect.top()), rect.max);
+    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    if busy {
+        widgets::loader(&mut cui);
+        false
+    } else if idle {
+        widgets::pill(&mut cui, label, glyph, true).clicked()
+    } else {
+        false
+    }
 }
 
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.
@@ -1438,6 +1531,50 @@ mod tests {
         assert!(!lyrics_search_stays(true, false, false));
         assert!(!lyrics_search_stays(false, true, false));
         assert!(!lyrics_search_stays(false, false, true));
+    }
+
+    #[test]
+    fn lyrics_search_window_stays_above_middle_overlays() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            check_lyrics_window(theme);
+        }
+    }
+
+    fn check_lyrics_window(theme: egui::Theme) {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut text = String::new();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut open = true;
+        let mut window_layer = None;
+        let mut window_rect = None;
+        for frame in 0..4 {
+            let events = if frame == 3 { vec![egui::Event::Text("song".into())] } else { vec![] };
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let window = super::manual_lyrics_window("song-1", egui::vec2(440.0, 480.0), &mut open)
+                    .show(ui.ctx(), |ui| {
+                        let edit = ui.text_edit_singleline(&mut text);
+                        if frame == 1 {
+                            edit.request_focus();
+                        }
+                    })
+                    .expect("lyrics search window is open");
+                window_layer = Some(window.response.layer_id);
+                window_rect = Some(window.response.rect);
+                let overlay = egui::Area::new(egui::Id::unique("seek-knob-hit"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ui.ctx(), |ui| ui.allocate_exact_size(screen.size(), egui::Sense::hover()));
+                ui.ctx().move_to_top(overlay.response.layer_id);
+            });
+            out.textures_delta.clear();
+        }
+        let layer = window_layer.unwrap();
+        assert_eq!(layer.order, egui::Order::Foreground);
+        assert_eq!(ctx.layer_id_at(window_rect.unwrap().center()), Some(layer));
+        assert!(ctx.egui_wants_keyboard_input());
+        assert_eq!(text, "song");
     }
 
     fn songs(ids: &[&str]) -> Vec<Track> {

@@ -70,6 +70,7 @@ impl App {
         if self.signing_in.swap(true, Ordering::Relaxed) {
             return;
         }
+        self.reusing_session.store(false, Ordering::Relaxed);
         let (backend, busy, ctx) = (self.backend.clone(), self.signing_in.clone(), ctx.clone());
         crate::login::spawn(crate::login::Site::Google, self.backend.login_profile(), move |outcome| {
             match outcome {
@@ -80,6 +81,17 @@ impl App {
             busy.store(false, Ordering::Relaxed);
             ctx.request_repaint();
         });
+    }
+
+    /// Sign in with the session already signed in in the listener's browser.
+    pub(super) fn start_reuse_session(&mut self, ctx: &egui::Context) {
+        if self.signing_in.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.reusing_session.store(true, Ordering::Relaxed);
+        self.reuse_progress = Some(crate::tr!("settings-reuse-session-busy").to_owned());
+        self.backend.request(Req::ReuseSession);
+        ctx.request_repaint();
     }
 }
 

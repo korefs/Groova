@@ -67,3 +67,8 @@ jam-guest-queued-next = { $name } が「{ $title }」を次の曲に追加しま
 jam-guest-waiting = ゲスト1人あたりの曲数上限
 jam-guest-waiting-desc = 各ゲストが同時に再生待ちにできる曲数の上限です。
 jam-guest-waiting-unlimited = 無制限
+
+jam-preview-loading = 自分だけの試聴 · 読み込み中…
+jam-preview-playing = 自分だけに再生中
+jam-preview-finished = 試聴が終了しました
+jam-preview-failed = 試聴できません

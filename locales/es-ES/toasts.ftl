@@ -61,3 +61,7 @@ recognize-play = Reproducir
 recognize-playlist = Añadir a playlist
 recognize-cancel = Cancelar
 recognize-dismiss = Cerrar
+
+song-preview-tip = Consejo: Mantén pulsada la tecla { $key } y pasa el cursor sobre una canción para escuchar un fragmento.
+song-preview-hold-tip = Mantén pulsada { $key } para escuchar más.
+song-preview-failed = Vista previa no disponible

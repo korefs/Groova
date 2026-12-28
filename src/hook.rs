@@ -6,7 +6,7 @@ use crate::heatmap::Heatmap;
 use crate::lyrics::{Line, LyricsSet, Sync};
 
 /// How long a preview plays.
-pub const PREVIEW_SECS: u32 = 15;
+pub const PREVIEW_SECS: u32 = 30;
 /// Started this long before the line, so its first word isn't clipped.
 const LEAD_MS: i32 = 800;
 
@@ -160,7 +160,8 @@ mod tests {
 
     #[test]
     fn a_whole_preview_fits_before_the_end() {
-        assert_eq!(fit(195_000, 200), 185_000);
+        assert_eq!(fit(195_000, 200), 170_000);
+        assert_eq!(fit(5_000, 30), 0);
         assert_eq!(fit(5_000, 10), 0);
         assert_eq!(fit(-300, 200), 0);
     }

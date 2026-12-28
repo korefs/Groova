@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
+use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -265,13 +265,20 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     release_card_row(ui, id, title, cards, acts, false);
 }
 
+fn show_all_arrows(arrows: (bool, bool)) -> Option<(bool, bool)> {
+    (arrows.0 || arrows.1).then_some(arrows)
+}
+
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
 fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) -> bool {
     if cards.is_empty() {
         return false;
     }
     let g = arrive::group(ui, id);
-    let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-show-all")), None));
+    let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| {
+        let arrows = show_all_arrows(shelf_arrows(ui, id, false));
+        shelf_header_action(ui, title, None, None, arrows, Some(crate::tr!("nav-show-all")), None)
+    });
     let nudge = r as i32 - l as i32;
     h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
@@ -957,13 +964,51 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         card_row(ui, "ex-new", new, &e.new_albums, &mut app.actions);
     }
-    if !e.top.is_empty() {
-        song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, true, false, None);
+    let picked = charts_country_picker(ui, e, app.charts_country.as_deref());
+    if e.asked != app.charts_country {
+        // Never label cached charts with a pending or failed pick.
+        placeholder(app, ui, now, 1, CARD);
+    } else {
+        if !e.charts.top.is_empty() {
+            song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.charts.top, 4, true, false, None);
+        }
+        card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts.playlists, &mut app.actions);
     }
-    card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
-    for g in &e.moods {
-        mood_grid(ui, g, &mut app.actions);
+    if let Some(e) = &app.explore {
+        for g in &e.moods {
+            mood_grid(ui, g, &mut app.actions);
+        }
     }
+    if picked.is_some() {
+        app.charts_country = picked;
+        app.refresh();
+    }
+}
+
+/// The country the charts below are for, `asked` for or YouTube Music's own choice, and the
+/// others to pick from. Returns a newly picked one.
+fn charts_country_picker(ui: &mut Ui, e: &super::Explore, asked: Option<&str>) -> Option<String> {
+    let theirs = e.charts.countries.iter().find(|c| c.1)?.0.as_str();
+    let shown = asked.filter(|_| e.asked.as_deref() != asked).unwrap_or(theirs);
+    let mut picked = None;
+    ui.add_space(26.0);
+    let btn = dropdown_button(ui, &charts_country_name(shown), 210.0, tr!("nav-charts-country")).on_hover_text(tr!("nav-charts-country"));
+    widgets::menu_popup(&btn).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        dropdown_list(ui, 320.0, |ui| {
+            for (code, _) in &e.charts.countries {
+                if option_row(ui, &charts_country_name(code), code == shown).clicked() {
+                    picked = (code != shown).then(|| code.clone());
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
+fn charts_country_name(code: &str) -> String {
+    if code == crate::ytm::GLOBAL { tr!("nav-charts-global").to_owned() } else { crate::i18n::country_name(code) }
 }
 
 /// Explore's Show all for new releases: every new album and single YouTube Music lists,
@@ -1569,7 +1614,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, theme::corner(14.0), theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
-        paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
+        widgets::paint_card_cover(ui, img, c, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
         let x = rect.left() + 20.0;
         widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
         // The subtitle stops short of the play button, which sits on its line.
@@ -1623,21 +1668,31 @@ fn radio(first: &Track, mix: &Option<String>) -> Action {
 }
 
 /// A collection's total length in its largest unit plus the next one down when
-/// that is nonzero ("1 day, 3 hr"); smaller units are dropped, so seconds go
-/// from an hour up and minutes from a day up.
+/// that is nonzero ("1 hr, 23 min"), so seconds are dropped from an hour up. Hours
+/// are the largest unit: a day or more keeps its minutes ("24 hr, 45 min").
 fn collection_duration(seconds: u64) -> String {
-    let days = seconds / 86_400;
-    let hours = seconds / 3_600 % 24;
+    let hours = seconds / 3_600;
     let minutes = seconds / 60 % 60;
     let remaining_seconds = seconds % 60;
-    if days > 0 {
-        if hours > 0 { tr!("ui-duration-days-hours", days = days, hours = hours) } else { tr!("ui-duration-days", days = days) }
-    } else if seconds >= 3_600 {
+    if hours > 0 {
         if minutes > 0 { tr!("ui-duration-hours-minutes", hours = hours, minutes = minutes) } else { tr!("ui-duration-hours", hours = hours) }
     } else if seconds >= 60 {
         if remaining_seconds > 0 { tr!("ui-duration-minutes-seconds", minutes = seconds / 60, seconds = remaining_seconds) } else { tr!("ui-duration-minutes", minutes = seconds / 60) }
     } else {
         tr!("ui-duration-seconds", seconds = seconds)
+    }
+}
+
+/// Reserve one line while loading. A playlist's byline may already count songs,
+/// including unavailable tracks whose length we don't know.
+fn length_line(c: &crate::backend::Collection, seconds: u64, complete: bool, known: bool) -> String {
+    let loaded = c.tracks.len() as u64;
+    let show_length = c.is_album || (complete && known && seconds > 0 && c.count.is_none_or(|n| n == loaded));
+    match (c.count, show_length) {
+        (Some(_), true) => collection_duration(seconds),
+        (None, true) => format!("{} • {}", c.item_count(loaded), collection_duration(seconds)),
+        (None, false) if complete && loaded > 0 => c.item_count(loaded),
+        _ => " ".to_owned(),
     }
 }
 
@@ -1692,7 +1747,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
-        paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
+        widgets::paint_list_cover(ui, img, &c.thumbs, id, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
         // Over the download's veil, so the pencil isn't split by it.
         if editable {
@@ -1723,24 +1778,23 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 match &synced {
                     Some(link) => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                            ui.label(RichText::new(crate::i18n::upper(kind)).font(theme::semibold(12.0)).color(theme::text_dim()));
                             ui.add_space(4.0);
                             super::transfer::synced_tag(&app.transfer, &app.backend, ui, link, acts);
                         });
                     }
                     None => {
-                        ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                        ui.label(RichText::new(crate::i18n::upper(kind)).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
                 ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
-                let total_seconds = app.find.view(&app.page, tracks).seconds;
-                if total_seconds > 0 {
-                    ui.label(
-                        RichText::new(format!("{} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))).font(theme::regular(13.5)).color(theme::text_faint()),
-                    );
+                let view = app.find.view(&app.page, tracks);
+                if !is_album || view.seconds > 0 {
+                    let line = length_line(c, view.seconds, o.complete, view.duration_known);
+                    ui.label(RichText::new(line).font(theme::regular(13.5)).color(theme::text_faint()));
                 }
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
                     ui.add_space(6.0);
@@ -1985,7 +2039,7 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
         p.rect_filled(img, theme::thumb_radius(), theme::glass_panel(0.07));
         widgets::icon_at(ui, img.center(), icon::DOWNLOAD, 20.0, theme::text_dim());
     } else {
-        paint_cover(ui, img, thumbs, theme::thumb_radius(), 1.0);
+        widgets::paint_list_cover(ui, img, thumbs, &r.key, theme::thumb_radius(), 1.0);
         widgets::download_veil(ui, img, theme::thumb_radius(), &r.key);
     }
     let close = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0));
@@ -3076,7 +3130,8 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
 /// Settings › Account: signing in and out, and which channel to use.
 fn settings_account(app: &mut App, ui: &mut Ui) {
     let busy = app.signing_in.load(Ordering::Relaxed);
-    let (mut sign_in, mut sign_out) = (false, false);
+    let reusing = app.reusing_session.load(Ordering::Relaxed);
+    let (mut sign_in, mut sign_out, mut reuse) = (false, false, false);
     // Asked again now and then while Settings shows: a failed ask, or a channel made since.
     let now = ui.input(|i| i.time);
     if app.logged_in && app.channels_asked.is_none_or(|at| now - at > 60.0) {
@@ -3099,10 +3154,18 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
             }
         } else {
             setting_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), |ui| {
-                if busy {
+                if busy && !reusing {
                     widgets::loader(ui);
-                } else {
+                } else if !busy {
                     sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
+                }
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-reuse-session"), Some(tr!("settings-reuse-session-desc")), |ui| {
+                if busy && reusing {
+                    widgets::loader(ui);
+                } else if !busy {
+                    reuse = pill(ui, tr!("settings-reuse-session-button"), None, true).clicked();
                 }
             });
             divider(ui);
@@ -3133,10 +3196,18 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     });
     if busy && !filtering() {
         ui.add_space(6.0);
-        widgets::note(ui, tr!("settings-sign-in-finish"), theme::regular(12.5), theme::text_dim());
+        let hint = if reusing {
+            app.reuse_progress.clone().unwrap_or_else(|| tr!("settings-reuse-session-busy").to_owned())
+        } else {
+            tr!("settings-sign-in-finish").to_owned()
+        };
+        widgets::note(ui, &hint, theme::regular(12.5), theme::text_dim());
     }
     if sign_in {
         app.start_sign_in(ui.ctx());
+    }
+    if reuse {
+        app.start_reuse_session(ui.ctx());
     }
     if sign_out {
         app.settle_now();
@@ -4812,7 +4883,13 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
 
 /// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
+    use super::hook_preview::{MIN_PLAY, PREVIEW_KEY};
     settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
+        let preview = tr!("settings-shortcut-preview-desc", key = PREVIEW_KEY, tap = MIN_PLAY.as_secs(), max = crate::hook::PREVIEW_SECS);
+        setting_row_wide(ui, tr!("settings-shortcut-preview"), Some(&preview), 66.0, |ui| {
+            keycap(ui, ui.available_rect_before_wrap().right_center(), PREVIEW_KEY);
+        });
+        divider(ui);
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),
@@ -5307,6 +5384,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         popup.ctx().data_mut(|d| d.insert_temp(since, now));
     }
     let mut pick: Option<(Destination, String)> = None;
+    let ctx = popup.ctx().clone();
     // It stays open on a pick, to watch the speaker connect or pick again.
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Speakers turn up as they answer, and connect a while after they're picked.
@@ -5314,8 +5392,11 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         app.speakers_wanted = Some(std::time::Instant::now());
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
-        let room = ui.ctx().content_rect().height() - 140.0;
-        dropdown_list(ui, room.max(200.0), |ui| {
+        // A popup remembers its initial height. Give the list room to grow as
+        // devices arrive, or the first TV can be hidden below the fold.
+        let room = (ui.ctx().content_rect().height() - 140.0).max(200.0);
+        ui.set_max_height(room);
+        dropdown_list(ui, room, |ui| {
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
@@ -5348,7 +5429,12 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             let found = destination::receivers();
             let state = app.audio.remote_state();
             for r in &found {
-                if speaker_row(ui, r, app.destination.has(&r.id), &state).clicked() {
+                let selected = app.destination.has(&r.id);
+                let tv = crate::destination::Kind::Tv;
+                if r.best() == crate::destination::Kind::Dlna && speaker_row(ui, r, tv, selected && app.destination.kind() == Some(tv), &state).clicked() {
+                    pick = Some((Destination::Remote { kind: tv, members: vec![r.id.clone()] }, r.name.clone()));
+                }
+                if speaker_row(ui, r, r.best(), selected && app.destination.kind() != Some(tv), &state).clicked() {
                     pick = Some((Destination::speaker(r), r.name.clone()));
                 }
             }
@@ -5373,8 +5459,9 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
     });
     if let Some((to, name)) = pick {
         if app.jam.active() { app.hook_preview.cancel_private(); }
-        app.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         app.destination = to;
+        app.sync_tv(&ctx);
+        app.audio.send(crate::audio::AudioCmd::SetDestination(app.destination.clone()));
         app.destination_name = name;
     }
 }
@@ -5393,23 +5480,27 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
 
 /// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the
 /// one picked a check, a spinner while it connects, or why it isn't playing under it.
-fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
+fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, kind: crate::destination::Kind, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
     use crate::audio::RemoteState;
     let why = match state {
         RemoteState::Failed(why) if selected => Some(why.as_str()),
         _ => None,
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if why.is_some() { 52.0 } else { 34.0 }), Sense::click());
-    let resp = widgets::named(resp, &r.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mode = match kind {
+        crate::destination::Kind::Tv => tr!("settings-tv-screen").to_owned(),
+        crate::destination::Kind::Dlna => tr!("settings-tv-audio").to_owned(),
+        _ => kind.label().to_owned(),
+    };
+    let resp = widgets::named(resp, &format!("{} · {mode}", r.name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || selected {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
     }
-    let kind = r.best();
     let y = rect.top() + 17.0;
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, y), kind.icon(), 15.0, theme::text_dim());
-    let label = ui.painter().layout_no_wrap(kind.label().to_owned(), theme::regular(12.0), theme::text_faint());
+    let label = ui.painter().layout_no_wrap(mode, theme::regular(12.0), theme::text_faint());
     // At the edge, leaving room for the check only on the row that has it.
     let label_x = rect.right() - if selected { 36.0 } else { 12.0 } - label.size().x;
     ui.painter().galley(pos2(label_x, y - label.size().y / 2.0), label, theme::text_faint());
@@ -6317,6 +6408,20 @@ mod settings_search_tests {
     }
 
     #[test]
+    fn preview_shortcut_is_searchable_by_its_platform_key() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, 420.0))), ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            FILTER.set(SettingsFilter { words: words(super::super::hook_preview::PREVIEW_KEY), ..Default::default() });
+            settings_shortcuts(ui);
+            FILTER.take();
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == tr!("settings-shortcut-preview"))));
+    }
+
+    #[test]
     fn a_section_with_nothing_found_takes_no_room() {
         let (ran, height) = section_with_a_row("discord");
         assert!(!ran);
@@ -6509,7 +6614,35 @@ mod transfer_pick_tests {
 
 #[cfg(test)]
 mod collection_duration_tests {
-    use super::collection_duration;
+    use super::{collection_duration, length_line};
+    use crate::backend::Collection;
+
+    #[test]
+    fn a_playlist_s_count_shows_once_and_its_length_when_all_of_it_is_here() {
+        let tracks = vec![crate::model::Track::default(); 2];
+        let mut playlist = Collection { count: Some(300), tracks: tracks.clone(), ..Default::default() };
+        assert_eq!(length_line(&playlist, 256, false, true), " ");
+        assert_eq!(length_line(&playlist, 256, true, true), " ");
+        playlist.count = Some(2);
+        assert_eq!(playlist.byline(), "2 songs");
+        assert_eq!(length_line(&playlist, 0, false, false), " ");
+        assert_eq!(length_line(&playlist, 256, true, false), " ");
+        assert_eq!(length_line(&playlist, 256, true, true), "4 min, 16 sec");
+        playlist.count = None;
+        assert_eq!(length_line(&playlist, 256, false, true), " ");
+        assert_eq!(length_line(&playlist, 256, true, false), "2 songs");
+        assert_eq!(length_line(&playlist, 256, true, true), "2 songs • 4 min, 16 sec");
+        let album = Collection { is_album: true, tracks, ..Default::default() };
+        assert_eq!(length_line(&album, 256, true, true), "2 songs • 4 min, 16 sec");
+    }
+
+    #[test]
+    fn show_all_only_has_arrows_when_the_shelf_scrolls() {
+        assert_eq!(super::show_all_arrows((false, false)), None);
+        for arrows in [(true, false), (false, true), (true, true)] {
+            assert_eq!(super::show_all_arrows(arrows), Some(arrows));
+        }
+    }
 
     #[test]
     fn uses_seconds_and_minutes_below_an_hour() {
@@ -6525,10 +6658,13 @@ mod collection_duration_tests {
     }
 
     #[test]
-    fn uses_days_and_hours_without_minutes() {
-        assert_eq!(collection_duration(86_400), "1 day");
-        assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "1 day, 3 hr");
-        assert_eq!(collection_duration(2 * 86_400 + 3_600), "2 days, 1 hr");
+    fn stays_in_hours_and_minutes_from_a_day_up() {
+        assert_eq!(collection_duration(86_400), "24 hr");
+        assert_eq!(collection_duration(86_400 + 60), "24 hr, 1 min");
+        assert_eq!(collection_duration(86_400 + 45 * 60), "24 hr, 45 min");
+        assert_eq!(collection_duration(2 * 86_400 + 45 * 60), "48 hr, 45 min");
+        assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "27 hr, 59 min");
+        assert_eq!(collection_duration(5 * 86_400 + 60), "120 hr, 1 min");
     }
 
     #[test]
@@ -6537,7 +6673,7 @@ mod collection_duration_tests {
         assert_eq!(collection_duration(59), "59 sec");
         assert_eq!(collection_duration(3_599), "59 min, 59 sec");
         assert_eq!(collection_duration(86_399), "23 hr, 59 min");
-        assert_eq!(collection_duration(86_400 + 5 * 60), "1 day");
+        assert_eq!(collection_duration(86_400 + 59), "24 hr");
     }
 }
 

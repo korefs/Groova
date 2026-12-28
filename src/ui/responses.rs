@@ -1,6 +1,7 @@
 //! What the backend answers, applied to the app.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use souvlaki::MediaControlEvent;
@@ -280,9 +281,20 @@ impl App {
                     h.loading_more = None;
                 }
             }
-            Resp::Explore(e) => {
-                self.explore = Some(e);
-                self.loading = false;
+            Resp::Explore { load, page } => {
+                if load == self.page_load && matches!(self.page, Page::Explore | Page::NewReleases) {
+                    self.explore = Some(page);
+                    self.loading = false;
+                }
+            }
+            Resp::Charts { load, country, charts } => {
+                if let Some(e) = &mut self.explore
+                    && current_charts(load, self.page_load, &country, self.charts_country.as_deref())
+                {
+                    e.asked = Some(country);
+                    e.charts = charts;
+                    self.loading = false;
+                }
             }
             Resp::Similar { load, tracks } => {
                 if load == self.page_load && matches!(self.page, Page::Similar { .. }) {
@@ -1018,9 +1030,19 @@ impl App {
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
+            Resp::ReuseProgress(text) => self.reuse_progress = Some(text),
+            Resp::ReuseSession(result) => {
+                self.reusing_session.store(false, Ordering::Relaxed);
+                self.signing_in.store(false, Ordering::Relaxed);
+                self.reuse_progress = None;
+                match result {
+                    Ok(()) => self.on_logged_in(true, now),
+                    Err(e) => self.toast(e),
+                }
+            }
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
-                Resp::Offline => self.on_offline(Some(load)),
+                Resp::Offline { browsing } => self.on_offline(Some(load), browsing),
                 Resp::Error(e) => self.on_error(e, Some(load), false),
                 other => self.on_resp(other, now),
             },
@@ -1032,7 +1054,18 @@ impl App {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
-            Resp::Offline => self.on_offline(None),
+            Resp::Offline { browsing } => self.on_offline(None, browsing),
+            Resp::CollectionOffline { id, load } => {
+                let playing = matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == &id);
+                let current = self.lists.current_load(&id, load);
+                self.collection_more(id.clone(), load, Vec::new(), Vec::new(), false, true);
+                let download = failed_download(&mut self.kept_asking, &id, current, self.lists.loading(&id), self.kept_pending.contains_key(&id));
+                if download {
+                    self.kept_followup.remove(&id);
+                }
+                let played = playing && self.play_pending.is_none();
+                self.on_offline(None, !played && !download);
+            }
         }
     }
 
@@ -1046,9 +1079,13 @@ impl App {
         self.uploads = Some(t);
     }
 
-    fn on_offline(&mut self, load: Option<u64>) {
-        // On Downloads already, it doesn't point there.
-        let here = self.page == super::Page::Library(super::LibTab::Downloads);
+    fn on_offline(&mut self, load: Option<u64>, browsing: bool) {
+        let here = self.page == Page::Library(LibTab::Downloads);
+        if quiet_on_downloads(here, browsing) {
+            // End the background waits, not a local disk read or an unrelated dialog.
+            self.end_waits(load, true, false);
+            return;
+        }
         self.on_error(super::offline_text(here).to_owned(), load, true);
     }
 
@@ -1368,6 +1405,11 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
+        self.reuse_progress = None;
+        // Signed in with the Sign in dialog open: the choice is answered.
+        if matches!(self.dialog, Some(Dialog::SignIn)) {
+            self.dialog = None;
+        }
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
@@ -1461,7 +1503,13 @@ impl App {
                 self.dialog = None;
             }
         }
+        self.end_waits(load, offline, true);
+        self.toast(e);
+    }
+
+    fn end_waits(&mut self, load: Option<u64>, offline: bool, affects_page: bool) {
         let (page, home) = ends_waits(load, self.page_load, self.home_load, self.page == Page::Home);
+        let page = page && affects_page;
         // A page still waiting for its first data shows a retry instead of loading forever.
         if page && self.page_waiting() {
             self.load_failed = true;
@@ -1477,8 +1525,22 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        self.toast(e);
     }
+}
+
+/// A first download waiting for the playlist, not automatic sync. Release the
+/// request for retry only if this very load ended without a replacement or check.
+fn failed_download(asking: &mut HashSet<String>, id: &str, current: bool, reloading: bool, checking: bool) -> bool {
+    current && !reloading && !checking && asking.remove(id)
+}
+
+fn quiet_on_downloads(on_downloads: bool, browsing: bool) -> bool {
+    on_downloads && browsing
+}
+
+// The same country can be picked again before its first request finishes.
+fn current_charts(load: u64, page_load: u64, country: &str, picked: Option<&str>) -> bool {
+    load == page_load && picked == Some(country)
 }
 
 /// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
@@ -1493,7 +1555,60 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
 
 #[cfg(test)]
 mod ends_waits_tests {
-    use super::ends_waits;
+    use super::{current_charts, ends_waits, quiet_on_downloads};
+
+    #[test]
+    fn download_from_an_unloaded_playlist_card_can_be_retried_on_downloads() {
+        use super::{failed_download, HashSet, LibTab, Page};
+        use crate::ui::lists::Lists;
+
+        // Signed in with keep_downloaded_playlists: Download starts the first
+        // load and marks this list as asking, unlike a launch-time sync.
+        let mut lists = Lists::default();
+        let mut asking = HashSet::from(["PL".to_owned(), "other".to_owned()]);
+        let first = lists.load("PL", false, false).unwrap();
+        let sync = lists.load("sync", false, false).unwrap();
+        let page = Page::Library(LibTab::Downloads);
+        let offline = |lists: &mut Lists, asking: &mut HashSet<String>, id: &str, load| {
+            let current = lists.current_load(id, load);
+            let _ = lists.page(id, load, vec![], vec![], false, &[]);
+            let download = failed_download(asking, id, current, lists.loading(id), false);
+            !quiet_on_downloads(page == Page::Library(LibTab::Downloads), !download)
+        };
+        assert!(!offline(&mut lists, &mut asking, "sync", sync.load));
+        assert!(offline(&mut lists, &mut asking, "PL", first.load));
+        assert!(!asking.contains("PL") && !lists.loading("PL"));
+        assert!(asking.insert("PL".to_owned()));
+        let retry = lists.load("PL", false, false).unwrap();
+        assert!(!offline(&mut lists, &mut asking, "PL", first.load));
+        assert!(asking.contains("PL") && lists.current_load("PL", retry.load));
+        assert!(offline(&mut lists, &mut asking, "PL", retry.load));
+        assert!(asking.contains("other"));
+    }
+
+    #[test]
+    fn only_background_browsing_is_quiet_on_downloads() {
+        assert!(quiet_on_downloads(true, true));
+        assert!(!quiet_on_downloads(true, false));
+        assert!(!quiet_on_downloads(false, true));
+        assert!(!quiet_on_downloads(false, false));
+        // A late Home failure still ends Home's wait, not a later page's.
+        assert_eq!(ends_waits(Some(1), 2, 1, false), (false, true));
+    }
+
+    #[test]
+    fn chart_switch_rejects_late_results_and_only_fails_the_current_wait() {
+        // JP → Global → JP, with both earlier requests still in flight.
+        let picked = Some("JP");
+        assert!(!current_charts(4, 6, "JP", picked));
+        assert!(!current_charts(5, 6, "ZZ", picked));
+        assert!(!current_charts(6, 6, "JP", None));
+        assert!(!ends_waits(Some(5), 6, 1, false).0);
+        assert_eq!(ends_waits(Some(6), 6, 1, false), (true, false));
+        // Retry has its own load, even though the country hasn't changed.
+        assert!(!current_charts(6, 7, "JP", picked));
+        assert!(current_charts(7, 7, "JP", picked));
+    }
 
     #[test]
     fn only_the_page_own_load_fails_it() {

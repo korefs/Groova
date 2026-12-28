@@ -108,12 +108,19 @@ struct State {
     /// The music videos the files are song versions of, with the songs that stand in for
     /// them: rows look a music video up each frame without going through every download.
     by_video: HashMap<String, Vec<String>>,
+    /// Invalidated under the index lock on membership and availability changes.
+    list_covers: Mutex<Option<ListCovers>>,
 }
 
 impl State {
     /// Work out `by_video` again, after the index changed.
     fn relink(&mut self) {
         self.by_video = links(&self.index);
+        self.invalidate_covers();
+    }
+
+    fn invalidate_covers(&mut self) {
+        *self.list_covers.get_mut().unwrap() = None;
     }
 }
 
@@ -128,7 +135,7 @@ fn links(index: &Index) -> HashMap<String, Vec<String>> {
 }
 
 static STATE: LazyLock<RwLock<State>> =
-    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, per_artist: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
+    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, per_artist: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new(), list_covers: Mutex::new(None) }));
 
 /// Default for new downloads. Existing tracks keep their indexed paths.
 pub fn default_folder() -> PathBuf {
@@ -238,6 +245,7 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
             let mut st = STATE.write().unwrap();
             st.index = index;
             st.by_video = by_video;
+            st.invalidate_covers();
             LOOKS.fetch_add(1, Ordering::Relaxed);
         }
         *LOADING.0.lock().unwrap() = IndexState::Ready;
@@ -334,7 +342,10 @@ fn set_gone(missing: Vec<(String, PathBuf)>, since: usize) {
     let mut st = STATE.write().unwrap();
     let saved_since: HashSet<_> = st.saved.get(since..).unwrap_or_default().iter().collect();
     let gone = missing.into_iter().filter(|(id, p)| !saved_since.contains(id) && st.index.get(id).is_some_and(|e| &e.path == p)).map(|(id, _)| id).collect();
-    st.gone = gone;
+    if st.gone != gone {
+        st.gone = gone;
+        st.invalidate_covers();
+    }
     LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -774,6 +785,7 @@ pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_son
         }
     }
     if changed {
+        st.invalidate_covers();
         LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let queue = start.filter(|_| !queue.is_empty()).map(|i| (queue, i));
@@ -791,6 +803,43 @@ pub fn any_listed(tracks: &[Track]) -> bool {
 pub fn has_list_folder(id: &str) -> bool {
     let st = STATE.read().unwrap();
     st.index.iter().any(|(song, e)| e.list.as_deref() == Some(id) && !st.gone.contains(song))
+}
+
+// Adapted from Suko's 562ed8d. Build all representatives together, not a scan per visible card.
+struct ListCovers {
+    hidden: Arc<HashSet<String>>,
+    clean: bool,
+    songs: HashMap<String, String>,
+}
+
+impl ListCovers {
+    fn new(index: &Index, gone: &HashSet<String>, hidden: Arc<HashSet<String>>, clean: bool) -> Self {
+        let mut songs = HashMap::<String, String>::new();
+        for (id, e) in index {
+            let track = e.track.as_ref().or(e.song.as_ref());
+            if gone.contains(id) || hidden.contains(id) || (clean && track.is_some_and(|t| t.explicit)) {
+                continue;
+            }
+            let album = track.and_then(|t| t.album.as_ref()).and_then(|a| a.id.as_ref());
+            for list in e.list.iter().chain(&e.kept_for).chain(album) {
+                if songs.get(list).is_none_or(|old| id < old) {
+                    songs.insert(list.clone(), id.clone());
+                }
+            }
+        }
+        Self { hidden, clean, songs }
+    }
+}
+
+pub fn song_of_list(id: &str, hidden: Arc<HashSet<String>>, clean: bool) -> Option<String> {
+    let st = STATE.read().unwrap();
+    let mut cache = st.list_covers.lock().unwrap();
+    if let Some(c) = cache.as_ref()
+        && (c.clean != clean || !Arc::ptr_eq(&c.hidden, &hidden))
+    {
+        *cache = None;
+    }
+    cache.get_or_insert_with(|| ListCovers::new(&st.index, &st.gone, hidden, clean)).songs.get(id).cloned()
 }
 
 /// The music videos whose song versions are downloaded, when there are any among `tracks`.
@@ -836,7 +885,7 @@ fn file_of(id: &str) -> Option<PathBuf> {
 }
 
 /// The cover tagged in `id`'s downloaded file (see `file_of`), for the background's
-/// colours when the art can't be fetched, as offline. Reads the file: disk work.
+/// colors and offline thumbnails. Reads the file: disk work.
 pub fn cover(id: &str) -> Option<Vec<u8>> {
     let path = file_of(id)?;
     read_tags(&path).inspect_err(|e| log::debug!("no cover from {}: {e:#}", path.display())).ok()?.cover
@@ -1568,12 +1617,15 @@ pub fn tag_kept(id: &str, path: &Path, lists: &[String]) {
     if !cleanup() || lists.is_empty() {
         return;
     }
-    let changed = match STATE.write().unwrap().index.get_mut(id) {
-        Some(e) if e.path == path && e.kept_for != lists => {
+    let changed = {
+        let mut st = STATE.write().unwrap();
+        if let Some(e) = st.index.get_mut(id).filter(|e| e.path == path && e.kept_for != lists) {
             Arc::make_mut(e).kept_for = lists.to_vec();
+            st.invalidate_covers();
             true
+        } else {
+            false
         }
-        _ => false,
     };
     drop(_writing);
     if changed {
@@ -1601,6 +1653,9 @@ pub fn clear_kept(ids: &[String]) {
                 }
             }
         }
+        if !changed.is_empty() {
+            st.invalidate_covers();
+        }
         changed
     };
     drop(_writing);
@@ -1619,10 +1674,14 @@ pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, 
         let mut st = STATE.write().unwrap();
         let lists: Vec<(&str, HashSet<&str>)> = lists.iter().map(|(id, songs)| (id.as_str(), songs.iter().map(String::as_str).collect())).collect();
         let whole = kept.iter().all(|k| lists.iter().any(|(id, _)| id == k));
-        match cleanup() {
+        let edits = match cleanup() {
             true => relist_index(&mut st.index, kept, whole.then_some(&lists[..])),
             false => relist_index(&mut st.index, &[], None),
+        };
+        if !edits.1.is_empty() {
+            st.invalidate_covers();
         }
+        edits
     };
     let mut deleted = Vec::new();
     for id in &freed {
@@ -1967,6 +2026,31 @@ mod tests {
     }
 
     #[test]
+    fn list_covers_skip_missing_hidden_and_filtered_downloads() {
+        let track = Track { explicit: true, album: Some(crate::model::Link { name: "Album".into(), id: Some("album".into()) }), ..Default::default() };
+        let a = Entry { track: Some(track), kept_for: vec!["kept".into()], ..entry("a.m4a".into(), Some("folder")) };
+        let index = Index::from([
+            ("a".into(), Arc::new(a)),
+            ("b".into(), Arc::new(entry("b.m4a".into(), Some("folder")))),
+            ("c".into(), Arc::new(entry("c.m4a".into(), None))),
+        ]);
+        let none = HashSet::new();
+        let skip = HashSet::from(["a".to_owned()]);
+        let all = ListCovers::new(&index, &none, Arc::default(), false);
+        for list in ["album", "kept", "folder"] {
+            assert_eq!(all.songs[list], "a");
+        }
+        for filtered in [
+            ListCovers::new(&index, &skip, Arc::default(), false),
+            ListCovers::new(&index, &none, Arc::new(skip.clone()), false),
+            ListCovers::new(&index, &none, Arc::default(), true),
+        ] {
+            assert_eq!(filtered.songs.len(), 1);
+            assert_eq!(filtered.songs["folder"], "b");
+        }
+    }
+
+    #[test]
     fn each_list_gets_a_folder_of_its_own() {
         let root = std::env::temp_dir().join(format!("groova-list-dir-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2287,6 +2371,11 @@ mod tests {
         // The check keeps the picked occurrence, even when it skips a deleted file or
         // a version the playback setting doesn't allow.
         assert!(can_play(&song("c", "C"), true, false));
+        let visible = Arc::new(HashSet::new());
+        let representative = |id: &str| song_of_list(id, Arc::clone(&visible), false);
+        assert_eq!(representative("PL1").as_deref(), Some("c"));
+        assert_eq!(song_of_list("PL1", Arc::new(HashSet::from(["c".to_owned()])), false).as_deref(), Some("e"));
+        assert_eq!(representative("PL1").as_deref(), Some("c"));
         std::fs::remove_file(&c).unwrap();
         let c = song("c", "C");
         let a = song("a", "Same");
@@ -2299,6 +2388,7 @@ mod tests {
             assert_eq!(result.missing, HashSet::from(["c".to_owned()]));
         }
         assert!(!can_play(&c, true, false));
+        assert_eq!(representative("PL1").as_deref(), Some("e"));
         assert!(check_playback_queue(tracks.clone(), Some(1), true, false).queue.is_none());
         assert!(check_playback_queue(tracks, Some(2), false, false).queue.is_none());
 
@@ -2368,8 +2458,11 @@ mod tests {
         assert_eq!(gone, [("k1".to_owned(), k1.clone()), ("k2".to_owned(), k2.clone())]);
         assert!(!k1.exists() && !k2.exists() && path("k1").is_none());
         assert!(both.exists() && hand.exists());
+        assert_eq!(representative("PLk"), None);
+        assert_eq!(representative("PLj").as_deref(), Some("both"));
         // Downloaded by hand meanwhile: it's the listener's, and stays.
         clear_kept(&ids(&["both"]));
+        assert_eq!(representative("PLj"), None);
         assert!(relist(&both_kept, &[("PLk".into(), Vec::new()), ("PLj".into(), Vec::new())]).is_empty());
         assert!(both.exists());
         set_cleanup(false);

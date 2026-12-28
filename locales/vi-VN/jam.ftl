@@ -63,3 +63,8 @@ jam-queue-limit = Hàng đợi của bạn đã đầy ({ $count }). Thêm một
 jam-explicit-skipped = Đã thêm bài hát tục tĩu { $name }
 jam-guest-added = { $name } đã thêm “{ $title }”
 jam-guest-queued-next = { $name } xếp hàng tiếp theo “{ $title }”
+
+jam-preview-loading = Nghe thử riêng · Đang tải…
+jam-preview-playing = Chỉ mình bạn nghe được
+jam-preview-finished = Đã nghe thử xong
+jam-preview-failed = Không thể nghe thử riêng

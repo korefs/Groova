@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписать в экран
 player-fill-video = Заполнить экран
 player-comments = Комментарии
+player-likes = Отметки «Нравится» · { $shown }
 player-related = Похожие
 player-loading-related = Загрузка похожих…
 player-no-related = Нет похожих треков для этой песни

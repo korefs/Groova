@@ -39,7 +39,8 @@ pub enum Req {
     /// Home's next page, with the same switch.
     HomeMore(String, bool),
     MoreQuickPicks(String),
-    Explore(Vec<String>),
+    Explore { preferred_artists: Vec<String>, country: Option<String>, release_artists: Vec<String>, load: u64 },
+    Charts { country: String, load: u64 },
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Similar { seed: String, load: u64 },
@@ -109,8 +110,8 @@ pub enum Req {
     /// YouTube's "Most replayed" graph of a video.
     Heatmap { video_id: String },
     /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
-    /// `AudioCmd::Preview`). Moot once `seq` isn't the audio's `preview_seq`.
-    HookPreview { track: Track, seq: u64 },
+    /// `AudioCmd::Preview`). Moot once the UI drops the handle.
+    HookPreview { track: Track, ticket: crate::audio::Ticket },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
@@ -192,6 +193,8 @@ pub enum Req {
     SpeedDial { target: Target, pin: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
+    /// Sign in with the YouTube session already signed in in the listener's browser.
+    ReuseSession,
     Logout,
     /// Whether YouTube Music can be reached now, asked while a page says it can't (#366).
     Reachable,
@@ -202,7 +205,8 @@ impl Req {
         match self {
             Req::Home(..) | Req::HomeMore(..) => crate::tr!("settings-home"),
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
-            Req::Explore(_) => crate::tr!("nav-explore"),
+            Req::Explore { .. } => crate::tr!("nav-explore"),
+            Req::Charts { .. } => crate::tr!("nav-charts"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
             Req::Similar { .. } => crate::tr!("player-view-similar"),
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
@@ -260,9 +264,17 @@ impl Req {
             Req::SpeedDial { pin: false, .. } => crate::tr!("widget-unpin-speed-dial"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
+            Req::ReuseSession => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
             Req::Reachable => crate::tr!("settings-network"),
         }
+    }
+
+    /// Whether it only loads a page or list to show, rather than doing something the
+    /// listener asked for. Some are asked for without a visit: Home and the library at
+    /// launch, the playlists kept downloaded.
+    fn browses(&self) -> bool {
+        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore { .. } | Req::Charts { .. } | Req::Mood(_) | Req::Similar { .. } | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::ArtistReleases { .. } | Req::Playlist { .. } | Req::Library | Req::History | Req::Uploads)
     }
 
     /// Background requests fail quietly (logged, no toast).
@@ -322,8 +334,10 @@ pub struct Explore {
     pub new_albums: Vec<Card>,
     /// Every new album and single, as YouTube Music's own page lists them: Show all's.
     pub new_all: Vec<Card>,
-    pub charts: Vec<Card>,
-    pub top: Vec<Track>,
+    pub charts: ytm::Charts,
+    pub asked: Option<String>,
+    /// Artists from Song info's charts, kept while the picker overrides them.
+    pub release_artists: Vec<String>,
     /// Moods & genres: the categories it opens.
     pub moods: Vec<ytm::MoodGroup>,
 }
@@ -376,6 +390,7 @@ pub struct SearchResults {
 }
 
 /// An album or playlist page.
+#[derive(Default)]
 pub struct Collection {
     pub id: String,
     pub is_album: bool,
@@ -608,7 +623,8 @@ pub enum Resp {
     Home(ytm::HomePage),
     HomeMore(ytm::HomePage),
     QuickPicksMore { seed: String, tracks: Vec<Track> },
-    Explore(Explore),
+    Explore { load: u64, page: Explore },
+    Charts { load: u64, country: String, charts: ytm::Charts },
     Mood(ytm::MoodPage),
     Similar { load: u64, tracks: Vec<Track> },
     Search(SearchResults),
@@ -743,14 +759,21 @@ pub enum Resp {
     /// The song `song`'s music video (`None`: it has none, or none was sure).
     MusicVideo { song: String, video: Option<ytm::MusicVideo> },
     LoggedIn(bool),
+    /// `Req::ReuseSession`'s answer: signed in, or why the browser session didn't.
+    ReuseSession(Result<(), String>),
+    /// What the browser session sign-in is doing now, for its progress line.
+    ReuseProgress(String),
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
     /// A Speed dial pin taken (true) or removed (false).
     SpeedDialChanged { pinned: bool },
     Error(String),
     /// A request failed because YouTube Music can't be reached at all (no connection):
-    /// one plain message for all of them, not each one's error (#353).
-    Offline,
+    /// one plain message for all of them, not each one's error (#353). `browsing`: it only
+    /// loaded something to show (`Req::browses`).
+    Offline { browsing: bool },
+    /// End this list and report its failure together: play may be waiting on this load.
+    CollectionOffline { id: String, load: u64 },
     /// A page's load (`Backend::request_load`) answered `Error` or `Offline`: that answer,
     /// with the load it was for, so a late one ends only its own page's wait.
     LoadFailed { load: u64, failed: Box<Resp> },
@@ -1676,7 +1699,7 @@ impl Backend {
     fn send(&self, req: Req, load: Option<u64>) {
         let (what, quiet) = (req.name(), req.quiet());
         let priority = match &req {
-            Req::Play { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } => Priority::Play,
+            Req::Play { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HookPreview { .. } => Priority::Play,
             Req::Prefetch { .. } => Priority::Next,
             Req::Playlist { background: true, .. } | Req::DownloadMany { kept: Some(_), .. } | Req::Heatmap { .. } | Req::LyricsExtras { .. } | Req::ArtistPicture { .. } => Priority::Background,
             Req::Playlist { .. } | Req::Album { .. } | Req::Library | Req::Home(..) => Priority::Page,
@@ -1763,13 +1786,16 @@ impl Backend {
                 Err(_) => None,
             };
             // An album or playlist load that failed ends too, so its page stops waiting.
-            if let Some((id, load)) = collection
-                && !matches!(resp, Some(Resp::Collection { .. } | Resp::CollectionMore { .. }))
-            {
-                let _ = this.tx.send(Resp::ended(id, load));
-            }
+            let resp = match (collection, resp) {
+                (Some((id, load)), Some(Resp::Offline { .. })) => Some(Resp::CollectionOffline { id, load }),
+                (Some((id, load)), other) if !matches!(other, Some(Resp::Collection { .. } | Resp::CollectionMore { .. })) => {
+                    let _ = this.tx.send(Resp::ended(id, load));
+                    other
+                }
+                (_, resp) => resp,
+            };
             let resp = match (load, resp) {
-                (Some(load), Some(failed @ (Resp::Error(_) | Resp::Offline))) => Some(Resp::LoadFailed { load, failed: Box::new(failed) }),
+                (Some(load), Some(failed @ (Resp::Error(_) | Resp::Offline { .. }))) => Some(Resp::LoadFailed { load, failed: Box::new(failed) }),
                 (_, resp) => resp,
             };
             // Asked as another sign-in or channel than the one now used: it isn't this one's.
@@ -1910,7 +1936,7 @@ impl Backend {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
-        let (what, quiet) = (req.name(), req.quiet());
+        let (what, quiet, browsing) = (req.name(), req.quiet(), req.browses());
         let res: anyhow::Result<Option<Resp>> = async {
             Ok(Some(match req {
                 Req::Home(params, videos) => Resp::Home(ytm::home(api, params.as_deref(), me, videos).await?),
@@ -1919,7 +1945,14 @@ impl Backend {
                     let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }
                 }
-                Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
+                Req::Explore { preferred_artists, country, release_artists, load } => {
+                    let page = self.explore(&preferred_artists, country, release_artists, me).await?;
+                    Resp::Explore { load, page }
+                }
+                Req::Charts { country, load } => {
+                    let charts = ytm::charts(api, Some(&country)).await?;
+                    Resp::Charts { load, country, charts }
+                }
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
                 Req::Similar { seed, load } => {
                     let mut tracks = self.radio(&seed, None, me).await?;
@@ -2118,8 +2151,8 @@ impl Backend {
                     let info = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, info }
                 }
-                Req::HookPreview { track, seq } => {
-                    self.hook_preview(track, seq).await;
+                Req::HookPreview { track, ticket } => {
+                    self.hook_preview(track, ticket).await;
                     return Ok(None);
                 }
                 Req::ArtistPicture { id, name } => {
@@ -2132,26 +2165,19 @@ impl Backend {
                     Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
-                    let fetched = async {
-                        let Some(url) = url else { return Ok(None) };
+                    let art = async {
+                        // Don't wait for a network timeout. A corrupt tag should still allow web art.
+                        let id = key.clone();
+                        let saved = tokio::task::spawn_blocking(move || {
+                            crate::downloads::cover(&id).and_then(|bytes| crate::art::process(&bytes).ok())
+                        }).await?;
+                        let Some(url) = url.filter(|_| saved.is_none()) else { return Ok(saved) };
                         // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                         let url = model::sized(&url, 2 * crate::art::SIZE);
                         let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
                         anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??))
-                    };
-                    let art = match fetched.await {
-                        Ok(art) => Ok(art),
-                        // Offline, or what came wasn't an image: a downloaded song still has
-                        // its cover, in its file.
-                        Err(e) => {
-                            let id = key.clone();
-                            async {
-                                let saved = tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await?.ok_or(e)?;
-                                anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&saved)).await??))
-                            }
-                            .await
-                        }
-                    };
+                    }
+                    .await;
                     // Failed, it's answered all the same: without an answer the colours
                     // would stay the song before's.
                     let art = art.unwrap_or_else(|e| {
@@ -2542,6 +2568,54 @@ impl Backend {
                     log::info!("signed in");
                     Resp::LoggedIn(true)
                 }
+                Req::ReuseSession => {
+                    let (tx, wake) = (self.tx.clone(), self.wake.clone());
+                    let progress = move |step: crate::browser_cookies::Progress| {
+                        let text = match step {
+                            crate::browser_cookies::Progress::Looking => crate::tr!("settings-reuse-session-busy").to_owned(),
+                            crate::browser_cookies::Progress::Reading(browser) => {
+                                crate::tr!("settings-reuse-session-reading", browser = browser)
+                            }
+                            crate::browser_cookies::Progress::Connecting => crate::tr!("settings-reuse-session-connecting").to_owned(),
+                            crate::browser_cookies::Progress::Validating => crate::tr!("settings-reuse-session-validating").to_owned(),
+                        };
+                        let _ = tx.send(Resp::ReuseProgress(text));
+                        wake();
+                    };
+                    let result = match crate::browser_cookies::youtube_sessions(&self.http(), &self.data_dir, &progress).await {
+                        Ok(sessions) => {
+                            progress(crate::browser_cookies::Progress::Validating);
+                            let mut last = None;
+                            let mut signed_in = false;
+                            for cookie in sessions {
+                                match self.set_cookie(&cookie).await {
+                                    Ok(()) => {
+                                        signed_in = true;
+                                        break;
+                                    }
+                                    Err(e) => last = Some(e),
+                                }
+                            }
+                            if signed_in {
+                                Ok(())
+                            } else {
+                                Err(last.unwrap_or_else(|| anyhow::anyhow!("{}", crate::tr!("backend-cookie-no-browser-session"))))
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
+                    match &result {
+                        Ok(()) => {
+                            *self.premium.lock().await = Err(None);
+                            self.warm_signed_in();
+                            log::info!("signed in from a browser session");
+                        }
+                        Err(e) => log::warn!("browser session sign-in failed: {e:#}"),
+                    }
+                    Resp::ReuseSession(result.map_err(|e| {
+                        crate::tr!("backend-error", operation = crate::tr!("nav-sign-in"), error = e.to_string())
+                    }))
+                }
                 Req::Logout => {
                     self.forget_session().await;
                     Resp::LoggedIn(false)
@@ -2553,7 +2627,7 @@ impl Backend {
         res.unwrap_or_else(|e| {
             log::warn!("{what} failed: {e:#}");
             match unreachable(&e) {
-                true => (!quiet).then_some(Resp::Offline),
+                true => (!quiet).then_some(Resp::Offline { browsing }),
                 false => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = e.to_string()))),
             }
         })
@@ -2561,18 +2635,20 @@ impl Backend {
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and
     /// Moods & genres.
-    async fn explore(&self, preferred_artists: &[String], me: bool) -> anyhow::Result<Resp> {
+    async fn explore(&self, preferred_artists: &[String], country: Option<String>, release_artists: Vec<String>, me: bool) -> anyhow::Result<Explore> {
         let api = &*self.api;
-        let (charts, new, moods) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me), ytm::moods(api, me));
-        let charts = charts?;
+        let (charts, new, moods) = tokio::join!(ytm::charts(api, country.as_deref()), ytm::new_albums(api, me), ytm::moods(api, me));
+        let mut charts = charts?;
         let new = distinct_releases(new.unwrap_or_default());
-        Ok(Resp::Explore(Explore {
-            new_albums: popular_new_albums(&new, &charts.artists, preferred_artists),
+        let release_artists = if country.is_none() { std::mem::take(&mut charts.artists) } else { release_artists };
+        Ok(Explore {
+            new_albums: popular_new_albums(&new, &release_artists, preferred_artists),
+            release_artists,
             new_all: new,
-            charts: charts.playlists,
-            top: charts.top,
+            charts,
+            asked: country,
             moods: moods.unwrap_or_default(),
-        }))
+        })
     }
 
     /// Songs, videos, albums, artists and playlists for a search, asked at once (podcast
@@ -2771,11 +2847,11 @@ impl Backend {
     /// A room audition never enters the playback, history or prefetch paths. Use
     /// an existing hook if known, otherwise the time-based guess: no extra lyrics
     /// or replay-graph requests just for hovering in a room.
-    pub fn private_preview(&self, track: Track) -> crate::audio::PrivatePreview {
-        use crate::audio::{Clip, PrivatePreview};
+    pub fn private_preview(&self, track: Track) -> crate::audio::PreviewHandle {
+        use crate::audio::{Clip, PreviewHandle};
         use std::time::Duration;
 
-        let (guard, ticket) = PrivatePreview::new(&self.audio.status);
+        let (guard, ticket) = PreviewHandle::new(self.audio.status.private_epoch.clone());
         let this = self.clone();
         self.rt.spawn(async move {
             let moot = || !ticket.current();
@@ -2827,46 +2903,34 @@ impl Backend {
         guard
     }
 
-    /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
-    /// Its lyrics and replay graph are waited for only so long: the preview should start
-    /// about when the stream can, and they're for next time (kept) when they're late.
-    async fn hook_preview(&self, track: Track, seq: u64) {
-        const LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
-        let status = self.audio.status.clone();
-        let moot = move || status.preview_seq.load(Ordering::Relaxed) != seq;
-        let known = HOOKS.lock().unwrap().get(&track.id).copied();
-        let lookups = async {
-            if known.is_some() {
-                return (None, None, true);
-            }
-            let lyrics = tokio::spawn({
-                let (this, t) = (self.clone(), track.clone());
-                async move { this.lyrics_for(&t).await.0 }
-            });
-            let heat = tokio::spawn({
-                let (http, id) = (self.http(), track.id.clone());
-                async move { crate::heatmap::fetch(&http, &id).await.ok().and_then(|w| w.heatmap) }
-            });
-            let (lyrics, heat) = tokio::join!(tokio::time::timeout(LOOKUP_WAIT, lyrics), tokio::time::timeout(LOOKUP_WAIT, heat));
-            let in_time = lyrics.is_ok() && heat.is_ok();
-            (lyrics.ok().and_then(Result::ok), heat.ok().and_then(Result::ok).flatten(), in_time)
-        };
-        let (opened, (lyrics, heat, in_time)) = tokio::join!(self.open_stream(&track.id, false, &moot), lookups);
-        let shared = match opened {
+    /// Never wait for metadata before starting audio. A late result improves the
+    /// next preview. Skip extra network requests for rows crossed in passing.
+    async fn hook_preview(&self, track: Track, ticket: crate::audio::Ticket) {
+        if !ticket.current() { return; }
+        let pending = ticket.clone();
+        let moot = move || !pending.current();
+        let shared = match self.open_stream(&track.id, false, &moot).await {
             Ok(s) if !moot() => s,
             Ok(s) => return s.cancel(),
-            Err(e) => return log::info!("hook preview of {}: {e:#}", track.id),
-        };
-        let at = known.unwrap_or_else(|| {
-            let secs = track.duration.filter(|&d| d > 0).unwrap_or((shared.duration_ms / 1000) as u32);
-            let (at, found) = crate::hook::start(lyrics.as_ref(), heat.as_ref(), &track.title, secs);
-            log::info!("hook preview of {}: {found:?} at {:.1} s", track.id, at as f32 / 1000.0);
-            // A guess for want of lyrics that came late is made again next time.
-            if in_time || found != crate::hook::Found::Guess {
-                HOOKS.lock().unwrap().insert(track.id.clone(), at);
+            Err(e) => {
+                ticket.fail();
+                return log::info!("hook preview of {}: {e:#}", track.id);
             }
-            at
-        });
+        };
+        let secs = track.duration.filter(|&d| d > 0).unwrap_or((shared.duration_ms / 1000) as u32).min(500_000);
+        if secs > 0 && !HOOKS.lock().unwrap().contains_key(&track.id) {
+            let (this, mut t, pending) = (self.clone(), track.clone(), ticket.clone());
+            self.rt.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if !pending.current() { return; }
+                t.duration = Some(secs);
+                let http = this.http();
+                let ((lyrics, _), heat) = tokio::join!(this.lyrics_for(&t), crate::heatmap::fetch(&http, &t.id));
+                let heat = heat.ok().and_then(|w| w.heatmap);
+                let (at, _) = crate::hook::start(Some(&lyrics), heat.as_ref(), &t.title, secs);
+                HOOKS.lock().unwrap().insert(t.id, at);
+            });
+        }
         // Readying it can wait for much of the download (an AAC stream's index): called off
         // meanwhile, the download stops.
         let watch = tokio::spawn({
@@ -2879,16 +2943,23 @@ impl Backend {
             }
         });
         let audio = self.audio.clone();
+        let lyrics = self.lyrics.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let open = || -> anyhow::Result<crate::audio::TrackDecoder> {
                 let mut d = stream::decoder(shared.clone(), true)?;
+                let known = HOOKS.lock().unwrap().get(&track.id).copied();
+                let at = known.unwrap_or_else(|| {
+                    let saved = lyrics.load_custom(&track.id).or_else(|| crate::downloads::saved_lyrics(&track.id));
+                    crate::hook::start(saved.as_ref(), None, &track.title, secs).0
+                });
                 rodio::Source::try_seek(&mut d, std::time::Duration::from_millis(at.into())).map_err(|e| anyhow::anyhow!("seek: {e}"))?;
                 Ok(d)
             };
             match open() {
-                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared }),
+                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { ticket, decoder, shared }),
                 Ok(_) => shared.cancel(),
                 Err(e) => {
+                    ticket.fail();
                     log::info!("hook preview of {}: {e:#}", track.id);
                     shared.cancel();
                 }
@@ -4764,6 +4835,23 @@ mod lyrics_edit_tests {
         // An older edit arriving late changes nothing.
         assert!(!newest_edit(&mut edits, "v", 1));
         assert_eq!(lyrics_edit_now(&edits, "v"), started);
+    }
+}
+
+#[cfg(test)]
+mod browses_tests {
+    use super::Req;
+
+    #[test]
+    fn only_loading_something_to_show_is_browsing() {
+        assert!(Req::Home(None, false).browses());
+        assert!(Req::Library.browses());
+        // A playlist kept downloaded, at launch.
+        assert!(Req::Playlist { id: "PL1".into(), load: 1, stream: true, background: true }.browses());
+        assert!(Req::Charts { country: "JP".into(), load: 2 }.browses());
+        assert!(!Req::Radio { seed: "s".into(), song_of: None, smart: false, mix: None, ask: 1 }.browses());
+        assert!(!Req::Like { video_id: "a".into(), like: true }.browses());
+        assert!(!Req::DeletePlaylist("PL1".into()).browses());
     }
 }
 

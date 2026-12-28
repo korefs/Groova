@@ -244,7 +244,7 @@ settings-earlier = Prima
 
 settings-netease-source-desc = Cerca il brano su NetEase Cloud Music per titolo, artista e durata. Ottimo per i brani cinesi, spesso con traduzione in cinese e romanizzazione.
 settings-lyrics-sources = Fonti dei testi
-settings-lyrics-sources-note = Le fonti vengono provate in quest’ordine. Puoi disattivarne una per saltarla o sceglierne un’altra per un singolo brano dalla barra sotto il testo.
+settings-lyrics-sources-note = Le fonti vengono provate in quest’ordine. Puoi disattivarne una per saltarla o sceglierne un’altra per un singolo brano dal menu ⋯ di In riproduzione.
 settings-lower = Sposta in basso
 settings-higher = Sposta in alto
 
@@ -285,7 +285,7 @@ settings-flat-background-colour = Colore di sfondo
 settings-frosted-glass = Vetro satinato
 settings-frosted-glass-desc = Nei temi compatibili, menu e barre mobili sfocano ciò che sta dietro. Senza l’effetto sono un po’ più opachi.
 settings-classic-title-bar = Barra del titolo classica
-settings-classic-title-bar-desc = I pulsanti della finestra come prima della 2.0.2: quadrati in alto a destra, invece che in una tacca. I pulsanti di In riproduzione e il pulsante dell'account tornano accanto.
+settings-classic-title-bar-desc = Pulsanti della finestra quadrati in alto a destra, invece che in una tacca. I pulsanti di In riproduzione e il pulsante dell'account sono accanto.
 settings-pulse-with-the-music = Pulsa a ritmo di musica
 settings-pulse-with-the-music-desc = Nei temi con sfondo animato, lo sfondo si espande a ritmo di musica.
 settings-visualizer = Visualizzatore
@@ -525,6 +525,9 @@ settings-space = Spazio
 settings-next-previous-song = Brano successivo / precedente
 settings-ctrl = Ctrl
 settings-volume-up-down = Alza / abbassa il volume
+settings-other-keyboard-shortcuts = Altre scorciatoie da tastiera nell’app
+settings-shortcut-preview = Anteprima di un brano
+settings-shortcut-preview-desc = Passa il cursore su un brano. Premi { $key } per ascoltare { $tap } s o tieni premuto per ascoltare fino a { $max } s.
 settings-shortcut-seek = Indietro / avanti di 5 secondi nel brano
 settings-shortcut-command-palette = Tavolozza dei comandi (pagine, impostazioni, playlist e azioni)
 settings-search = Cerca

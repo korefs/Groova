@@ -63,3 +63,8 @@ jam-queue-limit = В вашей очереди уже { $count }. Добавьт
 jam-explicit-skipped = Трек с пометкой E от { $name } пропущен
 jam-guest-added = { $name } добавил(а) «{ $title }»
 jam-guest-queued-next = { $name } поставил(а) «{ $title }» следующим
+
+jam-preview-loading = Личное прослушивание · Загрузка…
+jam-preview-playing = Слышно только вам
+jam-preview-finished = Прослушивание завершено
+jam-preview-failed = Прослушивание недоступно
