@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.14.0](https://github.com/korefs/Groova/compare/groova-0.13.0...groova-0.14.0) (2026-12-26)
+
+
+### Features
+
+* **ytdlp:** mirror verified releases for offline previews ([#128](https://github.com/korefs/Groova/issues/128)) ([989570c](https://github.com/korefs/Groova/commit/989570c4f48e0592d56901c809d3ab1ee2564af5))
+
+
+### Bug Fixes
+
+* **discord:** pace presence updates and send the latest state ([43ab102](https://github.com/korefs/Groova/commit/43ab10208d62860e7446a0d344d7020fa2bedef0))
+* **discord:** pace presence updates and send the latest state ([#129](https://github.com/korefs/Groova/issues/129)) ([b4c7368](https://github.com/korefs/Groova/commit/b4c73686266057b6a744d4ef5bc0ff46e6a75759))
+* **lyrics:** keep manual search above seek bar overlays ([9949081](https://github.com/korefs/Groova/commit/99490817c8ef6ee7f90a01db9120160c16b2d8f4))
+* **lyrics:** keep manual search above seek bar overlays ([#130](https://github.com/korefs/Groova/issues/130)) ([be9779a](https://github.com/korefs/Groova/commit/be9779a70f3582ea04d2330fc18beaa3abc71d84))
+* **mini:** start quick drags from the strip or pill background ([d905880](https://github.com/korefs/Groova/commit/d905880ca2d63266829bb800c35f5712b1716c2c))
+* **mini:** start quick drags from the strip or pill background ([#133](https://github.com/korefs/Groova/issues/133)) ([3854826](https://github.com/korefs/Groova/commit/3854826196d8a407810f90cd62b083f89d988aae))
+* **queue:** cancel pending additions on clear and preserve play next ([9db3ae1](https://github.com/korefs/Groova/commit/9db3ae109cd5e94e73eeae4d73df1cd1280fcc0e))
+* **queue:** cancel pending additions on clear and preserve play next ([#131](https://github.com/korefs/Groova/issues/131)) ([47bab11](https://github.com/korefs/Groova/commit/47bab11bba4d8568129fb6e2d3a0b53adf86d0cb))
+
 ## [0.13.0](https://github.com/korefs/Groova/compare/groova-0.12.0...groova-0.13.0) (2026-12-25)
 
 
