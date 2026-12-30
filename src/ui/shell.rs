@@ -3315,6 +3315,11 @@ fn queue_dropped_id(salt: &str) -> egui::Id {
 /// Room under the last song for the pick bar.
 const PICK_BAR_ROOM: f32 = 64.0;
 
+// The host rejects guest moves of the playing song.
+fn queue_grip(movable: bool, picking: bool, guest: bool, current: bool) -> bool {
+    movable && !picking && !(guest && current)
+}
+
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
@@ -3358,10 +3363,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
         let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
         let queue = &queue_state.entries;
-        // All songs, including the playing one, can be reordered in the
-        // queue. A guest's drag ends if the host replaces the snapshot mid-drag.
+        // A guest's drag ends if the host replaces the snapshot mid-drag.
         let list = egui::Id::unique(("queue", salt, app.jam.edit_revision()));
-        let movable = !app.jam.guest() || app.jam.can_edit();
+        let guest = app.jam.guest();
+        let movable = !guest || app.jam.can_edit();
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
@@ -3369,7 +3374,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let entry = &queue[i];
             let t = &entry.track;
             let current = i == start && has_current;
-            if movable && !picking {
+            if queue_grip(movable, picking, guest, current) {
                 row_drag::grip_entry(ui, drag, list, i, entry);
             }
             let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
@@ -3668,6 +3673,19 @@ mod tests {
     /// each frame drew its rows at, in rows.
     fn queue_offsets(n: usize, playing: &[usize]) -> Vec<f32> {
         queue_frames(n, playing, |_| 600.0)
+    }
+
+    #[test]
+    fn current_song_drag_is_local_or_host_only() {
+        use super::queue_grip;
+        assert!(queue_grip(true, false, false, true));
+        assert!(!queue_grip(true, false, true, true));
+        assert!(queue_grip(true, false, true, false));
+        for current in [false, true] {
+            assert!(!queue_grip(false, false, true, current));
+            assert!(!queue_grip(true, true, true, current));
+            assert!(!queue_grip(true, true, false, current));
+        }
     }
 
     fn queue_frames(n: usize, playing: &[usize], height: impl Fn(usize) -> f32) -> Vec<f32> {
