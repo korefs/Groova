@@ -2551,14 +2551,27 @@ struct WordLook {
 }
 
 /// The words that say which row of its line is being sung: its own, and the background vocals
-/// from its last word on. Ones sung over the line would have the view jump back and forth.
+/// strictly after its last word. A tied backing word never takes the row, so it
+/// must not start the fade either.
 fn row_words(words: &[Word], backing: bool) -> impl Iterator<Item = &Word> {
     let last = words.iter().filter(|w| !w.line_synced && !w.bg).map(|w| w.start).fold(f64::NEG_INFINITY, f64::max);
-    words.iter().filter(move |w| !w.line_synced && (!w.bg || (backing && w.start >= last)))
+    words.iter().filter(move |w| !w.line_synced && (!w.bg || (backing && w.start > last)))
 }
 
 fn row_order(a: &&Word, b: &&Word) -> std::cmp::Ordering {
     a.start.total_cmp(&b.start).then_with(|| a.bg.cmp(&b.bg).reverse())
+}
+
+/// Only the row actually left may fade. Relighting all earlier rows causes a flash.
+fn fading_row(words: &[Word], row: f32, time: f64) -> Option<(f32, f32)> {
+    const ROW_FADE: f64 = 0.3;
+    let start = row_words(words, true).filter(|w| (w.pos.y - row).abs() <= 0.5).map(|w| w.start).min_by(f64::total_cmp)?;
+    let elapsed = time - start;
+    if !(0.0..ROW_FADE).contains(&elapsed) {
+        return None;
+    }
+    let previous = row_words(words, true).filter(|w| w.start < start).max_by(row_order)?;
+    Some((previous.pos.y, (1.0 - elapsed / ROW_FADE) as f32))
 }
 
 fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
@@ -2975,7 +2988,6 @@ fn paint_words(
     // In the compact pill, paging through a line taller than it, only the row being sung
     // may light. Its words still fill in turn through the normal sweep; the row it leaves
     // fades out instead of cutting.
-    const ROW_FADE: f64 = 0.3;
     let row_t = lit.exit.map_or(lit.t, |(_, exit_t)| exit_t);
     let active_row = if lit.rows && key.2 == 0 && lit.fill == Fill::Sweep {
         row_words(words, true)
@@ -2985,12 +2997,7 @@ fn paint_words(
     } else {
         None
     };
-    let next_start = active_row
-        .filter(|_| lit.exit.is_none())
-        .map(|row| {
-            row_words(words, true).filter(|w| (w.pos.y - row).abs() <= 0.5).map(|w| w.start).fold(f64::INFINITY, f64::min)
-        })
-        .filter(|start| start.is_finite());
+    let fading = active_row.filter(|_| lit.exit.is_none()).and_then(|row| fading_row(words, row, lit.t));
     for (wi, (w, (quads, wob))) in words.iter().zip(scratch.iter()).enumerate() {
         let wob = *wob;
         let look = word_look(w, lit, cfg);
@@ -2999,12 +3006,10 @@ fn paint_words(
         } else if lit.rows && key.2 == 0 && lit.fill == Fill::Sweep && !w.line_synced {
             match active_row {
                 Some(row) if (w.pos.y - row).abs() <= 0.5 => look,
-                Some(row) if lit.exit.is_none() && w.pos.y < row => {
-                    // The row above was active until the next row's first word: fade it down.
-                    let p = next_start.map_or(1.0, |start| ((lit.t - start) / ROW_FADE).clamp(0.0, 1.0)) as f32;
-                    WordLook { opacity: look.opacity * (1.0 - p), ..look }
+                Some(_) => {
+                    let alpha = fading.filter(|(y, _)| (w.pos.y - y).abs() <= 0.5).map_or(0.0, |(_, alpha)| alpha);
+                    WordLook { opacity: look.opacity * alpha, ..look }
                 }
-                Some(_) => WordLook { opacity: 0.0, ..look },
                 None => look,
             }
         } else {
@@ -4473,6 +4478,31 @@ mod tests {
                         Align::Left
                     };
                     assert!(view.layout.as_ref().unwrap().blocks[0].align == expected, "pill={pill} rtl={rtl} agent={agent:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tied_backing_word_waits_for_the_actual_row_change_to_fade() {
+        let word = |start, bg, y| Word {
+            text: "la".into(), font: FontId::proportional(13.0), start, dur: 0.3,
+            line_synced: false, bg, long: false, pos: pos2(0.0, y), w: 12.0, h: 16.0,
+            group: 0, letters: false, rtl: false, spacing: 0.0, galley: Default::default(),
+        };
+        let words = [
+            word(1.0, false, 0.0), word(2.0, false, 20.0), word(2.0, true, 40.0),
+            word(2.5, true, 40.0), word(2.6, true, 40.0),
+        ];
+        for fps in [30, 60, 120] {
+            for frame in 0..=fps {
+                let t = 2.0 + f64::from(frame) / f64::from(fps);
+                let row = row_words(&words, true).filter(|w| w.start <= t).max_by(row_order).unwrap().pos.y;
+                assert_eq!(row, if t < 2.5 { 20.0 } else { 40.0 });
+                if t >= 2.5 {
+                    let (old, alpha) = fading_row(&words, row, t).unwrap_or((20.0, 0.0));
+                    assert_eq!(old, 20.0);
+                    assert!((alpha - ((2.8 - t) / 0.3).clamp(0.0, 1.0) as f32).abs() < 1e-5);
                 }
             }
         }
