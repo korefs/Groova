@@ -1270,24 +1270,32 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRad
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
-    cover_fill(ui, rect, thumbs, None, tint);
+    cover_fill(ui, rect, 0.0, thumbs, None, tint);
 }
 
 /// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
 /// like [`paint_song_cover`].
 pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
-    cover_fill(ui, rect, &t.thumbs, Some(t), tint);
+    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint);
 }
 
-fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
+/// Like [`paint_song_cover_fill`], with rounded corners.
+pub fn paint_song_cover_fill_rounded(ui: &Ui, rect: Rect, radius: f32, t: &Track, tint: Color32) {
+    cover_fill(ui, rect, radius, &t.thumbs, Some(t), tint);
+}
+
+fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let thumb = pick_thumb(thumbs, px);
     let url = thumb.map(|t| steady_url(ui.ctx(), &t.url, px));
     if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
-        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).tint(tint).paint_at(ui, rect);
+        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
-        paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
+        // A backdrop follows the card's circular corners, even in a squircle theme.
+        remote_texture(ui, &url, rect, radius, |texture, alpha| {
+            egui::Image::from_texture(texture).uv(fill_uv(t.square_uv(), rect.size())).corner_radius(radius).tint(tint.gamma_multiply(alpha)).paint_at(ui, rect);
+        });
     }
 }
 
@@ -3387,6 +3395,12 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
 }
 
 fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
+    remote_texture(ui, url, rect, radius, |texture, alpha| {
+        paint_texture(ui, texture, rect, radius, uv_for(texture.size), tint.gamma_multiply(alpha));
+    })
+}
+
+fn remote_texture(ui: &Ui, url: &str, rect: Rect, radius: f32, paint: impl FnOnce(egui::load::SizedTexture, f32)) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -3405,8 +3419,7 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
             if a < 1.0 {
                 ctx.request_repaint();
             }
-            let uv = uv_for(texture.size);
-            paint_texture(ui, texture, rect, radius, uv, tint.gamma_multiply(theme::ease_out(a)));
+            paint(texture, theme::ease_out(a));
         }
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
@@ -3567,6 +3580,49 @@ mod wide_cover_tests {
 mod file_cover_tests {
     use super::{cover_failed, file_cover_uv, fill_uv, waited_out, CoverLoad, FILE_COVER_WAIT};
     use std::time::Duration;
+
+    #[test]
+    fn remote_backdrop_stays_inside_the_mini_card() {
+        use egui::{Color32, Context, Rect, TextureId, Vec2, pos2, vec2};
+        use egui::load::{SizedTexture, SizeHint, TextureLoader, TextureLoadResult, TexturePoll};
+
+        struct ReadyCover;
+        impl TextureLoader for ReadyCover {
+            fn id(&self) -> &str { "test-cover" }
+            fn load(&self, _: &Context, _: &str, _: egui::TextureOptions, _: SizeHint) -> TextureLoadResult {
+                Ok(TexturePoll::Ready { texture: SizedTexture::new(TextureId::User(101), Vec2::splat(64.0)) })
+            }
+            fn forget(&self, _: &str) {}
+            fn forget_all(&self) {}
+            fn byte_size(&self) -> usize { 0 }
+        }
+
+        let thumb = crate::model::Thumb { url: "test://cover".into(), width: 64, height: 64 };
+        for zoom in [1.0, 1.25, 1.5, 2.0] {
+            let ctx = Context::default();
+            ctx.set_pixels_per_point(zoom);
+            ctx.add_texture_loader(std::sync::Arc::new(ReadyCover));
+            for width in [240.0, 320.0, 460.0] {
+                let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(width, 180.0));
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    super::cover_fill(ui, rect, 22.0, std::slice::from_ref(&thumb), None, Color32::WHITE);
+                });
+                out.textures_delta.clear();
+                let mut edge = 0.0_f32;
+                for item in ctx.tessellate(out.shapes, out.pixels_per_point) {
+                    if let egui::epaint::Primitive::Mesh(mesh) = item.primitive
+                        && mesh.texture_id == TextureId::User(101)
+                    {
+                        for v in mesh.vertices.iter().filter(|v| v.color.a() == 255) {
+                            edge = edge.max(rect.shrink(22.0).distance_to_pos(v.pos));
+                        }
+                    }
+                }
+                // Opaque vertices reach the edge minus the antialiasing fringe.
+                assert!((21.0..=22.01).contains(&edge), "width={width} zoom={zoom} edge={edge}");
+            }
+        }
+    }
 
     /// A cover that keeps loading, as on a network that hangs rather than failing, gives way
     /// to the file's after a moment instead of staying blank until it times out; and once
