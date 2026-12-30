@@ -465,7 +465,7 @@ fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) {
     if !shown(ui.ctx()) {
         return;
     }
-    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search)) {
+    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search).0) {
         let max = maximized(ui.ctx());
         // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
@@ -510,7 +510,12 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
 /// [`drag_area`] without the double-click, with or without the system's frame (the mini
 /// player moves by its background everywhere): the response, for the caller's double-click.
 pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
-    drag_strip_with(ui, rect, id, false)
+    drag_strip_with(ui, rect, id, false).0
+}
+
+/// Only a real background drag may arm the optional pill snap.
+pub(super) fn pill_drag(ui: &Ui, rect: Rect) -> (egui::Response, bool) {
+    drag_strip_with(ui, rect, "mini", false)
 }
 
 // Controls are drawn after the background. Use the previous pass, as egui
@@ -524,7 +529,7 @@ fn mini_background_at(ctx: &egui::Context, strip: &egui::Response, pos: Pos2) ->
     })
 }
 
-fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
+fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> (egui::Response, bool) {
     // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
     // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
     // top still win clicks without starting a window move.
@@ -554,8 +559,9 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
         if !from.is_some_and(crate::fullscreen::start_drag) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
+        return (resp, true);
     }
-    resp
+    (resp, false)
 }
 
 /// Where the search box was drawn, and on which pass: the top bar keeps it here.
@@ -1758,11 +1764,18 @@ mod tap_tests {
                         if !cancel { frames.push(vec![press(to, false)]); }
                     }
                     let (mut moves, mut clicks, mut doubles) = (0, 0, 0);
+                    let mut armed = 0;
                     for (n, events) in frames.into_iter().enumerate() {
                         let raw = RawInput { screen_rect: Some(rect), focused, time: Some(n as f64 * 0.04), events, ..Default::default() };
                         let mut out = ctx.run_ui(raw, |ui| {
                             let child = pill.then(|| ui.new_child(egui::UiBuilder::new().max_rect(rect)));
-                            let strip = super::drag_strip(child.as_ref().unwrap_or(ui), rect, "mini");
+                            let strip = if let Some(child) = &child {
+                                let (response, started) = super::pill_drag(child, rect);
+                                armed += usize::from(started);
+                                response
+                            } else {
+                                super::drag_strip(ui, rect, "mini")
+                            };
                             doubles += usize::from(strip.double_clicked());
                             clicks += usize::from(ui.interact(control, egui::Id::unique("play"), egui::Sense::CLICK).clicked());
                         });
@@ -1774,6 +1787,7 @@ mod tap_tests {
                             }
                         }
                     }
+                    assert_eq!(armed, if pill { moves } else { 0 });
                     (moves, clicks, doubles)
                 };
                 for quick in [false, true] {
