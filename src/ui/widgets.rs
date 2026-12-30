@@ -3575,6 +3575,49 @@ mod file_cover_tests {
     use super::{cover_failed, file_cover_uv, fill_uv, waited_out, CoverLoad, FILE_COVER_WAIT};
     use std::time::Duration;
 
+    #[test]
+    fn remote_backdrop_stays_inside_the_mini_card() {
+        use egui::{Color32, Context, Rect, TextureId, Vec2, pos2, vec2};
+        use egui::load::{SizedTexture, SizeHint, TextureLoader, TextureLoadResult, TexturePoll};
+
+        struct ReadyCover;
+        impl TextureLoader for ReadyCover {
+            fn id(&self) -> &str { "test-cover" }
+            fn load(&self, _: &Context, _: &str, _: egui::TextureOptions, _: SizeHint) -> TextureLoadResult {
+                Ok(TexturePoll::Ready { texture: SizedTexture::new(TextureId::User(101), Vec2::splat(64.0)) })
+            }
+            fn forget(&self, _: &str) {}
+            fn forget_all(&self) {}
+            fn byte_size(&self) -> usize { 0 }
+        }
+
+        let thumb = crate::model::Thumb { url: "test://cover".into(), width: 64, height: 64 };
+        for zoom in [1.0, 1.25, 1.5, 2.0] {
+            let ctx = Context::default();
+            ctx.set_pixels_per_point(zoom);
+            ctx.add_texture_loader(std::sync::Arc::new(ReadyCover));
+            for width in [240.0, 320.0, 460.0] {
+                let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(width, 180.0));
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    super::cover_fill(ui, rect, 22.0, std::slice::from_ref(&thumb), None, Color32::WHITE);
+                });
+                out.textures_delta.clear();
+                let mut edge = 0.0_f32;
+                for item in ctx.tessellate(out.shapes, out.pixels_per_point) {
+                    if let egui::epaint::Primitive::Mesh(mesh) = item.primitive
+                        && mesh.texture_id == TextureId::User(101)
+                    {
+                        for v in mesh.vertices.iter().filter(|v| v.color.a() == 255) {
+                            edge = edge.max(rect.shrink(22.0).distance_to_pos(v.pos));
+                        }
+                    }
+                }
+                // Opaque vertices reach the edge minus the antialiasing fringe.
+                assert!((21.0..=22.01).contains(&edge), "width={width} zoom={zoom} edge={edge}");
+            }
+        }
+    }
+
     /// A cover that keeps loading, as on a network that hangs rather than failing, gives way
     /// to the file's after a moment instead of staying blank until it times out; and once
     /// it loads after all, it's shown again.
