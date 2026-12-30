@@ -166,3 +166,79 @@ transfer-error-no-songs = בפלייליסט הזה של Spotify אין שירי
 transfer-error-library-sign-in = Spotify לא החזיר את הספרייה שלך; יש להתחבר שוב ל-Spotify
 transfer-error-liked-sign-in = Spotify לא החזיר את השירים שאהבת; יש להתחבר שוב ל-Spotify
 transfer-error-expired = תוקף ההתחברות ל-Spotify פג. יש להתחבר שוב ל-Spotify
+
+transfer-start-batch = התחלת { $count } העברות
+transfer-batch-destination = כל פלייליסט מקבל פלייליסט פרטי נפרד. שירים שאהבתי ב-Spotify עוברים אל שירים שאהבתי ב-YouTube Music.
+transfer-batch-sequence = ההעברות רצות אחת אחרי השנייה ונעצרות כשהתאמה דורשת בדיקה.
+transfer-batch-pending = { $count ->
+    [one] העברה אחת בתור
+    [two] שתי העברות בתור
+   *[other] { $count } העברות בתור
+    }
+transfer-pick-song = לחיצה על שיר בוחרת אותו.
+transfer-open-playlist-part = פתיחת חלק { $part }
+transfer-batch-complete = ההעברה הקבוצתית הושלמה
+sync-title = פלייליסטים מסונכרנים
+sync-keep = השארה מסונכרנת
+sync-keep-desc = שירים שנוספים ב-Spotify אחר כך נוספים גם כאן.
+sync-check-now = בדיקה עכשיו
+sync-open-playlist = פתיחת הפלייליסט
+sync-stop = הפסקת הסנכרון
+sync-review = בדיקה
+sync-use-sign-in = שימוש בהתחברות הזו
+sync-other-sign-in = נוצר בהתחברות אחרת ל-YouTube Music
+sync-checking = בודק את Spotify…
+sync-up-to-date = מעודכן
+sync-never-checked = עדיין לא נבדק
+sync-checked-now = נבדק הרגע
+sync-checked-minutes = נבדק לפני { $count } דקות
+sync-checked-hours = { $count ->
+    [one] נבדק לפני שעה אחת
+    [two] נבדק לפני שעתיים
+   *[other] נבדק לפני { $count } שעות
+    }
+sync-checked-days = { $count ->
+    [one] נבדק אתמול
+    [two] נבדק לפני יומיים
+   *[other] נבדק לפני { $count } ימים
+    }
+sync-added = { $count ->
+    [one] נוסף שיר אחד
+    [two] נוספו שני שירים
+   *[other] נוספו { $count } שירים
+    }
+sync-to-review = { $count ->
+    [one] שיר חדש אחד דורש מבט
+    [two] שני שירים חדשים דורשים מבט
+   *[other] { $count } שירים חדשים דורשים מבט
+    }
+sync-nothing-to-review = אין שירים שממתינים לבדיקה
+sync-error-other-account = הפלייליסט הזה סונכרן בהתחברות אחרת ל-YouTube Music
+sync-paused-sign-in = מושהה · יש להתחבר שוב ל-Spotify
+sync-unreadable = אי אפשר לקרוא: הפלייליסט ב-Spotify נמחק או הפך לפרטי
+sync-playlist-gone = הפלייליסט ב-YouTube Music נמחק
+sync-needs-you = דורש מבט
+sync-notice = { $count ->
+    [one] נוסף שיר אחד אל { $name }
+    [two] נוספו שני שירים אל { $name }
+   *[other] נוספו { $count } שירים אל { $name }
+    }
+sync-auto = בדיקת פלייליסטים מסונכרנים
+sync-auto-desc = מחפש שירים חדשים ב-Spotify בזמן שהאפליקציה פתוחה.
+sync-auto-off = כבוי
+sync-auto-start = כשהאפליקציה נפתחת
+sync-auto-hours = כל 6 שעות
+sync-remove = הסרת שירים שהוסרו ב-Spotify
+sync-removed = { $count ->
+    [one] הוסר שיר אחד
+    [two] הוסרו שני שירים
+   *[other] הוסרו { $count } שירים
+    }
+sync-notice-removed = { $count ->
+    [one] הוסר שיר אחד מ-{ $name }
+    [two] הוסרו שני שירים מ-{ $name }
+   *[other] הוסרו { $count } שירים מ-{ $name }
+    }
+sync-error-empty = Spotify החזיר פלייליסט ריק, ולכן שום דבר לא הוסר
+sync-error-remove = לא ניתן להסיר שירים מהפלייליסט ב-YouTube Music
+sync-tag = מסונכרן מ-Spotify

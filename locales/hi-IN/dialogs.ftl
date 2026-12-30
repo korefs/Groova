@@ -55,3 +55,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = फिर भी जोड़ें
 dialog-skip-duplicates = डुप्लिकेट छोड़ें
+
+dialog-lyrics-title = बोल खोजें
+dialog-lyrics-field-title = शीर्षक
+dialog-lyrics-hint-title = गाने का शीर्षक
+dialog-lyrics-field-artist = कलाकार
+dialog-lyrics-hint-artist = कलाकार का नाम
+dialog-lyrics-field-album = एल्बम
+dialog-lyrics-hint-album = वैकल्पिक
+dialog-lyrics-field-duration = अवधि
+dialog-lyrics-hint-duration = जैसे 3:45
+dialog-lyrics-search = खोजें
+dialog-lyrics-import = फ़ाइल आयात करें…
+dialog-lyrics-searching = खोजा जा रहा है…
+dialog-lyrics-no-results = कोई बोल नहीं मिले। शीर्षक या कलाकार बदलकर देखें, या कोई फ़ाइल आयात करें।
+dialog-lyrics-import-empty = उस फ़ाइल में इस्तेमाल लायक बोल नहीं हैं।
+dialog-lyrics-import-failed = फ़ाइल नहीं पढ़ी जा सकी: { $error }
+dialog-lyrics-import-too-large = वह फ़ाइल बोल के लिए बहुत बड़ी है ({ $limit } MB से अधिक)।
+dialog-lyrics-import-not-utf8 = वह फ़ाइल UTF-8 या UTF-16 टेक्स्ट नहीं है, इसलिए उसे बोल के रूप में नहीं पढ़ा जा सकता।
+dialog-lyrics-search-failed = बोल सेवाओं तक नहीं पहुँच सके। कनेक्शन जाँचें और फिर कोशिश करें।
+dialog-lyrics-file-filter = बोल
+lyrics-source-local-file = स्थानीय फ़ाइल
+dialog-lyrics-lines = { $count ->
+    [one] { $count } पंक्ति
+   *[other] { $count } पंक्तियाँ
+    }
+dialog-export-playlist = प्लेलिस्ट निर्यात करें
+dialog-export-csv = CSV के रूप में सहेजें…
+dialog-export-json = JSON के रूप में सहेजें…
+dialog-export-extension = इस फ़ॉर्मैट के लिए .{ $extension } फ़ाइल एक्सटेंशन इस्तेमाल करें।

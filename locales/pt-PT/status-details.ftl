@@ -58,3 +58,33 @@ discord-view-album = Ir para o álbum
 status-kept-downloaded = Mantida transferida: as músicas adicionadas a esta lista também são transferidas
 status-not-kept-downloaded = Já não está mantida transferida. As músicas já transferidas ficam
 status-resumed-at = A continuar de onde paraste, em { $time }
+
+status-added-playlists = { $count ->
+    [one] Adicionada à lista de reprodução
+   *[other] Adicionada a { $count } listas de reprodução
+    }
+status-removed-playlists = { $count ->
+    [one] Removida da lista de reprodução
+   *[other] Removida de { $count } listas de reprodução
+    }
+status-playlists-updated = Listas de reprodução atualizadas
+status-speed-dial-pinned = Afixada em Ouvir novamente
+status-speed-dial-unpinned = Desafixada de Ouvir novamente
+status-hidden-from-sidebar = Oculta da barra lateral. Mostre-a novamente a partir do menu dela em Biblioteca › Listas de reprodução.
+status-upload-premium = as músicas carregadas precisam de YouTube Music Premium nesta aplicação por agora
+status-monthly-audience = { $count ->
+    [one] { $shown } ouvinte mensal
+   *[other] { $shown } ouvintes mensais
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Eliminada 1 música que saiu de uma lista mantida
+   *[other] Eliminadas { $count } músicas que saíram de listas mantidas
+    }
+status-settings-exported = Definições exportadas
+status-settings-export-failed = Não foi possível exportar as definições: { $error }
+status-settings-imported = Definições importadas. A reiniciar…
+status-settings-not-a-settings-file = Esse não é um ficheiro de definições desta aplicação, ou está danificado. Nada foi alterado.
+status-settings-from-newer-app = Essas definições são de uma versão mais recente da aplicação. Atualize primeiro. Nada foi alterado.
+status-settings-file-empty = Esse ficheiro de definições não tem nenhuma definição. Nada foi alterado.
+status-settings-file-unreadable = Não foi possível ler esse ficheiro. Nada foi alterado.
+status-settings-bad-value = Esse ficheiro de definições tem um valor que a aplicação não pode usar em «{ $setting }». Nada foi alterado.

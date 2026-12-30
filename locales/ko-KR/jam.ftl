@@ -68,3 +68,7 @@ jam-preview-loading = 개인 미리 듣기 · 불러오는 중…
 jam-preview-playing = 나에게만 재생 중
 jam-preview-finished = 개인 미리 듣기 종료
 jam-preview-failed = 개인 미리 듣기를 사용할 수 없습니다
+
+jam-guest-waiting = 손님당 곡 수
+jam-guest-waiting-desc = 각 손님이 한 번에 대기시킬 수 있는 곡 수입니다.
+jam-guest-waiting-unlimited = 제한 없음

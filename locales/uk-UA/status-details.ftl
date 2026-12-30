@@ -66,3 +66,41 @@ discord-view-album = До альбому
 status-kept-downloaded = Залишати завантаженим: треки, додані до цього списку, теж завантажуються
 status-not-kept-downloaded = Більше не залишається завантаженим. Уже завантажені треки лишаються
 status-resumed-at = Продовжуємо з місця, де ви зупинились, з { $time }
+
+status-added-playlists = { $count ->
+    [one] Додано до списку відтворення
+    [few] Додано до { $count } списків відтворення
+    [many] Додано до { $count } списків відтворення
+   *[other] Додано до { $count } списку відтворення
+    }
+status-removed-playlists = { $count ->
+    [one] Вилучено зі списку відтворення
+    [few] Вилучено з { $count } списків відтворення
+    [many] Вилучено з { $count } списків відтворення
+   *[other] Вилучено з { $count } списку відтворення
+    }
+status-playlists-updated = Списки відтворення оновлено
+status-speed-dial-pinned = Закріплено в «Послухати знову»
+status-speed-dial-unpinned = Відкріплено з «Послухати знову»
+status-hidden-from-sidebar = Приховано з бічної панелі. Показати знову можна з меню в Бібліотека › Списки відтворення.
+status-upload-premium = для завантажених треків у цьому застосунку поки потрібен YouTube Music Premium
+status-monthly-audience = { $count ->
+    [one] { $shown } слухач на місяць
+    [few] { $shown } слухачі на місяць
+    [many] { $shown } слухачів на місяць
+   *[other] { $shown } слухача на місяць
+    }
+status-kept-cleaned-up = { $count ->
+    [one] Видалено 1 трек, що пішов зі збереженого списку
+    [few] Видалено { $count } треки, що пішли зі збережених списків
+    [many] Видалено { $count } треків, що пішли зі збережених списків
+   *[other] Видалено { $count } треку, що пішли зі збережених списків
+    }
+status-settings-exported = Налаштування експортовано
+status-settings-export-failed = Не вдалося експортувати налаштування: { $error }
+status-settings-imported = Налаштування імпортовано. Перезапуск…
+status-settings-not-a-settings-file = Це не файл налаштувань цього застосунку або його пошкоджено. Нічого не змінено.
+status-settings-from-newer-app = Ці налаштування з новішої версії застосунку. Спочатку оновіть його. Нічого не змінено.
+status-settings-file-empty = У цьому файлі налаштувань немає налаштувань. Нічого не змінено.
+status-settings-file-unreadable = Не вдалося прочитати цей файл. Нічого не змінено.
+status-settings-bad-value = У цьому файлі налаштувань є значення, яке застосунок не може використати для «{ $setting }». Нічого не змінено.

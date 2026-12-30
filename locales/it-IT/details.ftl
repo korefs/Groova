@@ -38,3 +38,5 @@ backend-channel-not-saved = Impossibile salvare la scelta del canale
 status-another-channel = un altro canale
 audio-no-device = Nessun dispositivo di uscita audio
 audio-seek-failed = Spostamento non riuscito: { $error }
+
+backend-cookie-no-sapisid = questi cookie non hanno un cookie SAPISID, quindi non provengono da una sessione con accesso; accedi di nuovo

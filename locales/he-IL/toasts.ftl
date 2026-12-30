@@ -67,3 +67,6 @@ recognize-dismiss = סגירה
 song-preview-tip = טיפ: לחצו לחיצה ארוכה על { $key } ורחפו מעל שיר כדי לשמוע קטע ממנו.
 song-preview-hold-tip = החזיקו את { $key } לחוץ כדי לשמוע עוד.
 song-preview-failed = התצוגה המקדימה לא זמינה
+
+toast-lyrics-saved = המילים נשמרו
+toast-lyrics-reset-failed = לא ניתן לאפס את המילים

@@ -68,3 +68,7 @@ jam-preview-loading = Özel ön dinleme · Yükleniyor…
 jam-preview-playing = Yalnızca sen duyuyorsun
 jam-preview-finished = Özel ön dinleme bitti
 jam-preview-failed = Özel ön dinleme kullanılamıyor
+
+jam-guest-waiting = Misafir başına şarkı
+jam-guest-waiting-desc = Her misafirin aynı anda kaç şarkıyı sırada bekletebileceği.
+jam-guest-waiting-unlimited = Sınırsız

@@ -59,3 +59,6 @@ recognize-dismiss = 關閉
 song-preview-tip = 提示：按住 { $key } 並將滑鼠移到歌曲上即可試聽。
 song-preview-hold-tip = 按住 { $key } 鍵即可繼續試聽。
 song-preview-failed = 無法試聽
+
+toast-lyrics-saved = 已儲存歌詞
+toast-lyrics-reset-failed = 無法重設歌詞

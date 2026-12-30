@@ -68,3 +68,7 @@ jam-preview-loading = Extrait privé · Chargement…
 jam-preview-playing = Vous seul entendez cet extrait
 jam-preview-finished = Extrait privé terminé
 jam-preview-failed = Extrait privé indisponible
+
+jam-guest-waiting = Titres par invité
+jam-guest-waiting-desc = Combien de titres chaque invité peut avoir en attente à la fois.
+jam-guest-waiting-unlimited = Illimité

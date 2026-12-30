@@ -38,3 +38,5 @@ backend-channel-not-saved = Не вдалося зберегти вибір ка
 status-another-channel = інший канал
 audio-no-device = Немає пристрою виведення звуку
 audio-seek-failed = Не вдалося перемотати: { $error }
+
+backend-cookie-no-sapisid = у цих cookie немає cookie SAPISID, тож вони не з сеансу зі входом; увійдіть знову

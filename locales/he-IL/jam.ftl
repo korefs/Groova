@@ -68,3 +68,7 @@ jam-preview-loading = טעינת קטע פרטי…
 jam-preview-playing = רק אתם שומעים את הקטע
 jam-preview-finished = הקטע הפרטי הסתיים
 jam-preview-failed = הקטע הפרטי לא זמין
+
+jam-guest-waiting = שירים לכל אורח
+jam-guest-waiting-desc = כמה שירים כל אורח יכול להשאיר בהמתנה בבת אחת.
+jam-guest-waiting-unlimited = ללא הגבלה

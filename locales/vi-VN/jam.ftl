@@ -68,3 +68,7 @@ jam-preview-loading = Nghe thử riêng · Đang tải…
 jam-preview-playing = Chỉ mình bạn nghe được
 jam-preview-finished = Đã nghe thử xong
 jam-preview-failed = Không thể nghe thử riêng
+
+jam-guest-waiting = Bài hát mỗi khách
+jam-guest-waiting-desc = Mỗi khách có thể có bao nhiêu bài hát đang chờ cùng lúc.
+jam-guest-waiting-unlimited = Không giới hạn

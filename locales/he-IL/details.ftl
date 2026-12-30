@@ -38,3 +38,5 @@ backend-channel-not-saved = שמירת בחירת הערוץ נכשלה
 status-another-channel = ערוץ אחר
 audio-no-device = אין התקן פלט שמע
 audio-seek-failed = הדילוג נכשל: { $error }
+
+backend-cookie-no-sapisid = בעוגיות האלה אין עוגיית SAPISID, ולכן הן לא מהפעלה מחוברת; יש להתחבר שוב

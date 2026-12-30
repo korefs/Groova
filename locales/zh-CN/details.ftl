@@ -38,3 +38,5 @@ backend-channel-not-saved = 无法保存频道选择
 status-another-channel = 另一个频道
 audio-no-device = 没有音频输出设备
 audio-seek-failed = 跳转失败：{ $error }
+
+backend-cookie-no-sapisid = 这些 Cookie 里没有 SAPISID，因此不是已登录会话的 Cookie；请重新登录

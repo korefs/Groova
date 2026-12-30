@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Sistem tidak mengizinkan Groova memasang pintasan.
 extra-unavailable-here = Tidak tersedia di sini
 extra-shortcut-app-conflict = Mungkin digunakan oleh aplikasi lain
 extra-reset = Atur ulang
+
+extra-shortcut-clear = Hapus
+extra-shortcuts-on = Gunakan pintasan seluruh sistem
+extra-shortcuts-focused = Hanya saat jendela ini di depan
+extra-shortcuts-focused-desc = Saat aplikasi lain di depan, aplikasi itu yang menerima tombol ini. Tampilkan atau sembunyikan jendela tetap berfungsi.

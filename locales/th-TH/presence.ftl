@@ -42,3 +42,5 @@ discord-preview-paused = การ์ดถูกซ่อนไว้ขณะ�
 discord-preview-buttons = มีเพียงคนอื่นเท่านั้นที่เห็นปุ่ม
 discord-listening-to = กำลังฟัง { $name }
 discord-listen-on-youtube = ฟังบน YouTube Music
+
+discord-status-both-desc = แสดงทั้งสองบรรทัดใต้ชื่อคุณเป็น “บรรทัดที่ 1 - บรรทัดที่ 2” บรรทัดแรกของการ์ดโปรไฟล์ก็แสดงทั้งสองเช่นกัน

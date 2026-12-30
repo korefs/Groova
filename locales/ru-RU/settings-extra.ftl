@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Система не разрешила Groova заре
 extra-unavailable-here = Здесь недоступно
 extra-shortcut-app-conflict = Возможно, занято другим приложением
 extra-reset = Сбросить
+
+extra-shortcut-clear = Очистить
+extra-shortcuts-on = Использовать глобальные сочетания клавиш
+extra-shortcuts-focused = Только пока это окно на переднем плане
+extra-shortcuts-focused-desc = Когда на переднем плане другое приложение, эти клавиши получает оно. Показать или скрыть окно по-прежнему работает.

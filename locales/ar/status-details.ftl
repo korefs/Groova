@@ -74,3 +74,49 @@ discord-view-album = عرض الألبوم
 status-kept-downloaded = يبقى منزَّلاً: الأغاني التي تُضاف إلى قائمة التشغيل هذه تُنزَّل أيضاً
 status-not-kept-downloaded = لم يعد يبقى منزَّلاً. الأغاني المنزَّلة من قبل تبقى
 status-resumed-at = المتابعة من حيث توقفت، عند { $time }
+
+status-added-playlists = { $count ->
+    [zero] لم تُضف إلى أي قائمة تشغيل
+    [one] تمت الإضافة إلى قائمة التشغيل
+    [two] تمت الإضافة إلى قائمتَي تشغيل
+    [few] تمت الإضافة إلى { $count } قوائم تشغيل
+    [many] تمت الإضافة إلى { $count } قائمة تشغيل
+   *[other] تمت الإضافة إلى { $count } قائمة تشغيل
+    }
+status-removed-playlists = { $count ->
+    [zero] لم تُزل من أي قائمة تشغيل
+    [one] تمت الإزالة من قائمة التشغيل
+    [two] تمت الإزالة من قائمتَي تشغيل
+    [few] تمت الإزالة من { $count } قوائم تشغيل
+    [many] تمت الإزالة من { $count } قائمة تشغيل
+   *[other] تمت الإزالة من { $count } قائمة تشغيل
+    }
+status-playlists-updated = تم تحديث قوائم التشغيل
+status-speed-dial-pinned = تم التثبيت في استمع مجدداً
+status-speed-dial-unpinned = أُلغي التثبيت من استمع مجدداً
+status-hidden-from-sidebar = أُخفي من الشريط الجانبي. أظهره مجدداً من قائمته في المكتبة › قوائم التشغيل.
+status-upload-premium = تحتاج الأغاني المرفوعة إلى YouTube Music Premium في هذا التطبيق حالياً
+status-monthly-audience = { $count ->
+    [zero] { $shown } مستمع شهري
+    [one] مستمع شهري واحد
+    [two] مستمعان شهريان
+    [few] { $shown } مستمعين شهريين
+    [many] { $shown } مستمعاً شهرياً
+   *[other] { $shown } مستمع شهري
+    }
+status-kept-cleaned-up = { $count ->
+    [zero] لم تُحذف أي أغنية غادرت قائمة تشغيل محفوظة
+    [one] حُذفت أغنية واحدة غادرت قائمة تشغيل محفوظة
+    [two] حُذفت أغنيتان غادرتا قوائم تشغيل محفوظة
+    [few] حُذفت { $count } أغانٍ غادرت قوائم تشغيل محفوظة
+    [many] حُذفت { $count } أغنية غادرت قوائم تشغيل محفوظة
+   *[other] حُذفت { $count } أغنية غادرت قوائم تشغيل محفوظة
+    }
+status-settings-exported = تم تصدير الإعدادات
+status-settings-export-failed = تعذّر تصدير الإعدادات: { $error }
+status-settings-imported = تم استيراد الإعدادات. جارٍ إعادة التشغيل…
+status-settings-not-a-settings-file = هذا ليس ملف إعدادات من هذا التطبيق، أو أنه تالف. لم يتغيّر شيء.
+status-settings-from-newer-app = تلك الإعدادات من إصدار أحدث من التطبيق. حدّثه أولاً. لم يتغيّر شيء.
+status-settings-file-empty = لا يحتوي ملف الإعدادات ذلك على إعدادات. لم يتغيّر شيء.
+status-settings-file-unreadable = تعذّرت قراءة ذلك الملف. لم يتغيّر شيء.
+status-settings-bad-value = يحتوي ملف الإعدادات ذلك على قيمة لا يستطيع التطبيق استخدامها لـ «{ $setting }». لم يتغيّر شيء.

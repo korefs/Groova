@@ -68,3 +68,7 @@ jam-preview-loading = 私密试听 · 正在加载…
 jam-preview-playing = 仅你可听
 jam-preview-finished = 私密试听已结束
 jam-preview-failed = 无法私密试听
+
+jam-guest-waiting = 每位客人的歌曲数
+jam-guest-waiting-desc = 每位客人同时可以排队等候的歌曲数量。
+jam-guest-waiting-unlimited = 不限

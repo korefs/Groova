@@ -61,3 +61,11 @@ palette-actions = Ações
 palette-title = Paleta de comandos
 palette-search = Buscar páginas, configurações, playlists e ações
 palette-search-for = Buscar “{ $query }”
+
+window-mac-settings = Configurações…
+window-mac-window = Janela
+window-mac-close = Fechar
+widget-hide-from-sidebar = Ocultar da barra lateral
+widget-show-in-sidebar = Mostrar na barra lateral
+widget-pin-speed-dial = Fixar em Ouvir novamente
+widget-unpin-speed-dial = Desafixar de Ouvir novamente

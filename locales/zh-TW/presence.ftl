@@ -42,3 +42,5 @@ discord-preview-paused = 暫停時會隱藏卡片。開啟「暫停時仍顯示�
 discord-preview-buttons = 只有別人才看得到按鈕。
 discord-listening-to = 正在聽 { $name }
 discord-listen-on-youtube = 在 YouTube Music 上收聽
+
+discord-status-both-desc = 在你名字下面把兩行顯示成「第 1 行 - 第 2 行」。個人檔案卡片的第一行也會兩行都顯示。

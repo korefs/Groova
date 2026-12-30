@@ -46,3 +46,31 @@ discord-view-album = 앨범 보기
 status-kept-downloaded = 다운로드 유지: 이 재생목록에 추가되는 곡도 다운로드됩니다
 status-not-kept-downloaded = 더 이상 다운로드를 유지하지 않습니다. 이미 받은 곡은 남습니다
 status-resumed-at = 멈춘 곳, { $time }부터 이어서
+
+status-added-playlists =
+    { $count ->
+       *[other] 재생목록 { $count }개에 추가했습니다
+    }
+status-removed-playlists =
+    { $count ->
+       *[other] 재생목록 { $count }개에서 삭제했습니다
+    }
+status-playlists-updated = 재생목록을 업데이트했습니다
+status-speed-dial-pinned = “다시 들어보세요”에 고정했습니다
+status-speed-dial-unpinned = “다시 들어보세요”에서 고정을 해제했습니다
+status-hidden-from-sidebar = 사이드바에서 숨겼습니다. 보관함 › 재생목록의 해당 메뉴에서 다시 표시할 수 있습니다.
+status-upload-premium = 업로드한 곡은 이 앱에서 당분간 YouTube Music Premium이 필요합니다
+status-monthly-audience = { $count ->
+   *[other] 월간 청취자 { $shown }명
+    }
+status-kept-cleaned-up = { $count ->
+   *[other] 유지 중인 재생목록에서 빠진 곡 { $count }곡을 삭제했습니다
+    }
+status-settings-exported = 설정을 내보냈습니다
+status-settings-export-failed = 설정을 내보내지 못했습니다: { $error }
+status-settings-imported = 설정을 가져왔습니다. 다시 시작하는 중…
+status-settings-not-a-settings-file = 이 앱의 설정 파일이 아니거나 손상되었습니다. 아무것도 바꾸지 않았습니다.
+status-settings-from-newer-app = 그 설정은 더 새로운 버전의 앱에서 왔습니다. 먼저 앱을 업데이트하세요. 아무것도 바꾸지 않았습니다.
+status-settings-file-empty = 그 설정 파일에 설정이 없습니다. 아무것도 바꾸지 않았습니다.
+status-settings-file-unreadable = 그 파일을 읽지 못했습니다. 아무것도 바꾸지 않았습니다.
+status-settings-bad-value = 그 설정 파일에 “{ $setting }”에 쓸 수 없는 값이 있습니다. 아무것도 바꾸지 않았습니다.

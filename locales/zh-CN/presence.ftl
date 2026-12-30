@@ -42,3 +42,5 @@ discord-preview-paused = 该卡在暂停时隐藏。打开暂停时显示以使�
 discord-preview-buttons = 只有其他人才能看到按钮。
 discord-listening-to = 听{ $name }
 discord-listen-on-youtube = 收听YouTube Music
+
+discord-status-both-desc = 在你名字下方把两行显示为“第 1 行 - 第 2 行”。个人资料卡的第一行也会同时显示这两行。

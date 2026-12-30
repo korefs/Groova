@@ -68,3 +68,7 @@ jam-preview-loading = معاينة خاصة · جارٍ التحميل…
 jam-preview-playing = أنت وحدك تسمع المقتطف
 jam-preview-finished = انتهت المعاينة الخاصة
 jam-preview-failed = المعاينة الخاصة غير متاحة
+
+jam-guest-waiting = الأغاني لكل ضيف
+jam-guest-waiting-desc = كم أغنية يمكن لكل ضيف أن يبقيها في الانتظار في الوقت نفسه.
+jam-guest-waiting-unlimited = بلا حد

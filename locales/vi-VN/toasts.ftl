@@ -59,3 +59,6 @@ recognize-dismiss = Đóng
 song-preview-tip = Mẹo: Giữ { $key } và di chuột lên bài hát để nghe thử.
 song-preview-hold-tip = Giữ { $key } để nghe lâu hơn.
 song-preview-failed = Không thể nghe thử
+
+toast-lyrics-saved = Đã lưu lời bài hát
+toast-lyrics-reset-failed = Không đặt lại được lời bài hát

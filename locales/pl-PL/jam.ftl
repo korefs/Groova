@@ -68,3 +68,7 @@ jam-preview-loading = Prywatny odsłuch · Wczytywanie…
 jam-preview-playing = Tylko Ty to słyszysz
 jam-preview-finished = Prywatny odsłuch zakończony
 jam-preview-failed = Prywatny odsłuch niedostępny
+
+jam-guest-waiting = Utwory na gościa
+jam-guest-waiting-desc = Ile utworów każdy gość może mieć jednocześnie w oczekiwaniu.
+jam-guest-waiting-unlimited = Bez limitu

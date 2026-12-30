@@ -21,3 +21,6 @@ extra-shortcut-app-conflict = ייתכן שאפליקציה אחרת משתמש�
 extra-reset = איפוס
 extra-shortcut-clear = ניקוי
 extra-shortcuts-on = שימוש בקיצורי מקשים גלובליים
+
+extra-shortcuts-focused = רק כשהחלון הזה בחזית
+extra-shortcuts-focused-desc = כשאפליקציה אחרת בחזית, היא מקבלת את המקשים האלה במקום. הצגה או הסתרה של החלון עדיין עובדת.

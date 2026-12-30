@@ -19,3 +19,8 @@ extra-shortcuts-blocked = O sistema não permitiu configurar os atalhos do Groov
 extra-unavailable-here = Não disponível aqui
 extra-shortcut-app-conflict = Outro aplicação pode estar a usar
 extra-reset = Redefinir
+
+extra-shortcut-clear = Limpar
+extra-shortcuts-on = Usar atalhos em todo o sistema
+extra-shortcuts-focused = Só enquanto esta janela estiver à frente
+extra-shortcuts-focused-desc = Quando outra aplicação estiver à frente, recebe estas teclas. Mostrar ou ocultar a janela continua a funcionar.

@@ -42,3 +42,5 @@ discord-preview-paused = O cartão fica oculto em pausa. Ative Mostrar em pausa 
 discord-preview-buttons = Só outras pessoas veem os botões.
 discord-listening-to = A ouvir { $name }
 discord-listen-on-youtube = Ouvir no YouTube Music
+
+discord-status-both-desc = Mostra as duas linhas sob o seu nome como “Linha 1 - Linha 2”. A primeira linha do cartão de perfil também mostra as duas.

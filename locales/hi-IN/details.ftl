@@ -38,3 +38,5 @@ backend-channel-not-saved = चैनल का चुनाव सहेज न
 status-another-channel = दूसरा चैनल
 audio-no-device = कोई ऑडियो आउटपुट डिवाइस नहीं
 audio-seek-failed = सीक विफल: { $error }
+
+backend-cookie-no-sapisid = इन कुकीज़ में SAPISID कुकी नहीं है, इसलिए ये साइन-इन सत्र से नहीं हैं; फिर से साइन इन करें

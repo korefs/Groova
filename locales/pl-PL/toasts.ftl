@@ -69,3 +69,6 @@ recognize-dismiss = Zamknij
 song-preview-tip = Wskazówka: Przytrzymaj { $key } i najedź na utwór, aby usłyszeć fragment.
 song-preview-hold-tip = Przytrzymaj { $key }, aby słuchać dłużej.
 song-preview-failed = Podgląd niedostępny
+
+toast-lyrics-saved = Zapisano tekst
+toast-lyrics-reset-failed = Nie udało się przywrócić tekstu

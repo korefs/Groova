@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Le système n’a pas autorisé Groova à configurer l
 extra-unavailable-here = Indisponible ici
 extra-shortcut-app-conflict = Peut-être utilisé par une autre application
 extra-reset = Réinitialiser
+
+extra-shortcut-clear = Effacer
+extra-shortcuts-on = Utiliser les raccourcis système
+extra-shortcuts-focused = Seulement lorsque cette fenêtre est au premier plan
+extra-shortcuts-focused-desc = Lorsqu’une autre application est au premier plan, elle reçoit ces touches. Afficher ou masquer la fenêtre fonctionne toujours.

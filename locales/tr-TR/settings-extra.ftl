@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Sistem Groova'nin kısayol oluşturmasına izin vermiy
 extra-unavailable-here = Burada mevcut değil
 extra-shortcut-app-conflict = Başka bir uygulama bunu kullanıyor olabilir
 extra-reset = Sıfırla
+
+extra-shortcut-clear = Temizle
+extra-shortcuts-on = Sistem genelinde kısayolları kullan
+extra-shortcuts-focused = Yalnızca bu pencere öndeyken
+extra-shortcuts-focused-desc = Başka bir uygulama öndeyken bu tuşları o alır. Pencereyi göster veya gizle yine çalışır.

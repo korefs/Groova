@@ -55,3 +55,13 @@ palette-actions = Eylemler
 palette-title = Komut paleti
 palette-search = Sayfalarda, ayarlarda, oynatma listelerinde ve işlemlerde arama yapın
 palette-search-for = “{ $query }”yi arayın
+
+window-mac-settings = Ayarlar…
+window-mac-window = Pencere
+window-mac-close = Kapat
+window-startup-error-title = Groova açılamadı
+window-startup-error-log = Ayrıntılar { $path } konumuna yazıldı.
+widget-hide-from-sidebar = Kenar çubuğundan gizle
+widget-show-in-sidebar = Kenar çubuğunda göster
+widget-pin-speed-dial = Tekrar dinle'ye sabitle
+widget-unpin-speed-dial = Tekrar dinle sabitlemesini kaldır

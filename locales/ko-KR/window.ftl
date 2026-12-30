@@ -55,3 +55,13 @@ palette-actions = 액션
 palette-title = 명령 팔레트
 palette-search = 페이지, 설정, 재생 목록 및 작업 검색
 palette-search-for = “{ $query }”를 검색하세요.
+
+window-mac-settings = 설정…
+window-mac-window = 윈도우
+window-mac-close = 닫기
+window-startup-error-title = Groova를 열지 못했습니다
+window-startup-error-log = 자세한 내용은 { $path }에 기록되었습니다.
+widget-hide-from-sidebar = 사이드바에서 숨기기
+widget-show-in-sidebar = 사이드바에 표시
+widget-pin-speed-dial = “다시 들어보세요”에 고정
+widget-unpin-speed-dial = “다시 들어보세요”에서 고정 해제

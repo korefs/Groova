@@ -55,3 +55,13 @@ palette-actions = Hành động
 palette-title = Bảng lệnh
 palette-search = Trang tìm kiếm, cài đặt, danh sách phát và hành động
 palette-search-for = Tìm kiếm “{ $query }”
+
+window-mac-settings = Cài đặt…
+window-mac-window = Cửa sổ
+window-mac-close = Đóng
+window-startup-error-title = Groova không mở được
+window-startup-error-log = Chi tiết đã được ghi vào { $path }.
+widget-hide-from-sidebar = Ẩn khỏi thanh bên
+widget-show-in-sidebar = Hiện trên thanh bên
+widget-pin-speed-dial = Ghim vào Nghe lại
+widget-unpin-speed-dial = Bỏ ghim khỏi Nghe lại

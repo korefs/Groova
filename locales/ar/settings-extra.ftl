@@ -21,3 +21,6 @@ extra-shortcut-app-conflict = قد يستخدم تطبيق آخر هذا الا�
 extra-reset = إعادة ضبط
 extra-shortcut-clear = مسح
 extra-shortcuts-on = استخدام اختصارات على مستوى النظام
+
+extra-shortcuts-focused = فقط عندما تكون هذه النافذة في المقدمة
+extra-shortcuts-focused-desc = عندما يكون تطبيق آخر في المقدمة، تصل إليه هذه المفاتيح بدلاً من ذلك. يبقى إظهار النافذة أو إخفاؤها يعمل.

@@ -68,3 +68,7 @@ jam-preview-loading = Cuplikan pribadi · Memuat…
 jam-preview-playing = Hanya kamu yang mendengar
 jam-preview-finished = Cuplikan pribadi selesai
 jam-preview-failed = Cuplikan pribadi tidak tersedia
+
+jam-guest-waiting = Lagu per tamu
+jam-guest-waiting-desc = Berapa banyak lagu yang dapat menunggu sekaligus untuk setiap tamu.
+jam-guest-waiting-unlimited = Tanpa batas

@@ -48,3 +48,6 @@ status-skipped-track = ‘{ $title }’ overgeslagen: { $reason }
 status-track-failed = ‘{ $title }’ kan niet worden afgespeeld: { $reason }
 status-track-from-device = ‘{ $title }’ is overgenomen van je andere apparaat. Druk op Afspelen om verder te gaan.
 status-track-disconnected = De verbinding viel weg tijdens ‘{ $title }’. Druk op Afspelen om verder te gaan.
+
+status-playlist-exported = ‘{ $title }’ geëxporteerd
+status-export-repeated-page = YouTube Music stuurde dezelfde pagina van deze afspeellijst twee keer, dus is die niet geëxporteerd. Probeer het later opnieuw.

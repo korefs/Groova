@@ -105,3 +105,11 @@ ui-custom-order = Ordem personalizada
 ui-newest-first = Mais recentes primeiro
 ui-oldest-first = Mais antigos primeiro
 ui-recent = Recentes
+
+ui-play-all = Tocar tudo
+ui-resume = Retomar
+ui-resume-from = Continuar de { $title }
+ui-hide-song = Ocultar música
+ui-unhide-song = Mostrar música
+ui-export-playlist = Exportar
+ui-preview-album-cover = Pré-visualizar capa do álbum

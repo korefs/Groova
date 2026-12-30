@@ -158,3 +158,67 @@ transfer-error-no-songs = 해당 Spotify 재생목록에 곡이 없습니다
 transfer-error-library-sign-in = Spotify가 라이브러리를 반환하지 않았습니다. Spotify에 다시 로그인하세요
 transfer-error-liked-sign-in = Spotify가 좋아요 표시한 곡을 반환하지 않았습니다. Spotify에 다시 로그인하세요
 transfer-error-expired = Spotify 로그인이 만료되었습니다. Spotify에 다시 로그인하세요
+
+transfer-start-batch = 전송 { $count }개 시작
+transfer-batch-destination = 각 재생목록은 별도의 비공개 재생목록이 됩니다. Spotify 좋아요 표시한 곡은 YouTube Music 좋아하는 음악으로 갑니다.
+transfer-batch-sequence = 전송은 한 번에 하나씩 진행되며, 확인이 필요한 일치 항목이 있으면 일시정지합니다.
+transfer-batch-pending = { $count ->
+   *[other] 전송 { $count }개가 대기 중
+    }
+transfer-sp-dc-desc = 브라우저에서 open.spotify.com의 sp_dc 쿠키를 붙여넣으세요.
+transfer-paste-sp-dc = sp_dc 쿠키 붙여넣기
+transfer-sp-dc-instructions = 브라우저에서 open.spotify.com을 열고 개발자 도구(F12, Mac에서는 ⌥⌘I)를 여세요. Application(Firefox에서는 Storage) › Cookies에서 sp_dc 값을 복사하세요.
+transfer-sp-dc-hint = sp_dc 쿠키 값
+transfer-pick-song = 사용할 곡을 클릭하세요.
+transfer-open-playlist-part = { $part }부 열기
+transfer-batch-complete = 일괄 전송이 끝났습니다
+sync-title = 동기화한 재생목록
+sync-keep = 동기화 유지
+sync-keep-desc = 나중에 Spotify에 추가된 곡도 여기에 추가됩니다.
+sync-check-now = 지금 확인
+sync-open-playlist = 재생목록 열기
+sync-stop = 동기화 중지
+sync-review = 확인
+sync-use-sign-in = 이 로그인 사용
+sync-other-sign-in = 다른 YouTube Music 로그인으로 만들어짐
+sync-checking = Spotify 확인 중…
+sync-up-to-date = 최신 상태
+sync-never-checked = 아직 확인하지 않음
+sync-checked-now = 방금 확인함
+sync-checked-minutes = { $count }분 전에 확인함
+sync-checked-hours = { $count ->
+   *[other] { $count }시간 전에 확인함
+    }
+sync-checked-days = { $count ->
+   *[other] { $count }일 전에 확인함
+    }
+sync-added = { $count ->
+   *[other] 곡 { $count }곡을 추가했습니다
+    }
+sync-to-review = { $count ->
+   *[other] 새 곡 { $count }곡을 확인해야 합니다
+    }
+sync-nothing-to-review = 확인할 곡이 없습니다
+sync-error-other-account = 이 재생목록은 다른 YouTube Music 로그인으로 동기화되었습니다
+sync-paused-sign-in = 일시중지됨 · Spotify에 다시 로그인하세요
+sync-unreadable = 읽을 수 없습니다. Spotify 재생목록이 삭제되었거나 비공개가 되었습니다
+sync-playlist-gone = YouTube Music 재생목록이 삭제되었습니다
+sync-needs-you = 확인 필요
+sync-notice = { $count ->
+   *[other] { $name }에 곡 { $count }곡을 추가했습니다
+    }
+sync-auto = 동기화한 재생목록 확인
+sync-auto-desc = 앱이 열려 있는 동안 Spotify에서 새 곡을 찾습니다.
+sync-auto-off = 끄기
+sync-auto-start = 앱을 시작할 때
+sync-auto-hours = 6시간마다
+sync-remove = Spotify에서 삭제된 곡 제거
+sync-removed = { $count ->
+   *[other] 곡 { $count }곡을 제거했습니다
+    }
+sync-notice-removed = { $count ->
+   *[other] { $name }에서 곡 { $count }곡을 제거했습니다
+    }
+sync-error-empty = Spotify가 빈 재생목록을 돌려줘서 아무것도 제거하지 않았습니다
+sync-error-remove = YouTube Music 재생목록에서 곡을 제거하지 못했습니다
+sync-tag = Spotify에서 동기화됨

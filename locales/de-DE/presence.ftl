@@ -42,3 +42,5 @@ discord-preview-paused = Die Karte ist bei Pause verborgen. Aktiviere „Bei Pau
 discord-preview-buttons = Nur andere sehen die Schaltflächen.
 discord-listening-to = Hört { $name }
 discord-listen-on-youtube = Auf YouTube Music hören
+
+discord-status-both-desc = Zeigt beide Zeilen unter deinem Namen als „Zeile 1 - Zeile 2“. Die erste Zeile der Profilkarte zeigt ebenfalls beide.

@@ -158,3 +158,67 @@ transfer-error-no-songs = 该 Spotify 播放列表没有歌曲
 transfer-error-library-sign-in = Spotify 未返回您的音乐库；请重新登录 Spotify
 transfer-error-liked-sign-in = Spotify 未返回喜欢的歌曲；请重新登录 Spotify
 transfer-error-expired = 您的 Spotify 登录已过期。请重新登录 Spotify
+
+transfer-start-batch = 开始 { $count } 项传输
+transfer-batch-destination = 每个播放列表都会得到一个单独的私人播放列表。Spotify 喜欢的歌曲会进入 YouTube Music 喜欢的音乐。
+transfer-batch-sequence = 传输一次进行一项，遇到需要查看的匹配时会暂停。
+transfer-batch-pending = { $count ->
+   *[other] { $count } 项传输已排队
+    }
+transfer-sp-dc-desc = 粘贴浏览器里 open.spotify.com 的 sp_dc Cookie。
+transfer-paste-sp-dc = 粘贴 sp_dc Cookie
+transfer-sp-dc-instructions = 在浏览器中打开 open.spotify.com，并打开开发者工具（F12，Mac 上为 ⌥⌘I）。在 Application（Firefox 中为 Storage）› Cookies 下复制 sp_dc 的值。
+transfer-sp-dc-hint = sp_dc Cookie 值
+transfer-pick-song = 点击一首歌即可使用。
+transfer-open-playlist-part = 打开第 { $part } 部分
+transfer-batch-complete = 批量传输完成
+sync-title = 已同步的播放列表
+sync-keep = 保持同步
+sync-keep-desc = 之后在 Spotify 上添加的歌也会加到这里。
+sync-check-now = 立即检查
+sync-open-playlist = 打开播放列表
+sync-stop = 停止同步
+sync-review = 查看
+sync-use-sign-in = 使用此登录
+sync-other-sign-in = 由另一个 YouTube Music 登录创建
+sync-checking = 正在检查 Spotify…
+sync-up-to-date = 已是最新
+sync-never-checked = 尚未检查
+sync-checked-now = 刚刚检查过
+sync-checked-minutes = { $count } 分钟前检查过
+sync-checked-hours = { $count ->
+   *[other] { $count } 小时前检查过
+    }
+sync-checked-days = { $count ->
+   *[other] { $count } 天前检查过
+    }
+sync-added = { $count ->
+   *[other] 已添加 { $count } 首歌
+    }
+sync-to-review = { $count ->
+   *[other] 有 { $count } 首新歌需要查看
+    }
+sync-nothing-to-review = 没有等待查看的歌曲
+sync-error-other-account = 此播放列表是用另一个 YouTube Music 登录同步的
+sync-paused-sign-in = 已暂停 · 请重新登录 Spotify
+sync-unreadable = 无法读取：Spotify 播放列表已被删除或设为私人
+sync-playlist-gone = YouTube Music 播放列表已被删除
+sync-needs-you = 需要查看
+sync-notice = { $count ->
+   *[other] 已向 { $name } 添加 { $count } 首歌
+    }
+sync-auto = 检查已同步的播放列表
+sync-auto-desc = 应用打开时，会在 Spotify 上查找新歌。
+sync-auto-off = 关闭
+sync-auto-start = 应用启动时
+sync-auto-hours = 每 6 小时
+sync-remove = 移除在 Spotify 上已删除的歌
+sync-removed = { $count ->
+   *[other] 已移除 { $count } 首歌
+    }
+sync-notice-removed = { $count ->
+   *[other] 已从 { $name } 移除 { $count } 首歌
+    }
+sync-error-empty = Spotify 返回了空的播放列表，因此没有移除任何歌曲
+sync-error-remove = 无法从 YouTube Music 播放列表移除歌曲
+sync-tag = 已从 Spotify 同步

@@ -68,3 +68,7 @@ jam-preview-loading = Личное прослушивание · Загрузк�
 jam-preview-playing = Слышно только вам
 jam-preview-finished = Прослушивание завершено
 jam-preview-failed = Прослушивание недоступно
+
+jam-guest-waiting = Треков на гостя
+jam-guest-waiting-desc = Сколько треков каждый гость может держать в ожидании одновременно.
+jam-guest-waiting-unlimited = Без ограничений

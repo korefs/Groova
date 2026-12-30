@@ -60,3 +60,13 @@ palette-actions = Действия
 palette-title = Палитра команд
 palette-search = Поиск страниц, настроек, плейлистов и действий
 palette-search-for = Искать «{ $query }»
+
+window-mac-settings = Настройки…
+window-mac-window = Окно
+window-mac-close = Закрыть
+window-startup-error-title = Не удалось открыть Groova
+window-startup-error-log = Подробности записаны в { $path }.
+widget-hide-from-sidebar = Скрыть с боковой панели
+widget-show-in-sidebar = Показать на боковой панели
+widget-pin-speed-dial = Закрепить в «Послушать снова»
+widget-unpin-speed-dial = Открепить из «Послушать снова»

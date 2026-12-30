@@ -49,3 +49,6 @@ status-skipped-track = דילוג על “{ $title }”: { $reason }
 status-track-failed = אי אפשר להפעיל את “{ $title }”: { $reason }
 status-track-from-device = “{ $title }” נקלט מהמכשיר השני שלך. אפשר ללחוץ על הפעלה כדי להמשיך.
 status-track-disconnected = החיבור אבד בזמן ההשמעה של “{ $title }”. אפשר ללחוץ על הפעלה כדי להמשיך.
+
+status-playlist-exported = “{ $title }” יוצא
+status-export-repeated-page = YouTube Music שלח את אותו עמוד של הפלייליסט הזה פעמיים, ולכן הוא לא יוצא. אפשר לנסות שוב מאוחר יותר.

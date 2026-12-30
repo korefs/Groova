@@ -46,3 +46,31 @@ discord-view-album = 查看專輯
 status-kept-downloaded = 已設為保留下載：加入這個播放清單的歌也會一起下載
 status-not-kept-downloaded = 已不再保留下載。已經下載的歌會留著
 status-resumed-at = 從上次停下的地方繼續，在 { $time }
+
+status-added-playlists =
+    { $count ->
+       *[other] 已加入 { $count } 個播放清單
+    }
+status-removed-playlists =
+    { $count ->
+       *[other] 已從 { $count } 個播放清單移除
+    }
+status-playlists-updated = 已更新播放清單
+status-speed-dial-pinned = 已釘選到再聽一次
+status-speed-dial-unpinned = 已從再聽一次取消釘選
+status-hidden-from-sidebar = 已從側邊欄隱藏。到媒體庫 › 播放清單的選單就能再顯示。
+status-upload-premium = 上傳的歌目前在這個應用程式裡需要 YouTube Music Premium
+status-monthly-audience = { $count ->
+   *[other] { $shown } 位每月聽眾
+    }
+status-kept-cleaned-up = { $count ->
+   *[other] 已刪除 { $count } 首離開保留播放清單的歌
+    }
+status-settings-exported = 已匯出設定
+status-settings-export-failed = 無法匯出設定：{ $error }
+status-settings-imported = 已匯入設定。正在重新啟動…
+status-settings-not-a-settings-file = 那不是這個應用程式的設定檔，或檔案壞了。什麼都沒改。
+status-settings-from-newer-app = 那些設定來自比較新的應用程式。請先更新。什麼都沒改。
+status-settings-file-empty = 那個設定檔裡沒有任何設定。什麼都沒改。
+status-settings-file-unreadable = 讀不到那個檔案。什麼都沒改。
+status-settings-bad-value = 那個設定檔裡有應用程式不能拿來用在「{ $setting }」的值。什麼都沒改。

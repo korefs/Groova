@@ -38,3 +38,5 @@ backend-channel-not-saved = تعذّر حفظ اختيار القناة
 status-another-channel = قناة أخرى
 audio-no-device = لا يوجد جهاز إخراج صوت
 audio-seek-failed = فشل الانتقال إلى الموضع: { $error }
+
+backend-cookie-no-sapisid = لا تحتوي ملفات تعريف الارتباط هذه على ملف SAPISID، لذا فهي ليست من جلسة مسجَّل فيها الدخول؛ سجّل الدخول مجدداً

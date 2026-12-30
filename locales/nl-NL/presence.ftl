@@ -42,3 +42,5 @@ discord-preview-paused = Bij pauze is de kaart verborgen. Zet Tonen bij pauze aa
 discord-preview-buttons = Alleen anderen zien de knoppen.
 discord-listening-to = Luistert naar { $name }
 discord-listen-on-youtube = Luisteren op YouTube Music
+
+discord-status-both-desc = Toont beide regels onder je naam als ‘Regel 1 - Regel 2’. De eerste regel van de profielkaart toont ze ook allebei.

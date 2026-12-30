@@ -50,3 +50,6 @@ status-skipped-track = Трек «{ $title }» пропущено: { $reason }
 status-track-failed = Не вдалося відтворити «{ $title }»: { $reason }
 status-track-from-device = Трек «{ $title }» підхоплено з іншого пристрою. Натисніть відтворення, щоб продовжити.
 status-track-disconnected = З’єднання перервалося під час «{ $title }». Натисніть відтворення, щоб продовжити.
+
+status-playlist-exported = Експортовано «{ $title }»
+status-export-repeated-page = YouTube Music двічі надіслав ту саму сторінку цього списку відтворення, тож його не експортовано. Спробуйте пізніше.

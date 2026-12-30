@@ -63,3 +63,10 @@ palette-actions = פעולות
 palette-title = לוח פקודות
 palette-search = חיפוש דפים, הגדרות, פלייליסטים ופעולות
 palette-search-for = חיפוש “{ $query }”
+
+window-startup-error-title = Groova לא הצליח להיפתח
+window-startup-error-log = הפרטים נכתבו אל { $path }.
+widget-hide-from-sidebar = הסתרה מסרגל הצד
+widget-show-in-sidebar = הצגה בסרגל הצד
+widget-pin-speed-dial = הצמדה אל להאזנה חוזרת
+widget-unpin-speed-dial = ביטול הצמדה מלהאזנה חוזרת

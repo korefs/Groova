@@ -68,3 +68,7 @@ jam-preview-loading = Private Vorschau · Wird geladen…
 jam-preview-playing = Nur du hörst mit
 jam-preview-finished = Private Vorschau beendet
 jam-preview-failed = Private Vorschau nicht verfügbar
+
+jam-guest-waiting = Titel pro Gast
+jam-guest-waiting-desc = Wie viele Titel jeder Gast gleichzeitig in der Warteschlange haben darf.
+jam-guest-waiting-unlimited = Unbegrenzt

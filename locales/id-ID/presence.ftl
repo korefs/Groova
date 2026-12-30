@@ -42,3 +42,5 @@ discord-preview-paused = Kartu disembunyikan saat dijeda. Aktifkan Tampilkan saa
 discord-preview-buttons = Hanya orang lain yang dapat melihat tombol tersebut.
 discord-listening-to = Mendengarkan { $name }
 discord-listen-on-youtube = Dengarkan di YouTube Music
+
+discord-status-both-desc = Menampilkan kedua baris di bawah nama Anda sebagai “Baris 1 - Baris 2”. Baris pertama kartu profil juga menampilkan keduanya.

@@ -66,3 +66,10 @@ palette-actions = الإجراءات
 palette-title = لوحة الأوامر
 palette-search = البحث في الصفحات والإعدادات وقوائم التشغيل والإجراءات
 palette-search-for = البحث عن «{ $query }»
+
+window-startup-error-title = تعذّر فتح Groova
+window-startup-error-log = كُتبت التفاصيل في { $path }.
+widget-hide-from-sidebar = إخفاء من الشريط الجانبي
+widget-show-in-sidebar = إظهار في الشريط الجانبي
+widget-pin-speed-dial = تثبيت في استمع مجدداً
+widget-unpin-speed-dial = إلغاء التثبيت من استمع مجدداً

@@ -42,3 +42,5 @@ discord-preview-paused = La scheda è nascosta in pausa. Attiva Mostra in pausa 
 discord-preview-buttons = Solo gli altri vedono i pulsanti.
 discord-listening-to = Ascolta { $name }
 discord-listen-on-youtube = Ascolta su YouTube Music
+
+discord-status-both-desc = Mostra entrambe le righe sotto il tuo nome come «Riga 1 - Riga 2». Anche la prima riga della scheda profilo le mostra entrambe.

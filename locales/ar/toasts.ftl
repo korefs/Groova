@@ -73,3 +73,6 @@ recognize-dismiss = تجاهل
 song-preview-tip = تلميح: اضغط مطولًا على { $key } ومرّر المؤشر فوق أغنية لسماع مقتطف منها.
 song-preview-hold-tip = استمر في الضغط على { $key } للاستماع مدة أطول.
 song-preview-failed = المعاينة غير متاحة
+
+toast-lyrics-saved = تم حفظ الكلمات
+toast-lyrics-reset-failed = تعذّرت إعادة ضبط الكلمات

@@ -68,3 +68,7 @@ jam-preview-loading = Pré-escuta privada · A carregar…
 jam-preview-playing = Só ouve este excerto no seu dispositivo
 jam-preview-finished = Pré-escuta privada terminada
 jam-preview-failed = Pré-escuta privada indisponível
+
+jam-guest-waiting = Músicas por convidado
+jam-guest-waiting-desc = Quantas músicas cada convidado pode ter à espera ao mesmo tempo.
+jam-guest-waiting-unlimited = Sem limite

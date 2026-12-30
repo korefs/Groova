@@ -163,3 +163,91 @@ transfer-error-no-songs = Ta playlista Spotify nie ma żadnych utworów
 transfer-error-library-sign-in = Spotify nie zwróciło Twojej biblioteki; zaloguj się ponownie do Spotify
 transfer-error-liked-sign-in = Spotify nie zwróciło Polubionych utworów; zaloguj się ponownie do Spotify
 transfer-error-expired = Twoje logowanie w Spotify wygasło. Zaloguj się ponownie do Spotify
+
+transfer-start-batch = Rozpocznij { $count } przenoszeń
+transfer-batch-destination = Każda playlista dostaje osobną prywatną playlistę. Polubione utwory Spotify trafiają do Polubionej muzyki YouTube Music.
+transfer-batch-sequence = Przenoszenia idą po kolei i zatrzymują się, gdy dopasowanie wymaga sprawdzenia.
+transfer-batch-pending = { $count ->
+    [one] 1 przenoszenie w kolejce
+    [few] { $count } przenoszenia w kolejce
+    [many] { $count } przenoszeń w kolejce
+   *[other] { $count } przenoszenia w kolejce
+    }
+transfer-sp-dc-desc = Wklej ciasteczko sp_dc z open.spotify.com w przeglądarce.
+transfer-paste-sp-dc = Wklej ciasteczko sp_dc
+transfer-sp-dc-instructions = Otwórz open.spotify.com w przeglądarce i otwórz narzędzia deweloperskie (F12 albo ⌥⌘I na Macu). W sekcji Aplikacja (Pamięć w Firefoksie) › Ciasteczka skopiuj wartość sp_dc.
+transfer-sp-dc-hint = Wartość ciasteczka sp_dc
+transfer-pick-song = Kliknij utwór, aby go użyć.
+transfer-open-playlist-part = Otwórz część { $part }
+transfer-batch-complete = Zakończono przenoszenie wsadowe
+sync-title = Zsynchronizowane playlisty
+sync-keep = Synchronizuj
+sync-keep-desc = Utwory dodane później w Spotify też trafiają tutaj.
+sync-check-now = Sprawdź teraz
+sync-open-playlist = Otwórz playlistę
+sync-stop = Zatrzymaj synchronizację
+sync-review = Sprawdź
+sync-use-sign-in = Użyj tego logowania
+sync-other-sign-in = Utworzono z innym logowaniem YouTube Music
+sync-checking = Sprawdzanie Spotify…
+sync-up-to-date = Aktualne
+sync-never-checked = jeszcze nie sprawdzono
+sync-checked-now = sprawdzono przed chwilą
+sync-checked-minutes = sprawdzono { $count } minut temu
+sync-checked-hours = { $count ->
+    [one] sprawdzono 1 godzinę temu
+    [few] sprawdzono { $count } godziny temu
+    [many] sprawdzono { $count } godzin temu
+   *[other] sprawdzono { $count } godziny temu
+    }
+sync-checked-days = { $count ->
+    [one] sprawdzono wczoraj
+    [few] sprawdzono { $count } dni temu
+    [many] sprawdzono { $count } dni temu
+   *[other] sprawdzono { $count } dnia temu
+    }
+sync-added = { $count ->
+    [one] Dodano 1 utwór
+    [few] Dodano { $count } utwory
+    [many] Dodano { $count } utworów
+   *[other] Dodano { $count } utworu
+    }
+sync-to-review = { $count ->
+    [one] 1 nowy utwór wymaga sprawdzenia
+    [few] { $count } nowe utwory wymagają sprawdzenia
+    [many] { $count } nowych utworów wymaga sprawdzenia
+   *[other] { $count } nowego utworu wymaga sprawdzenia
+    }
+sync-nothing-to-review = Żaden utwór nie czeka na sprawdzenie
+sync-error-other-account = Ta playlista była synchronizowana z innym logowaniem YouTube Music
+sync-paused-sign-in = Wstrzymano · zaloguj się ponownie do Spotify
+sync-unreadable = Nie da się odczytać: playlista Spotify została usunięta albo ustawiona jako prywatna
+sync-playlist-gone = Playlista YouTube Music została usunięta
+sync-needs-you = Wymaga sprawdzenia
+sync-notice = { $count ->
+    [one] Dodano 1 utwór do { $name }
+    [few] Dodano { $count } utwory do { $name }
+    [many] Dodano { $count } utworów do { $name }
+   *[other] Dodano { $count } utworu do { $name }
+    }
+sync-auto = Sprawdzaj zsynchronizowane playlisty
+sync-auto-desc = Szuka nowych utworów w Spotify, gdy aplikacja jest otwarta.
+sync-auto-off = Wył.
+sync-auto-start = Przy uruchomieniu aplikacji
+sync-auto-hours = Co 6 godzin
+sync-remove = Usuwaj utwory usunięte w Spotify
+sync-removed = { $count ->
+    [one] Usunięto 1 utwór
+    [few] Usunięto { $count } utwory
+    [many] Usunięto { $count } utworów
+   *[other] Usunięto { $count } utworu
+    }
+sync-notice-removed = { $count ->
+    [one] Usunięto 1 utwór z { $name }
+    [few] Usunięto { $count } utwory z { $name }
+    [many] Usunięto { $count } utworów z { $name }
+   *[other] Usunięto { $count } utworu z { $name }
+    }
+sync-error-empty = Spotify zwrócił pustą playlistę, więc nic nie usunięto
+sync-error-remove = Nie udało się usunąć utworów z playlisty YouTube Music
+sync-tag = Zsynchronizowano ze Spotify

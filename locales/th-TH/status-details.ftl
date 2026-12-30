@@ -46,3 +46,31 @@ discord-view-album = ดูอัลบั้ม
 status-kept-downloaded = คงไว้ที่ดาวน์โหลด: เพลงที่เพิ่มในเพลย์ลิสต์นี้จะถูกดาวน์โหลดด้วย
 status-not-kept-downloaded = ไม่คงไว้ที่ดาวน์โหลดแล้ว เพลงที่ดาวน์โหลดไว้ยังอยู่
 status-resumed-at = เล่นต่อจากที่ค้างไว้ ที่ { $time }
+
+status-added-playlists =
+    { $count ->
+       *[other] เพิ่มใน { $count } เพลย์ลิสต์แล้ว
+    }
+status-removed-playlists =
+    { $count ->
+       *[other] ลบออกจาก { $count } เพลย์ลิสต์แล้ว
+    }
+status-playlists-updated = อัปเดตเพลย์ลิสต์แล้ว
+status-speed-dial-pinned = ปักหมุดไว้ที่โปรดฟังอีกครั้ง
+status-speed-dial-unpinned = เลิกปักหมุดจากโปรดฟังอีกครั้ง
+status-hidden-from-sidebar = ซ่อนจากแถบด้านข้างแล้ว แสดงอีกครั้งจากเมนูของรายการนั้นใน คลังเพลง › เพลย์ลิสต์
+status-upload-premium = เพลงที่อัปโหลดต้องใช้ YouTube Music Premium ในแอปนี้ในตอนนี้
+status-monthly-audience = { $count ->
+   *[other] ผู้ฟังรายเดือน { $shown } คน
+    }
+status-kept-cleaned-up = { $count ->
+   *[other] ลบเพลง { $count } เพลงที่ออกจากเพลย์ลิสต์ที่คงไว้ที่ดาวน์โหลดแล้ว
+    }
+status-settings-exported = ส่งออกการตั้งค่าแล้ว
+status-settings-export-failed = ส่งออกการตั้งค่าไม่ได้: { $error }
+status-settings-imported = นำเข้าการตั้งค่าแล้ว กำลังเปิดใหม่…
+status-settings-not-a-settings-file = นั่นไม่ใช่ไฟล์การตั้งค่าจากแอปนี้ หรือไฟล์เสียหาย ไม่มีอะไรถูกเปลี่ยน
+status-settings-from-newer-app = การตั้งค่านั้นมาจากแอปเวอร์ชันใหม่กว่า โปรดอัปเดตก่อน ไม่มีอะไรถูกเปลี่ยน
+status-settings-file-empty = ไฟล์การตั้งค่านั้นไม่มีการตั้งค่า ไม่มีอะไรถูกเปลี่ยน
+status-settings-file-unreadable = อ่านไฟล์นั้นไม่ได้ ไม่มีอะไรถูกเปลี่ยน
+status-settings-bad-value = ไฟล์การตั้งค่านั้นมีค่าที่แอปใช้ไม่ได้สำหรับ “{ $setting }” ไม่มีอะไรถูกเปลี่ยน

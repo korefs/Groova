@@ -19,3 +19,8 @@ extra-shortcuts-blocked = ระบบไม่อนุญาตให้ Groov
 extra-unavailable-here = ไม่มีให้บริการที่นี่
 extra-shortcut-app-conflict = แอปอื่นอาจใช้สิ่งนี้อยู่
 extra-reset = รีเซ็ต
+
+extra-shortcut-clear = ล้าง
+extra-shortcuts-on = ใช้ทางลัดทั้งระบบ
+extra-shortcuts-focused = เฉพาะเมื่อหน้าต่างนี้อยู่ด้านหน้า
+extra-shortcuts-focused-desc = เมื่อแอปอื่นอยู่ด้านหน้า แอปนั้นจะได้รับปุ่มเหล่านี้ แสดงหรือซ่อนหน้าต่างยังใช้ได้

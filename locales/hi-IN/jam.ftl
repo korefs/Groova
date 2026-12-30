@@ -68,3 +68,7 @@ jam-preview-loading = निजी झलक · लोड हो रही ह�
 jam-preview-playing = सिर्फ़ आपको सुनाई दे रहा है
 jam-preview-finished = निजी झलक समाप्त हुई
 jam-preview-failed = निजी झलक उपलब्ध नहीं है
+
+jam-guest-waiting = प्रति मेहमान गाने
+jam-guest-waiting-desc = हर मेहमान एक साथ कितने गाने प्रतीक्षा में रख सकता है।
+jam-guest-waiting-unlimited = असीमित

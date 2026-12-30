@@ -19,3 +19,8 @@ extra-shortcuts-blocked = Das System hat Groova das Einrichten von Kürzeln verw
 extra-unavailable-here = Hier nicht verfügbar
 extra-shortcut-app-conflict = Möglicherweise von einer anderen App belegt
 extra-reset = Zurücksetzen
+
+extra-shortcut-clear = Leeren
+extra-shortcuts-on = Systemweite Tastenkürzel verwenden
+extra-shortcuts-focused = Nur wenn dieses Fenster im Vordergrund ist
+extra-shortcuts-focused-desc = Ist eine andere App im Vordergrund, erhält sie diese Tasten. Fenster anzeigen oder ausblenden funktioniert weiterhin.

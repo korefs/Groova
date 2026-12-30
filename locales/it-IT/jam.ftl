@@ -68,3 +68,7 @@ jam-preview-loading = Anteprima privata · Caricamento…
 jam-preview-playing = La senti solo tu
 jam-preview-finished = Anteprima privata terminata
 jam-preview-failed = Anteprima privata non disponibile
+
+jam-guest-waiting = Brani per ospite
+jam-guest-waiting-desc = Quanti brani ogni ospite può avere in attesa contemporaneamente.
+jam-guest-waiting-unlimited = Illimitato

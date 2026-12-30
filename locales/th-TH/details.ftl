@@ -38,3 +38,5 @@ backend-channel-not-saved = บันทึกการเลือกช่อ�
 status-another-channel = ช่องอื่น
 audio-no-device = ไม่มีอุปกรณ์เอาต์พุตเสียง
 audio-seek-failed = เลื่อนไม่สำเร็จ: { $error }
+
+backend-cookie-no-sapisid = คุกกี้เหล่านี้ไม่มีคุกกี้ SAPISID จึงไม่ใช่จากเซสชันที่ลงชื่อเข้าใช้แล้ว โปรดลงชื่อเข้าใช้อีกครั้ง

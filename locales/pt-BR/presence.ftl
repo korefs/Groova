@@ -44,3 +44,5 @@ discord-listening-to = Ouvindo { $name }
 discord-listen-on-youtube = Ouvir no YouTube Music
 discord-promote-groova = Promover o Groova
 discord-listen-on-groova = Ouça no Groova
+
+discord-status-both-desc = Mostra as duas linhas sob o seu nome como “Linha 1 - Linha 2”. A primeira linha do cartão de perfil também mostra as duas.
