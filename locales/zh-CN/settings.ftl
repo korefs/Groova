@@ -669,3 +669,6 @@ settings-shortcut-open-settings = 打开设置
 settings-shortcut-toggle-window = 显示或隐藏窗口
 settings-shortcut-undo = 撤销上一条消息提供的撤销操作
 settings-shortcut-quit = 即使打开了关闭到托盘也退出
+
+settings-always-show-scrollbars = 始终显示滚动条
+settings-always-show-scrollbars-desc = 即使在隐藏滚动条的主题中也显示滚动条。

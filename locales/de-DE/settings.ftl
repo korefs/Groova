@@ -675,3 +675,6 @@ settings-shortcut-open-settings = Einstellungen öffnen
 settings-shortcut-toggle-window = Fenster anzeigen oder ausblenden
 settings-shortcut-undo = Rückgängig machen, was die letzte Meldung anbietet
 settings-shortcut-quit = Beenden, auch wenn „In den Infobereich schließen“ an ist
+
+settings-always-show-scrollbars = Bildlaufleisten immer anzeigen
+settings-always-show-scrollbars-desc = Zeigt Bildlaufleisten auch in Designs an, die sie ausblenden.

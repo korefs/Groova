@@ -669,3 +669,6 @@ settings-shortcut-open-settings = 설정 열기
 settings-shortcut-toggle-window = 창 표시 또는 숨기기
 settings-shortcut-undo = 마지막 메시지가 제안하는 실행 취소
 settings-shortcut-quit = 닫을 때 트레이로 숨기기가 켜져 있어도 종료
+
+settings-always-show-scrollbars = 스크롤바 항상 표시
+settings-always-show-scrollbars-desc = 스크롤바를 숨기는 테마에서도 항상 표시합니다.

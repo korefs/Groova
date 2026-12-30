@@ -672,3 +672,6 @@ settings-shortcut-open-settings = सेटिंग्स खोलें
 settings-shortcut-toggle-window = विंडो दिखाएँ या छिपाएँ
 settings-shortcut-undo = पिछला संदेश जो पूर्ववत करने को कहता है, उसे पूर्ववत करें
 settings-shortcut-quit = बंद करें, बंद करने पर सिस्टम ट्रे में रखें चालू होने पर भी
+
+settings-always-show-scrollbars = हमेशा स्क्रॉलबार दिखाएँ
+settings-always-show-scrollbars-desc = उन थीम में भी स्क्रॉलबार दिखाएँ जो इन्हें छिपाती हैं।

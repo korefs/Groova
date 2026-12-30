@@ -675,3 +675,6 @@ settings-shortcut-open-settings = Ouvrir les paramètres
 settings-shortcut-toggle-window = Afficher ou masquer la fenêtre
 settings-shortcut-undo = Annuler ce que le dernier message propose d’annuler
 settings-shortcut-quit = Quitter, même avec Fermer vers la zone de notification activé
+
+settings-always-show-scrollbars = Toujours afficher les barres de défilement
+settings-always-show-scrollbars-desc = Affiche les barres de défilement même dans les thèmes qui les masquent.

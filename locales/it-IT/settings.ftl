@@ -672,3 +672,6 @@ settings-shortcut-open-settings = Apri Impostazioni
 settings-shortcut-toggle-window = Mostra o nascondi la finestra
 settings-shortcut-undo = Annulla ciò che l’ultimo messaggio propone di annullare
 settings-shortcut-quit = Esci, anche con Chiudi nell’area di notifica attivo
+
+settings-always-show-scrollbars = Mostra sempre le barre di scorrimento
+settings-always-show-scrollbars-desc = Mostra le barre di scorrimento anche nei temi che le nascondono.
