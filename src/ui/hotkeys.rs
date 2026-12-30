@@ -256,7 +256,10 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
     let defaults = Bindings::default();
     for (i, &cmd) in commands.iter().enumerate() {
         let caps = keycaps(app.hotkeys.bindings.get(cmd));
-        if !pages::filter_show(ui, &format!("{} {} {}", cmd.label(), caps.join(" "), caps.join("+"))) {
+        let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
+        let reset_label = if customized { crate::tr!("extra-reset") } else { "" };
+        let change_label = crate::tr!("settings-change");
+        if !pages::filter_show(ui, &format!("{} {} {} {change_label} {reset_label}", cmd.label(), caps.join(" "), caps.join("+"))) {
             continue;
         }
         if i > 0 {
@@ -266,7 +269,6 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
         let mid = rect.center().y;
         // Reset goes under the name, so the keys and Change hold still when it appears.
-        let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
         let label_y = if refused || customized { mid - 9.0 } else { mid };
         ui.painter().text(pos2(rect.left(), label_y), Align2::LEFT_CENTER, cmd.label(), theme::regular(14.0), theme::text());
         let mut detail_x = rect.left();
@@ -275,11 +277,11 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
             detail_x = text.right() + 10.0;
         }
         if customized {
-            let size = ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), theme::regular(12.5), theme::text_dim()).size();
+            let size = ui.painter().layout_no_wrap(reset_label.to_owned(), theme::regular(12.5), theme::text_dim()).size();
             let area = Align2::LEFT_CENTER.anchor_size(pos2(detail_x, mid + 10.0), size);
             let link = ui.interact(area.expand(3.0), ui.scope_id().with(("hotkey-reset", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let color = if link.hovered() { theme::text() } else { theme::text_dim() };
-            ui.painter().text(area.left_center(), Align2::LEFT_CENTER, crate::tr!("extra-reset"), theme::regular(12.5), color);
+            ui.painter().text(area.left_center(), Align2::LEFT_CENTER, reset_label, theme::regular(12.5), color);
             if link.clicked() {
                 reset = Some(cmd);
             }
@@ -290,7 +292,7 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
             switched = Some((cmd, on));
         }
         controls.add_space(12.0);
-        if widgets::pill(&mut controls, crate::tr!("settings-change"), None, false).clicked() {
+        if widgets::pill(&mut controls, change_label, None, false).clicked() {
             change = Some(cmd);
         }
         let mut x = controls.cursor().right() - 14.0;
