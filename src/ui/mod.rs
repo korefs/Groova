@@ -733,6 +733,7 @@ pub struct App {
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
     /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
     settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
+    window_prefs: std::sync::OnceLock<pages::WindowPrefs>,
     /// Preferences just imported, saved again over the ones in use as the app restarts.
     imported: Option<std::collections::BTreeMap<String, String>>,
     liked: HashSet<String>,
@@ -1538,6 +1539,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
+            window_prefs: Default::default(),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
