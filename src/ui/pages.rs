@@ -3162,8 +3162,9 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
         if app.logged_in {
             let name = app.account_name.clone().unwrap_or_else(|| "YouTube Music".to_owned());
             let desc = if cfg!(windows) { tr!("settings-signed-in-desc") } else { tr!("settings-signed-in-desc-system") };
-            setting_row(ui, &name, Some(desc), |ui| {
-                sign_out = pill(ui, tr!("settings-sign-out"), Some(icon::LOG_OUT), false).clicked();
+            let sign_out_label = tr!("settings-sign-out");
+            button_row(ui, &name, Some(desc), &[sign_out_label], |ui| {
+                sign_out = pill(ui, sign_out_label, Some(icon::LOG_OUT), false).clicked();
             });
             // Also with one, when the one in use isn't it (a brand channel since deleted).
             if app.channels.as_ref().is_some_and(|c| c.list.len() > 1 || !c.list.iter().any(|l| l.page_id == c.current)) {
@@ -3173,24 +3174,27 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                 });
             }
         } else {
-            setting_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), |ui| {
+            let sign_in_label = tr!("settings-sign-in-with-google");
+            button_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), &[if busy { "" } else { sign_in_label }], |ui| {
                 if busy && !reusing {
                     widgets::loader(ui);
                 } else if !busy {
-                    sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
+                    sign_in = pill(ui, sign_in_label, Some(icon::CIRCLE_USER), true).clicked();
                 }
             });
             divider(ui);
-            setting_row(ui, tr!("settings-reuse-session"), Some(tr!("settings-reuse-session-desc")), |ui| {
+            let reuse_label = tr!("settings-reuse-session-button");
+            button_row(ui, tr!("settings-reuse-session"), Some(tr!("settings-reuse-session-desc")), &[if busy { "" } else { reuse_label }], |ui| {
                 if busy && reusing {
                     widgets::loader(ui);
                 } else if !busy {
-                    reuse = pill(ui, tr!("settings-reuse-session-button"), None, true).clicked();
+                    reuse = pill(ui, reuse_label, None, true).clicked();
                 }
             });
             divider(ui);
-            setting_row(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), |ui| {
-                if pill(ui, tr!("settings-paste-cookies"), None, false).clicked() {
+            let paste = tr!("settings-paste-cookies");
+            button_row(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), &[paste], |ui| {
+                if pill(ui, paste, None, false).clicked() {
                     app.cookie_import_open = !app.cookie_import_open;
                 }
             });
@@ -3581,12 +3585,14 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         let folder = crate::downloads::folder().display().to_string();
-        setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
-            if pill(ui, tr!("settings-change"), None, false).clicked() {
+        let change = tr!("settings-change");
+        let open = tr!("settings-open");
+        button_row(ui, tr!("settings-download-folder"), Some(&folder), &[change, open], |ui| {
+            if pill(ui, change, None, false).clicked() {
                 crate::downloads::pick_folder(ui.ctx());
             }
             ui.add_space(6.0);
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+            if pill(ui, open, Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::downloads::open_folder();
             }
         });
@@ -3707,8 +3713,9 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
             Some(n) => crate::cache::size_text(n),
             None => tr!("settings-measuring").to_owned(),
         };
-        setting_row(ui, tr!("settings-cache"), Some(&desc), |ui| {
-            if pill(ui, tr!("settings-clear-cache"), None, false).clicked() && !clearing {
+        let clear = tr!("settings-clear-cache");
+        button_row(ui, tr!("settings-cache"), Some(&desc), &[clear], |ui| {
+            if pill(ui, clear, None, false).clicked() && !clearing {
                 app.dialog = Some(super::Dialog::ConfirmClearCache);
             }
         });
@@ -4000,7 +4007,8 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
             } else {
                 tr!("settings-accent-desc").to_owned()
             };
-            setting_row(ui, tr!("settings-accent-colour"), Some(&desc), |ui| {
+            let edit_file = tr!("settings-edit-file");
+            button_row(ui, tr!("settings-accent-colour"), Some(&desc), &[if app.accent_source == AccentSource::File { edit_file } else { "" }], |ui| {
                 let btn = dropdown_button(ui, app.accent_source.label(), 120.0, tr!("settings-accent-colour"));
                 let mut pick = None;
                 widgets::menu_popup(&btn).show(|ui| {
@@ -4029,7 +4037,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
                 }
                 if app.accent_source == AccentSource::File {
                     ui.add_space(8.0);
-                    edit |= pill(ui, tr!("settings-edit-file"), None, false).clicked();
+                    edit |= pill(ui, edit_file, None, false).clicked();
                 }
                 if edit {
                     let file = app.theme_file();
@@ -4437,8 +4445,9 @@ fn settings_home(app: &mut App, ui: &mut Ui) {
             if i > 0 {
                 divider(ui);
             }
-            setting_row(ui, home_label(t), None, |ui| {
-                if widgets::pill(ui, tr!("settings-hidden-home-show"), None, false).clicked() {
+            let show_label = tr!("settings-hidden-home-show");
+            button_row(ui, home_label(t), None, &[show_label], |ui| {
+                if widgets::pill(ui, show_label, None, false).clicked() {
                     show = Some(i);
                 }
             });
@@ -4603,11 +4612,13 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
-        setting_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), |ui| {
-            if pill(ui, tr!("settings-import-settings"), None, false).clicked() {
+        let import_label = tr!("settings-import-settings");
+        let export = tr!("settings-export-settings");
+        button_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), &[import_label, export], |ui| {
+            if pill(ui, import_label, None, false).clicked() {
                 app.pick_settings_import(ui.ctx());
             }
-            if pill(ui, tr!("settings-export-settings"), None, false).clicked() {
+            if pill(ui, export, None, false).clicked() {
                 app.pick_settings_export(ui.ctx());
             }
         });
@@ -4772,13 +4783,14 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
             None => tr!("settings-lastfm-desc").to_owned(),
         };
         let (mut connect, mut disconnect) = (false, false);
-        setting_row(ui, "Last.fm", Some(&desc), |ui| {
+        let action = if app.lastfm_user.is_some() { tr!("settings-disconnect") } else if busy || !available { "" } else { tr!("settings-connect") };
+        button_row(ui, "Last.fm", Some(&desc), &[action], |ui| {
             if app.lastfm_user.is_some() {
-                disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
+                disconnect = pill(ui, action, None, false).clicked();
             } else if busy {
                 widgets::loader(ui);
             } else if available {
-                connect = pill(ui, tr!("settings-connect"), None, false).clicked();
+                connect = pill(ui, action, None, false).clicked();
             }
         });
         if connect {
@@ -4796,17 +4808,18 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         };
         let (mut connect, mut disconnect) = (false, false);
         let typed = !app.listenbrainz_token.trim().is_empty();
-        setting_row(ui, "ListenBrainz", Some(&desc), |ui| {
+        let action = if app.listenbrainz_user.is_some() { tr!("settings-disconnect") } else if busy { "" } else { tr!("settings-connect") };
+        let shown = button_row(ui, "ListenBrainz", Some(&desc), &[action], |ui| {
             if app.listenbrainz_user.is_some() {
-                disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
+                disconnect = pill(ui, action, None, false).clicked();
             } else if busy {
                 widgets::loader(ui);
             } else {
-                connect = pill(ui, tr!("settings-connect"), None, typed).clicked() && typed;
+                connect = pill(ui, action, None, typed).clicked() && typed;
             }
         });
         // Shown with its row in a search.
-        if app.listenbrainz_user.is_none() && filter_hit(&format!("ListenBrainz {desc}")) {
+        if app.listenbrainz_user.is_none() && shown {
             let resp = super::text_field(ui, tr!("settings-user-token"), &mut app.listenbrainz_token, false, tr!("settings-listenbrainz-token-hint"));
             connect |= typed && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
@@ -4885,22 +4898,29 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             });
             divider(ui);
         }
-        setting_row(ui, tr!("settings-status"), Some(&status), |ui| {
+        let action = match &state {
+            _ if !installed => "",
+            Some(State::Ready { .. }) => tr!("settings-restart-to-update"),
+            Some(State::Available { .. }) if !crate::update::flatpak() => tr!("settings-download"),
+            Some(State::Checking | State::Downloading { .. }) => "",
+            _ => tr!("settings-check-now"),
+        };
+        button_row(ui, tr!("settings-status"), Some(&status), &[action], |ui| {
             if !installed {
                 return;
             }
             match &state {
-                Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
+                Some(State::Ready { .. }) => restart = pill(ui, action, Some(icon::SPARKLES), true).clicked(),
                 // A Flatpak has nothing to download: Flatpak updates it.
                 Some(State::Available { url, .. }) if !crate::update::flatpak() => {
-                    if pill(ui, tr!("settings-download"), Some(icon::SPARKLES), true).clicked() {
+                    if pill(ui, action, Some(icon::SPARKLES), true).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 }
                 Some(State::Checking | State::Downloading { .. }) => {
                     widgets::loader(ui);
                 }
-                _ => check = pill(ui, tr!("settings-check-now"), None, false).clicked(),
+                _ => check = pill(ui, action, None, false).clicked(),
             }
         });
         // The other kind of Linux install, still there beside this one.
@@ -5018,8 +5038,9 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
         let title = format!("{} {version}", crate::APP_NAME);
-        let row = setting_row_response(ui, &title, Some(tr!("settings-about-tagline")), 210.0, |ui| {
-            let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
+        let copy_label = tr!("settings-copy");
+        let row = setting_row_response(ui, &title, Some(tr!("settings-about-tagline")), 210.0, &[copy_label], |ui| {
+            let p = pill(ui, copy_label, Some(icon::COPY), false);
             ui.ctx().accesskit_node_builder(p.id, |node| node.set_description(title.as_str()));
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -5056,8 +5077,9 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
             ui.add_space(12.0);
         }
         divider(ui);
-        setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+        let open = tr!("settings-open");
+        button_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), &[open], |ui| {
+            if pill(ui, open, Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::downloads::open_dir(&crate::data_dir());
             }
         });
@@ -5100,9 +5122,12 @@ fn jam_server(app: &mut App, ui: &mut Ui) {
     }
     let note = if locked { tr!("settings-jam-server-locked") } else { tr!("settings-jam-server-desc") };
     let choices = [(SERVER, tr!("settings-jam-server-default")), ("", tr!("settings-jam-server-custom"))];
-    let mut visible = false;
-    setting_row(ui, label, Some(note), |ui| {
-        visible = true;
+    let action = if filtering() && !locked && server.custom {
+        save_label(server_origin(&server.draft).as_ref() == Some(&server.saved))
+    } else {
+        ""
+    };
+    let visible = button_row(ui, label, Some(note), &[action], |ui| {
         let custom = if locked { server.saved != SERVER } else { server.custom };
         let (selected, title) = choices[usize::from(custom)];
         let btn = ui.add_enabled_ui(!locked, |ui| dropdown_button(ui, title, 220.0, label)).inner;
@@ -5130,7 +5155,7 @@ fn jam_server(app: &mut App, ui: &mut Ui) {
         let origin = server_origin(&server.draft);
         let saved = origin.as_ref() == Some(&server.saved);
         let enabled = origin.is_some() && !saved;
-        if pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, enabled).clicked() && enabled {
+        if pill(ui, save_label(saved), None, enabled).clicked() && enabled {
             server.saved = origin.unwrap();
             server.custom = server.saved != SERVER;
         } else if origin.is_none() && !server.draft.is_empty() {
@@ -5218,7 +5243,10 @@ fn network(app: &mut App, ui: &mut Ui) {
             };
             setting_row(ui, if cfg!(windows) { tr!("settings-windows-proxy") } else { tr!("settings-system-proxy") }, Some(&desc), |_| {});
         }
-        Setting::Custom(_) if !filter_hit(tr!("settings-proxy-address")) => {}
+        Setting::Custom(_) if filtering() && !filter_show(ui, &row_search_text(
+            tr!("settings-proxy-address"), None,
+            &[save_label(matches!(&app.proxy_saved, Setting::Custom(url) if url == app.proxy_url.trim()))],
+        )) => {}
         Setting::Custom(_) => {
             divider(ui);
             ui.add_space(12.0);
@@ -5228,7 +5256,7 @@ fn network(app: &mut App, ui: &mut Ui) {
             let saved = app.proxy_saved == custom;
             let mut save = false;
             ui.horizontal(|ui| {
-                save = pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, !saved).clicked() && !saved;
+                save = pill(ui, save_label(saved), None, !saved).clicked() && !saved;
                 ui.add_space(8.0);
                 let note = if cfg!(windows) { tr!("settings-proxy-password-note") } else { tr!("settings-proxy-password-note-system") };
                 widgets::note(ui, note, theme::regular(12.5), theme::text_dim());
@@ -5257,10 +5285,11 @@ fn network(app: &mut App, ui: &mut Ui) {
         Some(None) => tr!("settings-checking").to_owned(),
         None => tr!("settings-proxy-test-desc").to_owned(),
     };
-    setting_row(ui, tr!("settings-test-connection"), Some(&desc), |ui| {
+    let test_label = tr!("settings-test");
+    button_row(ui, tr!("settings-test-connection"), Some(&desc), &[if matches!(result, Some(None)) { "" } else { test_label }], |ui| {
         if matches!(result, Some(None)) {
             widgets::loader(ui);
-        } else if pill(ui, tr!("settings-test"), None, false).clicked() {
+        } else if pill(ui, test_label, None, false).clicked() {
             let s = match &app.proxy_mode {
                 Setting::Custom(_) => Setting::Custom(app.proxy_url.trim().to_owned()),
                 other => other.clone(),
@@ -6054,12 +6083,31 @@ pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: Option<&str>, control:
 
 /// A settings row whose controls take `control_w` rather than one control's 210.
 pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) {
-    setting_row_response(ui, title, desc, control_w, control);
+    setting_row_response(ui, title, desc, control_w, &[], control);
+}
+
+/// The labels are data, available before we decide whether to draw the controls.
+/// A row can match several buttons but is only shown and counted once.
+fn button_row(ui: &mut Ui, title: &str, desc: Option<&str>, buttons: &[&str], control: impl FnOnce(&mut Ui)) -> bool {
+    setting_row_response(ui, title, desc, 210.0, buttons, control).is_some()
+}
+
+fn save_label(saved: bool) -> &'static str {
+    if saved { tr!("settings-saved") } else { tr!("settings-save") }
+}
+
+fn row_search_text(title: &str, desc: Option<&str>, buttons: &[&str]) -> String {
+    let mut text = format!("{title} {}", desc.unwrap_or_default());
+    for label in buttons {
+        text.push(' ');
+        text.push_str(label);
+    }
+    text
 }
 
 /// A settings row, and its hover response; `None` when a search leaves it out.
-fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
-    if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
+fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, buttons: &[&str], control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
+    if filtering() && !filter_show(ui, &row_search_text(title, desc, buttons)) {
         return None;
     }
     let w = ui.available_width();
@@ -6441,6 +6489,44 @@ mod settings_search_tests {
         assert!(matches("qualid a\u{301}udio"));
         assert!(!matches("reproducao video"));
         assert!(words_match(&words("saída"), "Audio", "Saida"));
+    }
+
+    #[test]
+    fn button_labels_join_the_same_search_as_the_row() {
+        let size = crate::cache::size_text(42 * 1024 * 1024);
+        for (query, title, button) in [
+            ("clear cache", "Cache", "Clear cache"),
+            ("limpar cache", "Cache", "Limpar cache"),
+            ("borrar cache", "Caché", "Borrar caché"),
+            ("VÍDER le cache", "Cache", "Vider le cache"),
+        ] {
+            let text = row_search_text(title, Some(&size), &[button]);
+            assert!(words_match(&words(query), "Storage", &text));
+            assert!(!words_match(&words(query), "Storage", &row_search_text(title, Some(&size), &[])));
+        }
+        let text = row_search_text("Folder", Some("Offline"), &["Open", "Change"]);
+        assert!(words_match(&words("downloads folder offline change open"), "Downloads", &text));
+        assert!(!words_match(&words("change video"), "Downloads", &text));
+    }
+
+    #[test]
+    fn filtering_counts_a_button_row_once_and_leaves_focus_alone() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        let id = egui::Id::unique("settings-search");
+        for (query, expected) in [("cache", 1), ("clear cache", 1), ("missing", 0), ("", 1)] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let edit = ui.add(egui::TextEdit::singleline(&mut query.to_owned()).id(id));
+                if query == "cache" { edit.request_focus(); }
+                let mut drawn = 0;
+                FILTER.set(SettingsFilter { words: words(query), ..Default::default() });
+                button_row(ui, "Cache", Some("42 MB"), &["Clear cache", "Cache details"], |_| drawn += 1);
+                assert_eq!(FILTER.take().total, usize::from(matches!(query, "cache" | "clear cache")));
+                assert_eq!(drawn, expected);
+                assert!(edit.has_focus());
+            });
+            out.textures_delta.clear();
+        }
     }
 
     #[test]
