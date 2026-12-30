@@ -117,6 +117,44 @@ pub(super) fn pill_alignment(ctx: &egui::Context, frame: &eframe::Frame) -> f32 
     egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
 }
 
+/// Armed only by a pill drag. Consume it once, even if the compositor refuses the move.
+pub(super) struct DropSnap {
+    start: Pos2,
+    still: Option<(Rect, f64)>,
+}
+
+impl DropSnap {
+    pub(super) fn new(outer: Rect) -> Self {
+        Self { start: outer.min, still: None }
+    }
+
+    fn settled(&mut self, outer: Rect, now: f64) -> bool {
+        match self.still {
+            Some((last, since)) if last == outer => now - since >= super::SNAP_AFTER,
+            _ => {
+                self.still = Some((outer, now));
+                false
+            }
+        }
+    }
+}
+
+/// Adapted from upstream d975e1a (Suko and anhtahaylove). Work in viewport points
+/// on the destination display, excluding the invisible space reserved for the card.
+fn drop_target(area: Rect, outer: Rect, pad: f32, zoom: f32) -> Option<(Pos2, bool)> {
+    let size = outer.size() - vec2(0.0, 2.0 * pad);
+    if size.x > area.width() || size.y > area.height() || size.x <= 0.0 || size.y <= 0.0 {
+        return None;
+    }
+    let origins = corner_origins(area, size, super::MARGIN / zoom);
+    [origins.left(), origins.center().x, origins.right()]
+        .into_iter()
+        .flat_map(|x| [origins.top(), origins.bottom()].map(|y| egui::pos2(x, y - pad)))
+        .filter(|to| to.distance(outer.min) <= 24.0 / zoom)
+        .min_by(|a, b| a.distance(outer.min).total_cmp(&b.distance(outer.min)))
+        .map(|to| (to, to.y + pad >= origins.center().y))
+}
+
 /// A nearly straight swipe keeps the nearer edge on the other axis. A diagonal
 /// chooses both edges, even if the player starts in the opposite corner.
 fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
@@ -150,6 +188,33 @@ impl super::Mini {
         }
     }
 
+    fn finish_drop(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
+        let Some(mut pending) = self.drop_snap.take() else { return };
+        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
+        if super::moving() || ctx.input(|i| i.pointer.any_down()) {
+            pending.still = None;
+            self.drop_snap = Some(pending);
+            return;
+        }
+        if !pending.settled(outer, now) {
+            self.drop_snap = Some(pending);
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            return;
+        }
+        if outer.min == pending.start {
+            return;
+        }
+        let Some(area) = work_area(ctx, frame) else { return };
+        if let Some((to, bottom)) = drop_target(area, outer, super::pad(), ctx.zoom_factor())
+            && to.distance(outer.min) * ctx.pixels_per_point() > 0.5
+        {
+            if self.card {
+                self.up = bottom;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(to));
+        }
+    }
+
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
         // A pill saved with the previous, narrower window needs the same
         // anchor on its own monitor. Adjust once before showing, never on hover.
@@ -169,6 +234,15 @@ impl super::Mini {
         }
         // For the strip's Up next list, which keeps above the taskbar.
         self.work_area = (self.showing() && !super::pill_now() && !super::video_active()).then(|| work_area(ctx, frame)).flatten();
+        if self.drop_snap.is_some() {
+            if !self.pill_snap || !self.showing() || !super::pill_now() || self.swipe.flick.is_some() || self.swipe.slide.is_some()
+                || egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape))
+            {
+                self.drop_snap = None;
+            } else {
+                self.finish_drop(ctx, frame, now);
+            }
+        }
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;
@@ -257,6 +331,42 @@ fn finger_direction(delta: Vec2) -> Vec2 {
 mod tests {
     use super::*;
     use egui::{Modifiers, pos2};
+
+    #[test]
+    fn drop_wait_restarts_on_motion() {
+        let start = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 40.0));
+        let mut drop = DropSnap::new(start);
+        assert!(!drop.settled(start, 0.0));
+        let moved = start.translate(vec2(10.0, 0.0));
+        assert!(!drop.settled(moved, 0.4));
+        assert!(!drop.settled(moved, 0.6));
+        assert!(drop.settled(moved, 0.8));
+    }
+
+    #[test]
+    fn pill_drops_only_near_six_places_on_the_current_display() {
+        for origin in [pos2(-1600.0, 50.0), pos2(1200.0, -900.0)] {
+            for zoom in [1.0, 1.25, 2.0] {
+                for pad in [0.0, 180.0] {
+                    let area = Rect::from_min_size(origin, vec2(1400.0, 800.0));
+                    let size = vec2(300.0, 40.0 + 2.0 * pad);
+                    let target = |at| drop_target(area, Rect::from_min_size(at, size), pad, zoom);
+                    let inset = 16.0 / zoom;
+                    for x in [inset, 550.0, 1100.0 - inset] {
+                        for (y, bottom) in [(inset, false), (760.0 - inset, true)] {
+                            let to = origin + vec2(x, y - pad);
+                            let (actual, up) = target(to + vec2(23.0 / zoom, 0.0)).unwrap();
+                            assert!(actual.distance(to) < 0.001);
+                            assert_eq!(up, bottom);
+                            assert_eq!(target(to + vec2(25.0 / zoom, 0.0)), None);
+                        }
+                    }
+                    assert_eq!(target(origin + vec2(inset, 380.0 - pad)), None);
+                    assert_eq!(target(origin + vec2(550.0, 380.0 - pad)), None);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_flick_sets_the_launch_speed_and_brakes_at_a_near_corner() {
