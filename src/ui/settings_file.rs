@@ -166,6 +166,9 @@ impl App {
     /// changes nothing and says why.
     pub(super) fn settings_file_picked(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let Some(picked) = self.settings_file.lock().unwrap().take() else { return };
+        if matches!(&picked, Picked::Import(_)) {
+            let _ = self.window_prefs.take();
+        }
         let Some(storage) = frame.storage_mut() else { return };
         match picked {
             Picked::Export(path) => {

@@ -2852,11 +2852,31 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
     });
 }
 
+/// Files read before window creation. Re-read after writes (including failures)
+/// and imports, not on every repaint of the settings page.
+pub(super) struct WindowPrefs {
+    titlebar: super::titlebar::Choice,
+    pill: bool,
+    backdrop: crate::backdrop::Backdrop,
+}
+
+impl App {
+    fn window_prefs(&self) -> &WindowPrefs {
+        self.window_prefs.get_or_init(|| {
+            let dir = self.backend.data_dir();
+            WindowPrefs {
+                titlebar: super::titlebar::Choice::load(dir),
+                pill: super::mini::pill_saved(dir),
+                backdrop: crate::backdrop::load(dir),
+            }
+        })
+    }
+}
+
 /// What's been changed that only takes effect from the next start, as each one says it.
 fn restart_reasons(app: &App) -> Vec<&'static str> {
     use super::mini;
     use crate::renderer::{self, Renderer};
-    let dir = app.backend.data_dir();
     let opengl = renderer::active() == Renderer::OpenGl;
     let mut why = Vec::new();
     if crate::i18n::resolve(app.language.as_deref()) != crate::i18n::current() {
@@ -2867,7 +2887,7 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if app.close_to_tray && crate::wayland_window() {
         why.push(tr!("settings-close-to-tray-restart-desc"));
     }
-    if cfg!(target_os = "linux") && super::titlebar::Choice::load(dir).own_here() != super::titlebar::custom() && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none() {
+    if cfg!(target_os = "linux") && app.window_prefs().titlebar.own_here() != super::titlebar::custom() && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none() {
         why.push(tr!("settings-title-bar-restart-desc"));
     }
     if !renderer::active().is_software() && app.wgpu_renderer != (renderer::active() == Renderer::Wgpu) {
@@ -2881,10 +2901,10 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if crate::wayland_session() && app.mini_x11 == crate::wayland_window() && !app.close_to_tray {
         why.push(tr!("settings-keep-on-top-wayland-restart-desc"));
     }
-    if opengl && mini::pill_saved(dir) != mini::pill_active() {
+    if opengl && app.window_prefs().pill != mini::pill_active() {
         why.push(tr!("settings-pill-mini-player-restart-desc"));
     }
-    if opengl && crate::backdrop::supported() && crate::backdrop::load(dir) != crate::backdrop::active() {
+    if opengl && crate::backdrop::supported() && app.window_prefs().backdrop != crate::backdrop::active() {
         why.push(tr!("settings-window-material-restart-desc"));
     }
     if app.proxy_saved != *crate::proxy::active() {
@@ -4507,15 +4527,15 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-advanced"), None, None, |ui| {
         if cfg!(target_os = "linux") {
             use super::titlebar::Choice;
-            let dir = app.backend.data_dir().to_owned();
-            let saved = Choice::load(&dir);
+            let saved = app.window_prefs().titlebar;
             setting_row(ui, tr!("settings-title-bar"), Some(tr!("settings-title-bar-desc")), |ui| {
                 let btn = dropdown_button(ui, saved.label(), 120.0, tr!("settings-title-bar"));
                 widgets::menu_popup(&btn).show(|ui| {
                     widgets::menu_body(ui, 120.0);
                     for c in Choice::ALL {
                         if option_row(ui, c.label(), c == saved).clicked() {
-                            if let Err(e) = c.save(&dir) {
+                            let _ = app.window_prefs.take();
+                            if let Err(e) = c.save(app.backend.data_dir()) {
                                 log::warn!("title bar: couldn't save the setting: {e}");
                             }
                             ui.close();
@@ -4568,7 +4588,6 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
 /// Settings › Mini player.
 fn settings_mini(app: &mut App, ui: &mut Ui) {
     use super::mini;
-    let dir = app.backend.data_dir().to_owned();
     let opengl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
     let desc = if opengl {
         tr!("settings-pill-mini-player-desc")
@@ -4582,11 +4601,12 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
         divider(ui);
         ui.add_enabled_ui(opengl, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
-                let mut on = opengl && mini::pill_saved(&dir);
-                if toggle(ui, &mut on, tr!("settings-pill-mini-player")).changed()
-                    && let Err(e) = mini::save_pill(&dir, on)
-                {
-                    log::warn!("mini player: couldn't save the style: {e}");
+                let mut on = opengl && app.window_prefs().pill;
+                if toggle(ui, &mut on, tr!("settings-pill-mini-player")).changed() {
+                    let _ = app.window_prefs.take();
+                    if let Err(e) = mini::save_pill(app.backend.data_dir(), on) {
+                        log::warn!("mini player: couldn't save the style: {e}");
+                    }
                 }
             });
             divider(ui);
@@ -4658,7 +4678,7 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
 /// Settings › Appearance › Window material: Windows 11's Mica, Mica Alt or Acrylic.
 fn settings_backdrop(app: &mut App, ui: &mut Ui) {
     use crate::backdrop::{self, Backdrop};
-    let saved = backdrop::load(app.backend.data_dir());
+    let saved = app.window_prefs().backdrop;
     let opengl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
     let desc = if opengl { tr!("settings-window-material-desc") } else { tr!("settings-window-material-desc-needs-opengl") };
     let mut pick = None;
@@ -4676,10 +4696,11 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
             });
         });
     });
-    if let Some(b) = pick
-        && let Err(e) = backdrop::save(app.backend.data_dir(), b)
-    {
-        log::warn!("backdrop: couldn't save the setting: {e}");
+    if let Some(b) = pick {
+        let _ = app.window_prefs.take();
+        if let Err(e) = backdrop::save(app.backend.data_dir(), b) {
+            log::warn!("backdrop: couldn't save the setting: {e}");
+        }
     }
 }
 
