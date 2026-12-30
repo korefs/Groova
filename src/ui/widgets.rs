@@ -1292,7 +1292,10 @@ fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&
     if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
         egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
-        paint_remote(ui, &url, rect, radius, fill_uv(t.square_uv(), rect.size()), tint);
+        // A backdrop follows the card's circular corners, even in a squircle theme.
+        remote_texture(ui, &url, rect, radius, |texture, alpha| {
+            egui::Image::from_texture(texture).uv(fill_uv(t.square_uv(), rect.size())).corner_radius(radius).tint(tint.gamma_multiply(alpha)).paint_at(ui, rect);
+        });
     }
 }
 
@@ -3386,6 +3389,12 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
 }
 
 fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
+    remote_texture(ui, url, rect, radius, |texture, alpha| {
+        paint_texture(ui, texture, rect, radius, uv_for(texture.size), tint.gamma_multiply(alpha));
+    })
+}
+
+fn remote_texture(ui: &Ui, url: &str, rect: Rect, radius: f32, paint: impl FnOnce(egui::load::SizedTexture, f32)) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -3404,8 +3413,7 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
             if a < 1.0 {
                 ctx.request_repaint();
             }
-            let uv = uv_for(texture.size);
-            paint_texture(ui, texture, rect, radius, uv, tint.gamma_multiply(theme::ease_out(a)));
+            paint(texture, theme::ease_out(a));
         }
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
