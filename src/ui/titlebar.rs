@@ -538,8 +538,8 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> (egui::
     let pressed_here = resp.id.with("pressed");
     let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
     // On the press frame egui can already have dropped the click target but
-    // won't report dragging until the next frame. Only recover mini presses.
-    let quick = id == "mini" && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
+    // won't report dragging until the next frame. Recover mini and floating video presses.
+    let quick = matches!(id, "mini" | "pip") && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
     if pressed {
         let here = if quick {
             press.is_some_and(|p| mini_background_at(ui.ctx(), &resp, p))
@@ -1747,7 +1747,7 @@ mod tap_tests {
         let bg = pos2(50.0, 25.0);
         let button = pos2(200.0, 25.0);
         let mut crossed = [0; 2];
-        for pill in [false, true] {
+        for (id, pill) in [("mini", false), ("mini", true), ("pip", false)] {
             for focused in [true, false] {
                 let run = |from, to, quick, cancel, twice| {
                     let ctx = egui::Context::default();
@@ -1774,7 +1774,7 @@ mod tap_tests {
                                 armed += usize::from(started);
                                 response
                             } else {
-                                super::drag_strip(ui, rect, "mini")
+                                super::drag_strip(ui, rect, id)
                             };
                             doubles += usize::from(strip.double_clicked());
                             clicks += usize::from(ui.interact(control, egui::Id::unique("play"), egui::Sense::CLICK).clicked());
@@ -1803,7 +1803,7 @@ mod tap_tests {
                 assert_eq!(run(bg, button, true, true, false), (0, 0, 0));
             }
         }
-        assert_eq!(crossed, [4, 4], "two frames, one frame");
+        assert_eq!(crossed, [6, 6], "two frames, one frame");
     }
 
     #[test]
