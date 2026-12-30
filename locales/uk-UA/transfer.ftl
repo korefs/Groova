@@ -173,7 +173,8 @@ transfer-start-batch = { $count ->
 transfer-batch-destination = Кожен список відтворення отримує окремий приватний список. Уподобані треки Spotify потрапляють до вподобаної музики YouTube Music.
 transfer-batch-sequence = Перенесення йдуть по одному й зупиняються, коли збіг потрібно перевірити.
 transfer-batch-pending = { $count ->
-    [one] 1 перенесення в черзі
+    [1] 1 перенесення в черзі
+    [one] { $count } перенесення в черзі
     [few] { $count } перенесення в черзі
     [many] { $count } перенесень у черзі
    *[other] { $count } перенесення в черзі
@@ -205,25 +206,29 @@ sync-checked-minutes = { $count ->
    *[other] перевірено { $count } хвилини тому
     }
 sync-checked-hours = { $count ->
-    [one] перевірено 1 годину тому
+    [1] перевірено 1 годину тому
+    [one] перевірено { $count } годину тому
     [few] перевірено { $count } години тому
     [many] перевірено { $count } годин тому
    *[other] перевірено { $count } години тому
     }
 sync-checked-days = { $count ->
-    [one] перевірено вчора
+    [1] перевірено вчора
+    [one] перевірено { $count } день тому
     [few] перевірено { $count } дні тому
     [many] перевірено { $count } днів тому
    *[other] перевірено { $count } дня тому
     }
 sync-added = { $count ->
-    [one] Додано 1 трек
+    [1] Додано 1 трек
+    [one] Додано { $count } трек
     [few] Додано { $count } треки
     [many] Додано { $count } треків
    *[other] Додано { $count } треку
     }
 sync-to-review = { $count ->
-    [one] 1 новий трек потрібно перевірити
+    [1] 1 новий трек потрібно перевірити
+    [one] { $count } новий трек потрібно перевірити
     [few] { $count } нові треки потрібно перевірити
     [many] { $count } нових треків потрібно перевірити
    *[other] { $count } нового треку потрібно перевірити
@@ -235,7 +240,8 @@ sync-unreadable = Не можна прочитати: список відтво�
 sync-playlist-gone = Список відтворення YouTube Music видалено
 sync-needs-you = Потрібна перевірка
 sync-notice = { $count ->
-    [one] Додано 1 трек до { $name }
+    [1] Додано 1 трек до { $name }
+    [one] Додано { $count } трек до { $name }
     [few] Додано { $count } треки до { $name }
     [many] Додано { $count } треків до { $name }
    *[other] Додано { $count } треку до { $name }
@@ -247,13 +253,15 @@ sync-auto-start = Під час запуску застосунку
 sync-auto-hours = Кожні 6 годин
 sync-remove = Видаляти треки, видалені в Spotify
 sync-removed = { $count ->
-    [one] Видалено 1 трек
+    [1] Видалено 1 трек
+    [one] Видалено { $count } трек
     [few] Видалено { $count } треки
     [many] Видалено { $count } треків
    *[other] Видалено { $count } треку
     }
 sync-notice-removed = { $count ->
-    [one] Видалено 1 трек із { $name }
+    [1] Видалено 1 трек із { $name }
+    [one] Видалено { $count } трек із { $name }
     [few] Видалено { $count } треки з { $name }
     [many] Видалено { $count } треків із { $name }
    *[other] Видалено { $count } треку з { $name }
