@@ -669,3 +669,6 @@ settings-shortcut-open-settings = Mở Cài đặt
 settings-shortcut-toggle-window = Hiện hoặc ẩn cửa sổ
 settings-shortcut-undo = Hoàn tác những gì thông báo gần nhất đề nghị hoàn tác
 settings-shortcut-quit = Thoát, kể cả khi Thu nhỏ xuống khay hệ thống khi đóng đang bật
+
+settings-always-show-scrollbars = Luôn hiển thị thanh cuộn
+settings-always-show-scrollbars-desc = Hiển thị thanh cuộn ngay cả trong các chủ đề ẩn chúng.

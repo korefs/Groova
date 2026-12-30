@@ -679,3 +679,6 @@ settings-shortcut-open-settings = Открыть настройки
 settings-shortcut-toggle-window = Показать или скрыть окно
 settings-shortcut-undo = Отменить то, что предлагает отменить последнее сообщение
 settings-shortcut-quit = Выйти, даже если включено сворачивание в область уведомлений
+
+settings-always-show-scrollbars = Всегда показывать полосы прокрутки
+settings-always-show-scrollbars-desc = Показывать полосы прокрутки даже в темах, которые их скрывают.

@@ -675,3 +675,6 @@ settings-shortcut-open-settings = Abrir Definições
 settings-shortcut-toggle-window = Mostrar ou ocultar a janela
 settings-shortcut-undo = Anular o que a última mensagem oferece anular
 settings-shortcut-quit = Sair, mesmo com Fechar para o tabuleiro ligado
+
+settings-always-show-scrollbars = Mostrar sempre barras de deslocação
+settings-always-show-scrollbars-desc = Mostra as barras de deslocação mesmo em temas que as ocultam.

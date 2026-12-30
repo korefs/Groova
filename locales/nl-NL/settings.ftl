@@ -675,3 +675,6 @@ settings-shortcut-open-settings = Instellingen openen
 settings-shortcut-toggle-window = Venster tonen of verbergen
 settings-shortcut-undo = Ongedaan maken wat het laatste bericht aanbiedt
 settings-shortcut-quit = Afsluiten, ook met Sluiten naar systeemvak aan
+
+settings-always-show-scrollbars = Schuifbalken altijd tonen
+settings-always-show-scrollbars-desc = Toon schuifbalken ook in thema's die ze verbergen.

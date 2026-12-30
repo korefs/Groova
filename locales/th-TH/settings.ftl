@@ -669,3 +669,6 @@ settings-shortcut-open-settings = เปิดการตั้งค่า
 settings-shortcut-toggle-window = แสดงหรือซ่อนหน้าต่าง
 settings-shortcut-undo = เลิกทำสิ่งที่ข้อความล่าสุดเสนอให้เลิกทำ
 settings-shortcut-quit = ออก แม้เปิดซ่อนไปที่ถาดระบบเมื่อปิด
+
+settings-always-show-scrollbars = แสดงแถบเลื่อนเสมอ
+settings-always-show-scrollbars-desc = แสดงแถบเลื่อนแม้ในธีมที่ซ่อนไว้

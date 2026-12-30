@@ -667,3 +667,6 @@ settings-shortcut-like = 再生中の曲に高評価を付ける / 取り消す
 settings-shortcut-toggle-window = ウィンドウを表示 / 非表示
 settings-shortcut-undo = 直前の通知で元に戻せる操作を取り消す
 settings-shortcut-quit = アプリを終了（通知領域に格納がオンでも終了）
+
+settings-always-show-scrollbars = スクロールバーを常に表示
+settings-always-show-scrollbars-desc = スクロールバーを隠すテーマでも表示します。
