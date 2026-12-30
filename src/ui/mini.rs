@@ -493,6 +493,14 @@ fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
     if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
+/// Where `go` moves the window: the place's corner in points. macOS places it in the
+/// target monitor's points; Windows and X11 scale it by the window's current scale
+/// before winit takes it as physical pixels.
+fn place_pos(target: Place, zoom: f32, current_ppp: f32) -> Pos2 {
+    let ppp = if cfg!(target_os = "macos") { target.scale * zoom } else { current_ppp };
+    pos2(target.x, target.y) / ppp
+}
+
 /// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
 /// `grow` taller: no further than the area's top.
 fn lift_for(outer: Rect, grow: f32, area: Rect) -> f32 {
@@ -1478,19 +1486,36 @@ impl Mini {
         }
     }
 
-    /// Move first, then the limits (changing them can resize the window at once, which
-    /// could carry it onto another monitor before the move), then the size.
+    /// Move and size the window for `target`. On Windows, move first, then the limits
+    /// (changing them can resize the window at once, which could carry it onto another
+    /// monitor before the move), then the size. On macOS size first: a full window's old
+    /// size at the target's corner can span two displays, and the system then keeps the
+    /// small one on the wrong display.
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
-        let ppp = ctx.pixels_per_point();
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target.x, target.y) / ppp));
-        self.limits(ctx, mini);
+        let zoom = ctx.zoom_factor();
+        let pos = place_pos(target, zoom, ctx.pixels_per_point());
+        let size = go_size(target, zoom, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
-            // Points mean another size there: wait for the move to land.
-            return Step::Rescale(target);
+        #[cfg(target_os = "macos")]
+        {
+            self.limits(ctx, mini);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
         }
-        let size = go_size(target, ctx.zoom_factor(), mini);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        #[cfg(not(target_os = "macos"))]
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            self.limits(ctx, mini);
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        }
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
             return Step::Settle(None);
@@ -3380,7 +3405,8 @@ mod tests {
             assert!(matches!(mini.restore_full(ctx, Place::current(ctx), frame(ctx)), Step::Rescale(p) if p == saved));
         });
         out.textures_delta.clear();
-        assert_eq!(moves(&out), [pos2(saved.x, saved.y)]);
+        let scale = if cfg!(target_os = "macos") { saved.scale } else { 1.0 };
+        assert_eq!(moves(&out), [pos2(saved.x, saved.y) / scale]);
 
         // The old monitor is gone. Centre including the new title bar before maximizing.
         mini.screens.on_a_monitor = |_| false;
@@ -3392,6 +3418,34 @@ mod tests {
         out.textures_delta.clear();
         assert_eq!(moves(&out), [pos2(360.0, 146.0)]);
         assert!(out.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, ViewportCommand::Maximized(true))));
+    }
+
+    #[test]
+    fn switching_displays_uses_the_right_corner_before_maximizing() {
+        for (from, to) in [(1.0, 2.0), (2.0, 1.0)] {
+            for maximize in [false, true] {
+                let ctx = egui::Context::default();
+                let mut mini = Mini::load(|_| None);
+                let target = Place { x: -1600.0, y: 80.0, w: 1200.0, h: 760.0, scale: to, zoom: 1.0 };
+                let mut input = at(Rect::from_min_size(Pos2::ZERO, SIZE), SIZE);
+                input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(from);
+                let mut out = ctx.run_ui(input, |ui| {
+                    let step = mini.go(ui.ctx(), target, maximize, false);
+                    assert_eq!(matches!(step, Step::Rescale(_)), !maximize);
+                });
+                out.textures_delta.clear();
+                let divisor = if cfg!(target_os = "macos") { to } else { from };
+                assert_eq!(moves(&out), [pos2(target.x, target.y) / divisor]);
+                let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+                assert_eq!(commands.iter().any(|c| matches!(c, ViewportCommand::Maximized(true))), maximize);
+                #[cfg(target_os = "macos")]
+                {
+                    let size = commands.iter().position(|c| matches!(c, ViewportCommand::InnerSize(_))).unwrap();
+                    let pos = commands.iter().position(|c| matches!(c, ViewportCommand::OuterPosition(_))).unwrap();
+                    assert!(size < pos);
+                }
+            }
+        }
     }
 
     #[test]
@@ -3575,6 +3629,23 @@ mod tests {
         // Songs already played don't count.
         assert_eq!(key(Some(2), &[1, 2, 3, 4, 5]), key(Some(2), &[2, 1, 3, 4, 5]));
         assert_ne!(key(None, &[]), key(None, &[1]));
+    }
+
+    /// A saved place moves using the scale the platform takes the position in: its own
+    /// monitor's on macOS, the current window's elsewhere.
+    #[test]
+    fn a_place_moves_in_the_scale_the_platform_uses() {
+        let on_2x = Place { x: 3000.0, y: 900.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(1500.0, 450.0));
+            assert_eq!(place_pos(on_2x, 2.0, 1.5), pos2(750.0, 225.0));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(2000.0, 600.0));
+            assert_eq!(place_pos(on_2x, 2.0, 3.0), pos2(1000.0, 300.0));
+        }
     }
 
     #[test]

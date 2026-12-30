@@ -56,5 +56,9 @@ recognize-playlist = प्लेलिस्ट में जोड़ें
 recognize-cancel = रद्द करें
 recognize-dismiss = ख़ारिज करें
 
+song-preview-tip = सुझाव: गाने की झलक सुनने के लिए { $key } दबाए रखें और गाने पर कर्सर ले जाएँ।
+song-preview-hold-tip = और सुनने के लिए { $key } दबाए रखें।
+song-preview-failed = गाने की झलक उपलब्ध नहीं है
+
 toast-lyrics-saved = बोल सहेजे गए
 toast-lyrics-reset-failed = बोल रीसेट नहीं हो सके

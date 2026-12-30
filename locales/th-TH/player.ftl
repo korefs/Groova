@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = พอดีกับหน้าจอ
 player-fill-video = เติมเต็มหน้าจอ
 player-comments = ความคิดเห็น
+player-likes = ถูกใจ · { $shown }
 player-related = ที่เกี่ยวข้อง
 player-loading-related = กำลังโหลดรายการที่เกี่ยวข้อง…
 player-no-related = ไม่มีรายการที่เกี่ยวข้องสำหรับเพลงนี้

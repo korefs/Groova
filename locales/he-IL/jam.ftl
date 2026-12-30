@@ -64,6 +64,11 @@ jam-explicit-skipped = דילגנו על שיר בעל תוכן בוטה ש-{ $n
 jam-guest-added = “{ $title }” נוסף על ידי { $name }
 jam-guest-queued-next = “{ $title }” נוסף כהבא בתור על ידי { $name }
 
+jam-preview-loading = טעינת קטע פרטי…
+jam-preview-playing = רק אתם שומעים את הקטע
+jam-preview-finished = הקטע הפרטי הסתיים
+jam-preview-failed = הקטע הפרטי לא זמין
+
 jam-guest-waiting = שירים לכל אורח
 jam-guest-waiting-desc = כמה שירים כל אורח יכול להשאיר בהמתנה בבת אחת.
 jam-guest-waiting-unlimited = ללא הגבלה

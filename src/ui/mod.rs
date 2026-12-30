@@ -430,6 +430,8 @@ enum Dialog {
     /// Manual lyrics search and local file import for a track.
     ManualLyrics(dialogs::ManualLyrics),
     AlbumCover(dialogs::AlbumCover),
+    /// Choosing how to sign in from the sidebar's Sign in button.
+    SignIn,
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.
@@ -667,6 +669,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// Session-only override; None follows Song info.
+    charts_country: Option<String>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     similar: Option<Vec<Track>>,
@@ -1096,6 +1100,9 @@ pub struct App {
     jam_invite: Option<(String, Option<String>)>,
     jam_hidden: bool,
     signing_in: Arc<AtomicBool>,
+    reusing_session: Arc<AtomicBool>,
+    /// The browser-session sign-in's current step, while it runs.
+    reuse_progress: Option<String>,
     cookie_import_open: bool,
     cookie_input: String,
     toast: Option<(String, f64)>,
@@ -1494,6 +1501,7 @@ impl App {
             home_loading: home_first,
             home_stale: true,
             explore: None,
+            charts_country: None,
             mood: None,
             similar: None,
             search: None,
@@ -1806,13 +1814,15 @@ impl App {
             record_angle: 0.0,
             logged_in,
             signing_in: Default::default(),
+            reusing_session: Default::default(),
+            reuse_progress: None,
             cookie_import_open: false,
             cookie_input: String::new(),
             transfer: transfer_handle,
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
-            hook_preview: Default::default(),
+            hook_preview: hook_preview::HookPreview::load(get("preview_tip_seen").as_deref() == Some("1")),
             jam: Default::default(),
             jam_server: Default::default(),
             jam_invite: None,
@@ -2100,9 +2110,17 @@ impl App {
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
-            // Explore's own list: asked for only when opened without it (a restart, a link).
-            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore | Page::NewReleases if self.page == Page::Explore || self.explore.is_none() => {
+                // Changing the charts or retrying them leaves releases and moods in place.
+                if let (Some(e), Some(code)) = (&self.explore, &self.charts_country)
+                    && e.asked != self.charts_country
+                {
+                    Some(Req::Charts { country: code.clone(), load: page_load })
+                } else {
+                    let release_artists = self.explore.as_ref().map(|e| e.release_artists.clone()).unwrap_or_default();
+                    Some(Req::Explore { preferred_artists: self.preferred_artist_ids(), country: self.charts_country.clone(), release_artists, load: page_load })
+                }
+            }
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
@@ -2136,7 +2154,8 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore | Page::NewReleases => self.explore.is_some(),
+            Page::Explore => self.explore.as_ref().is_some_and(|e| e.asked == self.charts_country),
+            Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
@@ -2959,7 +2978,10 @@ impl eframe::App for App {
         }
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("song-downloads"), Arc::clone(&self.song_downloads)));
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks));
+            d.insert_temp(egui::Id::unique("hide-explicit"), self.hide_explicit);
+        });
         // The snapshots are consumed by page widgets. Keep their allocations while the
         // page is covered, then publish the latest state as soon as it is drawn again.
         if !self.fullscreen && np < 1.0 {
@@ -3340,6 +3362,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        crate::dlna::shutdown();
         self.settle_now();
         self.poll_snapshots(true);
         offline_playlists::flush();
@@ -3504,6 +3527,7 @@ impl App {
         storage.set_string("media_controls", b(self.media_controls));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
+        storage.set_string("preview_tip_seen", b(self.hook_preview.tip_seen));
         storage.set_string("hide_sidebar_settings", b(self.hide_sidebar_settings));
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));

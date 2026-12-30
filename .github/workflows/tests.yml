@@ -28,6 +28,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/scripts
       - run: node .github/scripts/check-labeler.cjs
+      - run: python3 -B -m unittest discover -s .github/scripts
       - run: node --test server/landing/*.test.mjs
 
   test:

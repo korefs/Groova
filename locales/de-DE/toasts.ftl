@@ -62,5 +62,9 @@ recognize-playlist = Zu Playlist hinzufügen
 recognize-cancel = Abbrechen
 recognize-dismiss = Ausblenden
 
+song-preview-tip = Tipp: Halte { $key } gedrückt und zeige auf einen Song, um reinzuhören.
+song-preview-hold-tip = Halte { $key } gedrückt, um mehr zu hören.
+song-preview-failed = Vorschau nicht verfügbar
+
 toast-lyrics-saved = Liedtext gespeichert
 toast-lyrics-reset-failed = Der Liedtext konnte nicht zurückgesetzt werden

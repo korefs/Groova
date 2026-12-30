@@ -64,6 +64,11 @@ jam-explicit-skipped = ข้ามเพลงที่อาจไม่เห
 jam-guest-added = { $name } เพิ่ม “{ $title }”
 jam-guest-queued-next = { $name } เข้าคิว “{ $title }” ถัดไป
 
+jam-preview-loading = กำลังโหลดตัวอย่างส่วนตัว…
+jam-preview-playing = มีเพียงคุณที่ได้ยิน
+jam-preview-finished = เล่นตัวอย่างส่วนตัวจบแล้ว
+jam-preview-failed = ไม่สามารถฟังตัวอย่างส่วนตัวได้
+
 jam-guest-waiting = เพลงต่อแขก
 jam-guest-waiting-desc = แขกแต่ละคนมีเพลงรอได้กี่เพลงพร้อมกัน
 jam-guest-waiting-unlimited = ไม่จำกัด

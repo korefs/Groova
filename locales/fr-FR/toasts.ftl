@@ -62,5 +62,9 @@ recognize-playlist = Ajouter à une playlist
 recognize-cancel = Annuler
 recognize-dismiss = Fermer
 
+song-preview-tip = Astuce : Maintenez { $key } et survolez un titre pour écouter un extrait.
+song-preview-hold-tip = Maintenez { $key } pour écouter la suite.
+song-preview-failed = Extrait indisponible
+
 toast-lyrics-saved = Paroles enregistrées
 toast-lyrics-reset-failed = Impossible de réinitialiser les paroles

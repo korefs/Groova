@@ -64,6 +64,11 @@ jam-explicit-skipped = Трек із позначкою E від { $name } пр�
 jam-guest-added = { $name } додав(-ла) «{ $title }»
 jam-guest-queued-next = { $name } поставив(-ла) «{ $title }» наступним
 
+jam-preview-loading = Приватне прослуховування · Завантаження…
+jam-preview-playing = Чуєте лише ви
+jam-preview-finished = Прослуховування завершено
+jam-preview-failed = Прослуховування недоступне
+
 jam-guest-waiting = Треків на гостя
 jam-guest-waiting-desc = Скільки треків кожен гість може тримати в очікуванні одночасно.
 jam-guest-waiting-unlimited = Без обмежень

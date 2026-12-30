@@ -1854,17 +1854,42 @@ pub struct Charts {
     pub playlists: Vec<Card>,
     /// Channel IDs of the chart's top artists.
     pub artists: Vec<String>,
+    /// The countries with charts of their own, and [`GLOBAL`], each with whether these are its.
+    pub countries: Vec<(String, bool)>,
 }
 
-/// Charts for the country in Settings › Song info, or the global ones where YouTube Music
-/// has none for it.
-pub async fn charts(api: &Api) -> anyhow::Result<Charts> {
-    let body = json!({ "browseId": "FEmusic_charts", "params": "sgYPRkVtdXNpY19leHBsb3Jl", "formData": { "selectedValues": [api.locale().gl] } });
-    Ok(parse_charts(&api.call("browse", body, false).await?))
+/// The code of the charts for the whole world.
+pub const GLOBAL: &str = "ZZ";
+
+/// Charts for `country`, else the one in Settings › Song info, or the global ones where
+/// YouTube Music has none for it.
+pub async fn charts(api: &Api, country: Option<&str>) -> anyhow::Result<Charts> {
+    let body = json!({ "browseId": "FEmusic_charts", "params": "sgYPRkVtdXNpY19leHBsb3Jl", "formData": { "selectedValues": [country.unwrap_or(api.locale().gl)] } });
+    let charts = parse_charts(&api.call("browse", body, false).await?);
+    if country.is_some() {
+        charts.validate_pick()?;
+    }
+    Ok(charts)
+}
+
+impl Charts {
+    fn validate_pick(&self) -> anyhow::Result<()> {
+        // A fallback to Global is valid, but an unlabelled or empty reply would lose the picker.
+        let selected = self.countries.iter().any(|c| c.1);
+        anyhow::ensure!(selected && (!self.top.is_empty() || !self.playlists.is_empty()), "{}", crate::tr!("backend-unexpected-reply"));
+        Ok(())
+    }
 }
 
 fn parse_charts(v: &Value) -> Charts {
-    let mut c = Charts { top: Vec::new(), playlists: Vec::new(), artists: Vec::new() };
+    let countries = arr(&v["frameworkUpdates"]["entityBatchUpdate"]["mutations"])
+        .iter()
+        .map(|m| &m["payload"]["musicFormBooleanChoice"])
+        .filter_map(|c| Some((c["opaqueToken"].as_str()?.to_owned(), c["selected"] == true)))
+        // Only those the app has a name for.
+        .filter(|(code, _)| code == GLOBAL || crate::locale::country(code).is_some())
+        .collect();
+    let mut c = Charts { top: Vec::new(), playlists: Vec::new(), artists: Vec::new(), countries };
     let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
     for s in arr(sections) {
         for i in arr(&s["musicCarouselShelfRenderer"]["contents"]).iter().filter(|i| !is_video(i)) {
@@ -1906,11 +1931,14 @@ fn grid_cards(sections: &[Value]) -> Vec<Card> {
 
 /// Saved playlists or albums: a library page, opened with its fixed continuation token
 /// (that's how music.youtube.com sorts it by recent activity), then every following page.
-async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
+async fn saved(api: &Api, token: &str, playlists: bool) -> anyhow::Result<Vec<Card>> {
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
-    let sections = arr(&v["continuationContents"]["sectionListContinuation"]["contents"]);
-    let mut cards = grid_cards(sections);
-    let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
+    let (mut cards, mut token) = if playlists {
+        saved_playlist_page(&v)
+    } else {
+        let sections = arr(&v["continuationContents"]["sectionListContinuation"]["contents"]);
+        (grid_cards(sections), sections.iter().find_map(|s| grid_next(&s["gridRenderer"])))
+    };
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
         // A later page failing keeps the pages already loaded.
@@ -1921,7 +1949,7 @@ async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
                 break;
             }
         };
-        let (more, next) = grid_continuation(&v);
+        let (more, next) = if playlists { saved_playlist_page(&v) } else { grid_continuation(&v) };
         if more.is_empty() {
             break;
         }
@@ -1964,8 +1992,46 @@ fn item_token(items: &[Value]) -> Option<String> {
     })
 }
 
+/// Only the saved playlists reader accepts these wrappers. Don't search unrelated
+/// shelves for cards or take their continuation tokens.
+fn saved_playlist_page(v: &Value) -> (Vec<Card>, Option<String>) {
+    fn card(item: &Value) -> Option<Card> {
+        let lockup = &item["lockupViewModel"];
+        let c = if lockup.is_null() {
+            two_row(&item["musicTwoRowItemRenderer"])?
+        } else {
+            if lockup["contentType"] != "LOCKUP_CONTENT_TYPE_PLAYLIST" {
+                return None;
+            }
+            lockup_card(lockup)?
+        };
+        let Target::Playlist(id) = &c.target else { return None };
+        if id.trim().is_empty() || c.title.trim().is_empty() || lockup["contentId"].as_str().is_some_and(|expected| expected != id) {
+            return None;
+        }
+        Some(c)
+    }
+    let valid = |token: &String| !token.trim().is_empty();
+    if let Some((items, next)) = grid_continuation_items(v) {
+        return (items.iter().filter_map(card).collect(), next.filter(valid));
+    }
+    let sections = v["continuationContents"]["sectionListContinuation"]["contents"].as_array().map_or_else(
+        || arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]),
+        Vec::as_slice,
+    );
+    let mut cards = Vec::new();
+    let mut next = None;
+    for section in sections.iter().flat_map(|s| std::iter::once(s).chain(arr(&s["itemSectionRenderer"]["contents"]))) {
+        let grid = &section["gridRenderer"];
+        let Some(items) = grid["items"].as_array() else { continue };
+        cards.extend(items.iter().filter_map(card));
+        next = next.or_else(|| grid_next(grid).filter(valid));
+    }
+    (cards, next)
+}
+
 pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
-    saved(api, "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
+    saved(api, "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D", true).await
 }
 
 /// The podcast shows saved to the library, with its own lists (New episodes, Episodes
@@ -1989,7 +2055,7 @@ pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
 }
 
 pub async fn saved_albums(api: &Api) -> anyhow::Result<Vec<Card>> {
-    saved(api, "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
+    saved(api, "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D", false).await
 }
 
 /// The artists the account subscribes to, as Library › Artists lists them.
@@ -3744,6 +3810,27 @@ mod tests {
     }
 
     #[test]
+    fn chart_pick_requires_content_and_a_known_selection() {
+        let mut charts = parse_charts(&json!({}));
+        charts.countries.push((GLOBAL.to_owned(), true));
+        assert!(charts.validate_pick().is_err());
+        charts.top.push(Track::default());
+        assert!(charts.validate_pick().is_ok());
+        charts.countries[0].1 = false;
+        assert!(charts.validate_pick().is_err());
+    }
+
+    #[test]
+    fn charts_list_the_countries_that_have_them() {
+        let choice = |code: &str, on: bool| json!({"payload": {"musicFormBooleanChoice": {"opaqueToken": code, "selected": on}}});
+        let page = json!({"frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+            {"payload": {"musicForm": {"id": "menu"}}}, choice("VN", true), choice("ZZ", false), choice("JP", false), choice("??", false)
+        ]}}});
+        assert_eq!(parse_charts(&page).countries, [("VN".to_owned(), true), (GLOBAL.to_owned(), false), ("JP".to_owned(), false)]);
+        assert!(parse_charts(&json!({})).countries.is_empty());
+    }
+
+    #[test]
     fn moods_and_genres_are_read_with_their_categories() {
         let button = |name: &str, params: &str| json!({"musicNavigationButtonRenderer": {"buttonText": {"runs": [{"text": name}]}, "solid": {"leftStripeColor": 4288988671u64},
             "clickCommand": {"browseEndpoint": {"browseId": "FEmusic_moods_and_genres_category", "params": params}}}});
@@ -5048,6 +5135,45 @@ mod tests {
         let radio = json!({"buttonRenderer": {"navigationEndpoint": {"watchEndpoint": {"playlistId": "RDEMx", "videoId": "v", "params": "wAEB"}}}});
         assert_eq!(parse_artist(&artist(radio), "UCa").unwrap().mix.as_deref(), Some("RDEMx"));
         assert_eq!(parse_artist(&artist(Value::Null), "UCa").unwrap().mix, None);
+    }
+
+    #[test]
+    fn saved_playlist_grid_formats() {
+        let browse = json!({"browseEndpoint":{"browseId":"VLPLone","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}});
+        let old = json!({"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"One"}]},"navigationEndpoint":browse}});
+        let lockup = json!({"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":"PLone",
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"One"}}},
+            "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":browse}}}}});
+        let next = json!({"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"NEXT"}}}});
+        let grid = json!({"gridRenderer":{"items":[old],"continuations":[{"nextContinuationData":{"continuation":"NEXT"}}]}});
+        let section = |s: Value| json!({"continuationContents":{"sectionListContinuation":{"contents":[s]}}});
+        let action = |items: Value| json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":items}}]});
+        let cases = [
+            section(grid.clone()),
+            section(json!({"itemSectionRenderer":{"contents":[grid]}})),
+            json!({"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[grid]}}}}]}}}),
+            action(json!([old, next])),
+            section(json!({"gridRenderer":{"items":[lockup,next]}})),
+            action(json!([lockup,next])),
+            json!({"continuationContents":{"gridContinuation":{"items":[lockup,next]}}}),
+        ];
+        let results = cases.iter().map(|v| {
+            let (cards, token) = saved_playlist_page(v);
+            matches!(cards.as_slice(), [c] if c.title == "One" && c.target == Target::Playlist("PLone".into())) && token.as_deref() == Some("NEXT")
+        }).collect::<Vec<_>>();
+        assert_eq!(results, vec![true; cases.len()]);
+        let mut invalid = lockup.clone();
+        invalid["lockupViewModel"]["metadata"]["lockupMetadataViewModel"]["title"]["content"] = json!(" ");
+        let mut mismatch = lockup.clone();
+        mismatch["lockupViewModel"]["contentId"] = json!("PLother");
+        let mut wrong_type = lockup.clone();
+        wrong_type["lockupViewModel"]["contentType"] = json!("LOCKUP_CONTENT_TYPE_VIDEO");
+        let mut missing_id = lockup.clone();
+        missing_id["lockupViewModel"]["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"]["browseEndpoint"]["browseId"] = json!("VL");
+        for page in [section(json!({"gridRenderer":{"items":[]}})), action(json!([invalid, mismatch, wrong_type, missing_id, {}, {"lockupViewModel":{}}])), json!({"unrelated":grid})] {
+            let (cards, token) = saved_playlist_page(&page);
+            assert!(cards.is_empty() && token.is_none());
+        }
     }
 
     #[test]

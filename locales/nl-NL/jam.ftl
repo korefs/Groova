@@ -64,6 +64,11 @@ jam-explicit-skipped = Een expliciet nummer van { $name } is overgeslagen
 jam-guest-added = { $name } voegde ‘{ $title }’ toe
 jam-guest-queued-next = { $name } zette ‘{ $title }’ als volgende in de rij
 
+jam-preview-loading = Privéfragment laden…
+jam-preview-playing = Alleen jij hoort dit
+jam-preview-finished = Privéfragment afgelopen
+jam-preview-failed = Privéfragment niet beschikbaar
+
 jam-guest-waiting = Nummers per gast
 jam-guest-waiting-desc = Hoeveel nummers elke gast tegelijk in de wachtrij mag hebben.
 jam-guest-waiting-unlimited = Onbeperkt

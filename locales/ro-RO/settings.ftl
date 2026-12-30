@@ -273,7 +273,7 @@ settings-earlier = Mai devreme
 
 settings-netease-source-desc = Caută piesa pe NetEase Cloud Music după titlu, artist și durată. O sursă bună pentru piese chinezești, care oferă adesea traduceri în chineză și transliterări.
 settings-lyrics-sources = Surse de versuri
-settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din bara de sub versuri poți alege altă sursă pentru o singură piesă.
+settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din meniul ⋯ al ecranului de redare poți alege altă sursă pentru o singură piesă.
 settings-lower = Mai jos
 settings-higher = Mai sus
 
@@ -316,7 +316,7 @@ settings-flat-background-colour = Culoare de fundal
 settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
 settings-classic-title-bar = Bară de titlu clasică
-settings-classic-title-bar-desc = Butoanele ferestrei revin la aspectul de dinainte de versiunea 2.0.2, pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului revin lângă ele.
+settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
 settings-pulse-with-the-music-desc = Fundalul se dilată în ritmul muzicii în temele cu fundal animat.
 settings-visualizer = Vizualizator
@@ -588,6 +588,8 @@ settings-space = Spațiu
 settings-next-previous-song = Piesa următoare / anterioară
 settings-ctrl = Ctrl
 settings-volume-up-down = Mărește / redu volumul
+settings-shortcut-preview = Previzualizarea unei melodii
+settings-shortcut-preview-desc = Plasează cursorul pe o melodie. Apasă { $key } pentru a asculta { $tap } secunde sau ține tasta apăsată pentru cel mult { $max } de secunde.
 settings-shortcut-seek = Derulează 5 secunde înapoi / înainte
 settings-shortcut-like = Apreciază piesa curentă sau retrage aprecierea
 settings-shortcut-command-palette = Paletă de comenzi: pagini, setări, playlisturi și acțiuni

@@ -142,7 +142,7 @@ jam-room-waiting-guest = Aguardando a primeira música
 jam-room-paused = Em pausa
 
 jam-preview = Ouvir só para mim
-jam-preview-hint = Segure este botão, a barra de espaço ou Enter por 1,5 s para começar. Solte para parar. Você também pode segurar Alt sobre uma música.
+jam-preview-hint = Segure este botão, a barra de espaço ou Enter por 1,5 s para começar. Solte para parar. Você também pode segurar { $key } sobre uma música.
 jam-preview-hold = Mantenha pressionado
 jam-preview-loading = Prévia privada · Carregando…
 jam-preview-playing = Tocando só para você

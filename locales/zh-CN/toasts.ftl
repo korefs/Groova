@@ -56,5 +56,9 @@ recognize-playlist = 添加到播放列表
 recognize-cancel = 取消
 recognize-dismiss = 关闭
 
+song-preview-tip = 提示：按住 { $key } 并将鼠标悬停在歌曲上即可试听。
+song-preview-hold-tip = 按住 { $key } 键可继续试听。
+song-preview-failed = 无法试听
+
 toast-lyrics-saved = 歌词已保存
 toast-lyrics-reset-failed = 无法重置歌词

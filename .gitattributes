@@ -8,3 +8,9 @@ linux/** text eol=lf
 macos/** text eol=lf
 .github/scripts/** text eol=lf
 *.md linguist-documentation
+*.js linguist-detectable=false
+*.mjs linguist-detectable=false
+*.html linguist-detectable=false
+*.py linguist-detectable=false
+*.ps1 linguist-detectable=false
+*.capnp linguist-detectable=false

@@ -64,6 +64,11 @@ jam-explicit-skipped = Saltato un brano esplicito aggiunto da { $name }
 jam-guest-added = { $name } ha aggiunto «{ $title }»
 jam-guest-queued-next = { $name } ha messo «{ $title }» come prossimo
 
+jam-preview-loading = Anteprima privata · Caricamento…
+jam-preview-playing = La senti solo tu
+jam-preview-finished = Anteprima privata terminata
+jam-preview-failed = Anteprima privata non disponibile
+
 jam-guest-waiting = Brani per ospite
 jam-guest-waiting-desc = Quanti brani ogni ospite può avere in attesa contemporaneamente.
 jam-guest-waiting-unlimited = Illimitato

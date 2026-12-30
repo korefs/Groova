@@ -62,5 +62,9 @@ recognize-playlist = Toevoegen aan afspeellijst
 recognize-cancel = Annuleren
 recognize-dismiss = Sluiten
 
+song-preview-tip = Tip: Houd { $key } ingedrukt en beweeg de muis over een nummer om een fragment te horen.
+song-preview-hold-tip = Houd { $key } ingedrukt om meer te horen.
+song-preview-failed = Fragment niet beschikbaar
+
 toast-lyrics-saved = Songtekst opgeslagen
 toast-lyrics-reset-failed = Kan de songtekst niet herstellen

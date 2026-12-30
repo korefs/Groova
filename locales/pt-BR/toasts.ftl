@@ -26,6 +26,9 @@ cast-refused = não inicia a reprodução (se estiver em um par estéreo ou grup
 cast-unreachable = não conseguiu alcançar este computador (um firewall pode estar bloqueando)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Conexão com o alto-falante Chromecast perdida
+dlna-failed = o dispositivo DLNA não iniciou a reprodução. Veja se há um pedido de conexão na TV
+dlna-busy = a TV ainda está trocando de transmissão. Feche o player da TV e tente de novo
+dlna-lost = Conexão com o dispositivo DLNA perdida
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.
@@ -61,6 +64,10 @@ recognize-play = Tocar
 recognize-playlist = Adicionar à playlist
 recognize-cancel = Cancelar
 recognize-dismiss = Fechar
+
+song-preview-tip = Dica: Para ouvir uma prévia, passe o mouse segurando { $key }.
+song-preview-hold-tip = Segure { $key } para ouvir mais.
+song-preview-failed = Prévia indisponível
 
 toast-lyrics-saved = Letras salvas
 toast-lyrics-reset-failed = Não foi possível redefinir as letras
