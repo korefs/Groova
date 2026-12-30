@@ -59,10 +59,20 @@ fn command(target: &OsStr, original: Option<&Original>) -> Command {
     cmd
 }
 
+/// Whether nothing outside the app may be opened: in tests, which click through whole menus
+/// and would open real folders, programs and file dialogs on the PC they run on. Asked by
+/// everything that opens one.
+pub fn blocked() -> bool {
+    cfg!(test)
+}
+
 /// Open a link or a path with the desktop's opener.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn url(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     use std::process::Stdio;
+    if blocked() {
+        return Ok(());
+    }
     let original = Original::from_env(|k| std::env::var_os(k));
     let mut child = command(target.as_ref(), original.as_ref()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     // So it doesn't stay a zombie.
