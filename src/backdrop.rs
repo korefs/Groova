@@ -70,7 +70,11 @@ pub fn shows() -> bool {
 /// Windows 11 22H2 or later, where `DWMWA_SYSTEMBACKDROP_TYPE` exists.
 #[cfg(windows)]
 pub fn supported() -> bool {
-    windows_build().is_some_and(|build| build >= 22621)
+    // Settings asks in every frame, and it stays the same while the app runs.
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    if let Some(known) = SUPPORTED.get() { return *known; }
+    let Some(build) = windows_build() else { return false };
+    *SUPPORTED.get_or_init(|| build >= 22621)
 }
 
 /// The Windows build this runs on (22000 and up is Windows 11), as the registry says.
