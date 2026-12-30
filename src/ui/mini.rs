@@ -1990,6 +1990,27 @@ fn pill_btn(key: &str) -> egui::Id {
     egui::Id::unique(("pill-btn", key))
 }
 
+/// The controls fade in at their final positions. Keep the lyric layout fixed
+/// and clip its paint before the previous button, including its focus ring.
+fn pill_lyric_clip(mut area: Rect, previous_x: f32, controls: bool) -> Rect {
+    if controls {
+        area.max.x = area.right().min(previous_x - 16.0).max(area.left());
+    }
+    area
+}
+
+#[test]
+fn pill_words_clear_the_controls() {
+    for width in [245.0, 340.0] {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(width, 54.0));
+        for shift in [0.0, 26.0] {
+            let prev = width + 14.0 - 113.0 - shift - 26.0;
+            assert_eq!(pill_lyric_clip(area, prev, false), area);
+            assert!(pill_lyric_clip(area, prev, true).right() < prev - 15.0);
+        }
+    }
+}
+
 /// What's in the pill: the cover in a progress ring, title and artists or a toast, and the
 /// buttons that slide out. `in_card`: the same row sits at the bottom of the card's lyrics.
 #[allow(clippy::too_many_arguments)]
@@ -2048,9 +2069,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
         let shifted = lyric_area.translate(vec2(0.0, (1.0 - lyrics_k) * 18.0));
         let mut lyric_ui = ui.new_child(egui::UiBuilder::new().max_rect(lyric_area));
-        lyric_ui.set_clip_rect(lyric_area);
+        let clip = pill_lyric_clip(lyric_area, rect.right() - 113.0 - shift - extra, active || reveal > 0.0);
+        lyric_ui.set_clip_rect(clip);
         lyric_ui.multiply_opacity(lyrics_k);
-        pill_lyrics(app, &mut lyric_ui, shifted, lyric_area, now);
+        pill_lyrics(app, &mut lyric_ui, shifted, clip, now);
     }
     let details_k = 1.0 - lyrics_k;
     if let Some(msg) = toast {
