@@ -1919,21 +1919,21 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
             let alpha = (app.mini.cover_opacity / 100.0).clamp(0.0, 1.0) * fade;
             let blur = (app.mini.cover_blur / 10.0).clamp(0.0, 1.0);
             if alpha > 0.001 {
-                let mut art = ui.new_child(egui::UiBuilder::new().max_rect(card));
+                let mut art = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 art.set_clip_rect(rect.intersect(ui.clip_rect()));
+                let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
                 if let Some((_, tex)) = &app.mini.cover_tex {
                     // The 64×64 backdrop art, cropped to the card's shape like the cover.
-                    let aspect = card.width() / card.height().max(1.0);
+                    let aspect = rect.width() / rect.height().max(1.0);
                     let size = if aspect >= 1.0 { vec2(1.0, 1.0 / aspect) } else { vec2(aspect, 1.0) };
                     let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
-                    egui::Image::from_texture(tex).uv(uv).tint(Color32::WHITE).paint_at(&art, card);
+                    egui::Image::from_texture(tex).uv(uv).corner_radius(radius).tint(Color32::WHITE).paint_at(&art, rect);
                 }
                 // The sharp cover over it: at blur 0 it covers the blurred layer whole;
                 // higher indices let more of the blur through.
                 let sharp = if app.mini.cover_tex.is_some() { 1.0 - blur } else { 1.0 };
                 if sharp > 0.001 {
-                    let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
-                    widgets::paint_song_cover_fill(&art, card, t, tint.gamma_multiply(sharp));
+                    widgets::paint_song_cover_fill_rounded(&art, rect, radius, t, tint.gamma_multiply(sharp));
                 }
                 let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.5) } else { theme::shade(0.3) };
                 ui.painter().rect_filled(rect, radius, scrim);
@@ -1988,6 +1988,27 @@ fn pill_tip(ui: &Ui, row: Rect, text: &str, font: egui::FontId, now: f64) {
 /// A pill button's id, the same wherever it's asked for (the pill's focus check, its row).
 fn pill_btn(key: &str) -> egui::Id {
     egui::Id::unique(("pill-btn", key))
+}
+
+/// The controls fade in at their final positions. Keep the lyric layout fixed
+/// and clip its paint before the previous button, including its focus ring.
+fn pill_lyric_clip(mut area: Rect, previous_x: f32, controls: bool) -> Rect {
+    if controls {
+        area.max.x = area.right().min(previous_x - 16.0).max(area.left());
+    }
+    area
+}
+
+#[test]
+fn pill_words_clear_the_controls() {
+    for width in [245.0, 340.0] {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(width, 54.0));
+        for shift in [0.0, 26.0] {
+            let prev = width + 14.0 - 113.0 - shift - 26.0;
+            assert_eq!(pill_lyric_clip(area, prev, false), area);
+            assert!(pill_lyric_clip(area, prev, true).right() < prev - 15.0);
+        }
+    }
 }
 
 /// What's in the pill: the cover in a progress ring, title and artists or a toast, and the
@@ -2048,9 +2069,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
         let shifted = lyric_area.translate(vec2(0.0, (1.0 - lyrics_k) * 18.0));
         let mut lyric_ui = ui.new_child(egui::UiBuilder::new().max_rect(lyric_area));
-        lyric_ui.set_clip_rect(lyric_area);
+        let clip = pill_lyric_clip(lyric_area, rect.right() - 113.0 - shift - extra, active || reveal > 0.0);
+        lyric_ui.set_clip_rect(clip);
         lyric_ui.multiply_opacity(lyrics_k);
-        pill_lyrics(app, &mut lyric_ui, shifted, lyric_area, now);
+        pill_lyrics(app, &mut lyric_ui, shifted, clip, now);
     }
     let details_k = 1.0 - lyrics_k;
     if let Some(msg) = toast {
@@ -2243,7 +2265,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_view.reset();
         app.mini.pill_lyric_h = 0.0;
     }
-    let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
+    let target_h = if app.mini.pill_lyric_h > 0.0 { app.mini.pill_lyric_h.min(area.height()) } else { area.height() };
     let band_h = ui.ctx().animate_value_with_time(egui::Id::unique(("pill-lyric-band", key)), target_h, 0.2);
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -2268,7 +2290,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             deco_scale: 1.0,
             size: Some(13.0),
             anchor: Some(0.5),
-            padding: Some(0.0),
+            padding: Some(6.0),
             // Light mode gets black ink instead of a dark backdrop behind Lucid's white.
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
