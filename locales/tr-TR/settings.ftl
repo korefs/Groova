@@ -669,3 +669,6 @@ settings-shortcut-open-settings = Ayarlar'ı aç
 settings-shortcut-toggle-window = Pencereyi göster veya gizle
 settings-shortcut-undo = Son iletinin geri almayı önerdiği işlemi geri al
 settings-shortcut-quit = Kapatınca sistem tepsisine küçült açıkken bile çık
+
+settings-always-show-scrollbars = Kaydırma çubuklarını her zaman göster
+settings-always-show-scrollbars-desc = Kaydırma çubuklarını gizleyen temalarda bile gösterir.

@@ -679,3 +679,6 @@ settings-shortcut-open-settings = Abrir Ajustes
 settings-shortcut-toggle-window = Mostrar u ocultar la ventana
 settings-shortcut-undo = Deshacer lo que ofrece el último mensaje
 settings-shortcut-quit = Salir, incluso con Cerrar a la bandeja activado
+
+settings-always-show-scrollbars = Mostrar siempre las barras de desplazamiento
+settings-always-show-scrollbars-desc = Muestra las barras de desplazamiento incluso en temas que las ocultan.

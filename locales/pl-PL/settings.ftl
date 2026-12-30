@@ -679,3 +679,6 @@ settings-shortcut-open-settings = Otwórz Ustawienia
 settings-shortcut-toggle-window = Pokaż lub ukryj okno
 settings-shortcut-undo = Cofnij to, co ostatni komunikat proponuje cofnąć
 settings-shortcut-quit = Zakończ, nawet przy włączonym Zamykaj do zasobnika
+
+settings-always-show-scrollbars = Zawsze pokazuj paski przewijania
+settings-always-show-scrollbars-desc = Pokazuje paski przewijania nawet w motywach, które je ukrywają.

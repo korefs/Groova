@@ -687,3 +687,6 @@ settings-shortcut-now-playing = فتح / إغلاق شاشة التشغيل ال
 settings-shortcut-toggle-window = إظهار النافذة أو إخفاؤها
 settings-shortcut-undo = التراجع عما تعرض الرسالة الأخيرة التراجع عنه
 settings-shortcut-quit = الإنهاء، حتى مع تفعيل الإغلاق إلى شريط النظام
+
+settings-always-show-scrollbars = إظهار أشرطة التمرير دائماً
+settings-always-show-scrollbars-desc = إظهار أشرطة التمرير حتى في السمات التي تخفيها.

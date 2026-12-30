@@ -682,3 +682,6 @@ settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 settings-shortcut-jump = Salt la 0%, 10% … 90% din durata piesei
 settings-shortcut-now-playing = Deschide sau închide ecranul de redare
+
+settings-always-show-scrollbars = Afișează mereu barele de derulare
+settings-always-show-scrollbars-desc = Afișează barele de derulare chiar și în temele care le ascund.

@@ -733,6 +733,7 @@ pub struct App {
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
     /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
     settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
+    window_prefs: std::sync::OnceLock<pages::WindowPrefs>,
     /// Preferences just imported, saved again over the ones in use as the app restarts.
     imported: Option<std::collections::BTreeMap<String, String>>,
     liked: HashSet<String>,
@@ -1538,6 +1539,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
+            window_prefs: Default::default(),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -2471,7 +2473,13 @@ const FOCUS_MINI_STALE: f64 = 0.5;
 static PICKERS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
-pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
+/// `None`: nothing picked.
+pub(crate) fn picking<T>(pick: impl FnOnce() -> Option<T>) -> Option<T> {
+    if crate::open::blocked() { None } else { while_picking(pick) }
+}
+
+/// `pick`, counted as an open picker for as long as it runs.
+fn while_picking<T>(pick: impl FnOnce() -> T) -> T {
     PICKERS_OPEN.fetch_add(1, Ordering::Relaxed);
     let picked = pick();
     PICKERS_OPEN.fetch_sub(1, Ordering::Relaxed);
@@ -4440,8 +4448,10 @@ mod focus_mini_tests {
     fn an_open_file_picker_suppresses_auto_mini() {
         assert!(!auto_mini_allowed(true, false, false, false, true));
         let open = || super::PICKERS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0;
-        assert!(super::picking(open));
+        assert!(super::while_picking(open));
         assert!(!open());
+        // A test never opens a real one.
+        assert_eq!(super::picking(|| -> Option<()> { panic!("opened") }), None);
     }
 
     #[test]
