@@ -819,12 +819,29 @@ pub fn icon_chip(ui: &mut Ui, glyph: char, label: &str, selected: bool) -> Respo
     chip_inner(ui, label, selected, 0.0, Some(glyph))
 }
 
-fn chip_inner(ui: &mut Ui, label: &str, selected: bool, width: f32, glyph: Option<char>) -> Response {
+const CHIP_PADDING: f32 = 28.0;
+
+fn chip_text(ui: &Ui, label: &str, selected: bool) -> std::sync::Arc<egui::Galley> {
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
+    ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER)
+}
+
+/// Reserve both weights so changing selection cannot move the next chip.
+pub(super) fn stable_chip_size(ui: &Ui, label: &str) -> Vec2 {
+    let chips = &crate::preset::active().app.chip_look;
+    let mut width = chip_text(ui, label, false).size().x;
+    if chips.selected_weight.is_some() {
+        width = width.max(chip_text(ui, label, true).size().x);
+    }
+    vec2(width + CHIP_PADDING, chips.height)
+}
+
+fn chip_inner(ui: &mut Ui, label: &str, selected: bool, width: f32, glyph: Option<char>) -> Response {
+    let chips = &crate::preset::active().app.chip_look;
+    let text = chip_text(ui, label, selected);
     let icon_w = if glyph.is_some() { 22.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + icon_w + 28.0).max(width), chips.height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + icon_w + CHIP_PADDING).max(width), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);

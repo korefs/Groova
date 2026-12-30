@@ -364,7 +364,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
-    let switch_rect = switch.then(|| song_video_switch_at(app, ui, header).0);
+    let layout = switch.then(|| song_video_switch_at(app, ui, header));
+    let switch_rect = layout.as_ref().map(|s| s.bounds);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
@@ -377,8 +378,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, switch_rect)
     };
-    if switch_rect.is_some_and(|r| !actions.intersects(r)) {
-        song_video_switch(app, ui, header);
+    if let Some(layout) = layout.filter(|s| !actions.intersects(s.bounds)) {
+        song_video_switch(app, ui, layout);
     }
 }
 
@@ -1549,24 +1550,54 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
-/// Where the Song/Video switch goes: its own row, the header it's centered in.
-fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
+struct VideoSwitch {
+    bounds: Rect,
+    back: Rect,
+    cells: [Rect; 2],
+    gap: f32,
+}
+
+fn switch_geometry(header: Rect, sizes: [Vec2; 2], gap: f32, corner: Option<(Rect, bool)>, offset: f32) -> VideoSwitch {
+    // Keep the original menu exclusion zone, growing it for wider translations.
+    let width = (sizes[0].x + gap + sizes[1].x + 8.0).max(170.0);
+    let height = header.height().max(sizes[0].y.max(sizes[1].y) + 8.0);
+    let center = match corner {
+        Some((area, right)) => {
+            let x = if right { area.right() - width / 2.0 } else { area.left() + width / 2.0 };
+            pos2(x, area.bottom() - height / 2.0)
+        }
+        None => header.center(),
+    } + vec2(0.0, offset);
+    let cells = [
+        Rect::from_center_size(center - vec2((gap + sizes[1].x) / 2.0, 0.0), sizes[0]),
+        Rect::from_center_size(center + vec2((gap + sizes[0].x) / 2.0, 0.0), sizes[1]),
+    ];
+    let back = cells[0].union(cells[1]).expand(4.0);
+    let bounds = Rect::from_center_size(center, vec2(width, height));
+    VideoSwitch { bounds, back, cells, gap }
+}
+
+fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> VideoSwitch {
     let look = app.look().now_playing.switch;
-    // In the bottom corner, in some themes, rather than in the middle of the header.
-    let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
-    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
-    let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
-    (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
+    let sizes = [crate::tr!("ui-song"), crate::tr!("ui-video")].map(|label| {
+        if look.plain {
+            let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER);
+            vec2((text.size().x + 12.0).max(68.0), 34.0)
+        } else {
+            widgets::stable_chip_size(ui, label)
+        }
+    });
+    let gap = if look.plain { 2.0 } else { 6.0 };
+    let corner = look.at_corner.then_some((ui.max_rect(), look.at_right));
+    let offset = look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0);
+    switch_geometry(header, sizes, gap, corner, offset)
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
-fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+fn song_video_switch(app: &mut App, ui: &mut Ui, layout: VideoSwitch) {
     let look = app.look().now_playing.switch;
-    let (rect, header) = song_video_switch_at(app, ui, header);
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    row.spacing_mut().item_spacing.x = 6.0;
+    let VideoSwitch { back, cells, gap, .. } = layout;
     if look.back.is_some() || look.stroke > 0.0 {
-        let back = Rect::from_center_size(header.center(), vec2(150.0, 42.0));
         let radius = look.radius.unwrap_or(21.0);
         if let Some(g) = app.look().app.glass.switch {
             crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
@@ -1582,13 +1613,10 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     }
     let picked = app.video_picked();
     if let Some(a) = look.selected {
-        let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
-        ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
+        ui.painter().rect_filled(cells[usize::from(picked)], look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
     }
     let (song, video) = if look.plain {
-        // Plain words in the same places as the selected fill above.
-        let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
-            let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
+        let word = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
             if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
@@ -1597,9 +1625,14 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
             resp.clicked()
         };
-        (word(ui, crate::tr!("ui-song"), -36.0, !picked), word(ui, crate::tr!("ui-video"), 34.0, picked))
+        (word(ui, crate::tr!("ui-song"), cells[0], !picked), word(ui, crate::tr!("ui-video"), cells[1], picked))
     } else {
-        (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
+        let rect = cells[0].union(cells[1]);
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        row.spacing_mut().item_spacing.x = gap;
+        let song = widgets::chip_at_least(&mut row, crate::tr!("ui-song"), !picked, cells[0].width());
+        let video = widgets::chip_at_least(&mut row, crate::tr!("ui-video"), picked, cells[1].width());
+        (song.clicked(), video.clicked())
     };
     if app.remember_video && app.show_video && ((song && !picked) || (video && picked)) {
         // Selecting the already active side also expresses a session preference.
@@ -2930,6 +2963,35 @@ fn the_switch_does_not_open_actions_but_the_menu_and_visible_buttons_do() {
             assert!(!hover(pos2(menu.left() - 10.0, 10.0), Rect::NOTHING));
             assert!(actions_hovered(Some(near.center()), near, menu, Rect::NOTHING, None));
             assert_eq!(actions.intersects(switch), zoom > 1.0);
+        }
+    }
+}
+
+#[test]
+fn video_switch_keeps_unequal_labels_inside_the_backdrop() {
+    let area = Rect::from_min_size(pos2(20.0, 40.0), vec2(900.0, 600.0));
+    for height in [32.0, 56.0] {
+        let header = Rect::from_min_size(area.min, vec2(area.width(), height));
+        for widths in [[62.125, 88.3125], [144.0, 93.0], [68.0, 68.0]] {
+            let sizes = widths.map(|w| vec2(w, 34.0));
+            for corner in [None, Some((area, false)), Some((area, true))] {
+                for offset in [0.0, -8.0] {
+                    let s = switch_geometry(header, sizes, 6.0, corner, offset);
+                    assert_eq!(s.cells[1].left() - s.cells[0].right(), s.gap);
+                    assert_eq!(s.back.center(), s.bounds.center());
+                    assert!(s.bounds.contains_rect(s.back));
+                    for (cell, size) in s.cells.into_iter().zip(sizes) {
+                        assert_eq!(cell.size(), size);
+                        assert!(s.back.contains_rect(cell));
+                    }
+                    if let Some((_, right)) = corner {
+                        assert_eq!(s.bounds.bottom(), area.bottom() + offset);
+                        assert_eq!(s.bounds.left(), if right { area.right() - s.bounds.width() } else { area.left() });
+                    } else {
+                        assert_eq!(s.bounds.center(), header.center() + vec2(0.0, offset));
+                    }
+                }
+            }
         }
     }
 }
