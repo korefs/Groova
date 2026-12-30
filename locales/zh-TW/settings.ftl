@@ -669,3 +669,6 @@ settings-shortcut-open-settings = 開啟設定
 settings-shortcut-toggle-window = 顯示或隱藏視窗
 settings-shortcut-undo = 復原上一則訊息提供的復原
 settings-shortcut-quit = 就算打開關閉時收到系統匣也結束
+
+settings-always-show-scrollbars = 一律顯示捲軸
+settings-always-show-scrollbars-desc = 即使在預設隱藏捲軸的主題中也顯示捲軸。

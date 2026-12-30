@@ -681,3 +681,6 @@ settings-shortcut-now-playing = פתיחה / סגירה של מתנגן עכשי
 settings-shortcut-toggle-window = הצגה או הסתרה של החלון
 settings-shortcut-undo = ביטול מה שההודעה האחרונה מציעה לבטל
 settings-shortcut-quit = יציאה, גם כשסגירה למגש המערכת פועלת
+
+settings-always-show-scrollbars = הצג פסי גלילה תמיד
+settings-always-show-scrollbars-desc = מציג פסי גלילה גם בערכות נושא שמסתירות אותם.

@@ -671,3 +671,6 @@ settings-shortcut-open-settings = Buka Pengaturan
 settings-shortcut-toggle-window = Tampilkan atau sembunyikan jendela
 settings-shortcut-undo = Urungkan apa yang ditawarkan pesan terakhir untuk diurungkan
 settings-shortcut-quit = Keluar, bahkan saat Tutup ke tray aktif
+
+settings-always-show-scrollbars = Selalu tampilkan bilah gulir
+settings-always-show-scrollbars-desc = Tampilkan bilah gulir meskipun pada tema yang menyembunyikannya.
