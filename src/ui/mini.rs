@@ -1223,8 +1223,10 @@ impl Mini {
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        // winit keeps the limits in pixels: again after a move to another scale or a zoom.
-        if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
+        // The viewport builder set the initial limits. Track their pixel scale even
+        // before the first switch to the mini player.
+        let ppp = ctx.pixels_per_point();
+        if *self.limits_scale.get_or_insert(ppp) != ppp && self.switch.is_none() {
             self.limits(ctx, self.on);
             // Nor through a zoom: the strip is asked for its own size again.
             if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
@@ -3420,6 +3422,51 @@ mod tests {
         };
         raw.viewports.insert(egui::ViewportId::ROOT, info);
         raw
+    }
+
+    #[test]
+    fn full_window_limits_follow_zoom_and_display_scale_before_and_after_mini() {
+        for native in [false, true] {
+            let ctx = egui::Context::default();
+            let mut mini = Mini::load(|_| None);
+            let outer = Rect::from_min_size(pos2(40.0, 60.0), vec2(1158.0, 651.0));
+            for after_mini in [false, true] {
+                if after_mini {
+                    let mut input = at(outer, outer.size());
+                    if native {
+                        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(3.0);
+                    }
+                    let mut out = ctx.run_ui(input, |ui| {
+                        mini.limits(ui.ctx(), true);
+                        mini.limits(ui.ctx(), false);
+                    });
+                    out.textures_delta.clear();
+                }
+                for (scale, changed) in [(3.0, false), (1.0, true), (1.0, false), (3.0, true), (3.0, false)] {
+                    let mut input = at(outer, outer.size());
+                    let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+                    info.maximized = Some(after_mini);
+                    if native {
+                        info.native_pixels_per_point = Some(scale);
+                    } else {
+                        ctx.options_mut(|o| o.zoom_factor = scale);
+                    }
+                    let mut out = ctx.run_ui(input, |ui| mini.tick(ui.ctx(), 0.0, false));
+                    out.textures_delta.clear();
+                    assert_eq!(ctx.pixels_per_point(), scale);
+                    let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+                    if changed {
+                        assert!(matches!(commands.as_slice(), [
+                            ViewportCommand::MaxInnerSize(max),
+                            ViewportCommand::MinInnerSize(min),
+                        ] if *max == Vec2::INFINITY && *min == Vec2::from(crate::MIN_SIZE)));
+                    } else {
+                        // egui sets the system theme on the first frame.
+                        assert!(commands.iter().all(|c| matches!(c, ViewportCommand::SetTheme(_))), "{commands:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
