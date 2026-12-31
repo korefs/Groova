@@ -95,9 +95,47 @@ Groova [tries WebRTC automatically](src/jam.rs) between the host and each guest.
 
 ## Install
 
-[Download the portable ZIP](https://groova.cc/) for **Windows x64**, **macOS Apple Silicon**, or **macOS Intel**. Extract it to a writable folder and open `Groova.exe` or `Groova.app`. For Linux, [build from source](#build-from-source).
+- **Windows x64:** get Groova from the [Microsoft Store](https://apps.microsoft.com/detail/9PB4CKN8M5WF), which signs the app and keeps it up to date. Prefer a portable copy? [Download the ZIP](https://groova.cc/), extract it to a writable folder, and open `Groova.exe`.
+- **macOS:** [download the ZIP](https://groova.cc/) for Apple Silicon or Intel, extract it to a writable folder, and open `Groova.app`.
+- **Linux:** [build from source](#build-from-source).
 
-Compare the ZIP’s SHA-256 with `SHA256SUMS.txt` on the [matching release](https://github.com/korefs/Groova/releases). Windows ZIP builds lack an Authenticode signature. macOS builds aren’t notarized. Apple Silicon builds use an ad hoc signature.
+Windows ZIP builds lack an Authenticode signature. macOS builds aren’t notarized, and Apple Silicon builds use an ad hoc signature. Your system may warn you the first time you open one.
+
+<details>
+<summary>Windows or macOS blocks Groova from opening</summary>
+
+Continue only if you downloaded the ZIP from [groova.cc](https://groova.cc/) or [Groova releases](https://github.com/korefs/Groova/releases).
+
+**Windows:** if SmartScreen warns you about an unrecognized app, click **More info**, check that the file is `Groova.exe`, then click **Run anyway**.
+
+**macOS:**
+
+1. Dismiss the warning without moving Groova to the Trash.
+2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
+3. Click **Open Anyway** next to the warning about Groova, then confirm with Touch ID or your password if prompted.
+
+</details>
+
+<details>
+<summary>Verify your download with SHA-256</summary>
+
+Run the command for your system in the folder with the ZIP.
+
+Windows (PowerShell):
+
+```powershell
+Get-FileHash Groova-*-windows-x64.zip -Algorithm SHA256 | Format-List
+```
+
+macOS (Terminal):
+
+```sh
+shasum -a 256 Groova-*-macos-*.zip
+```
+
+The result must match the line for your ZIP in `SHA256SUMS.txt` on the [matching release](https://github.com/korefs/Groova/releases). Uppercase and lowercase letters are equivalent. If the values differ, delete the ZIP and download it again.
+
+</details>
 
 <details>
 <summary>Automatic updates, Stable and Nightly, and upgrading from 0.1.0</summary>
