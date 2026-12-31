@@ -1601,11 +1601,11 @@ impl View {
             self.credits_focused = credits_focused;
             new_lyric = true;
         }
-        // A short card can't show both voices. A line admitted early is already in
-        // last_scroll, so track its actual start separately, including across resizes.
+        // The controls narrow the visible band, not the area used for centring.
+        // Track the actual start even if early scrolling already added it to last_scroll.
         let card_line = if f.soft && !credits_focused && let [first, .., last] = active.as_slice()
             && layout.blocks[*first].start + layout.blocks[*first].dur > layout.blocks[active[1]].start
-            && layout.blocks[*last].top + layout.blocks[*last].height - layout.blocks[*first].top > view_h
+            && layout.blocks[*last].top + layout.blocks[*last].height - layout.blocks[*first].top > ui.clip_rect().intersect(rect).height()
         {
             active.iter().rev().copied().find(|&i| layout.blocks[i].start <= scroll_time)
         } else {
@@ -4510,13 +4510,23 @@ mod tests {
         let ctx = shot_ctx();
         let lines = [1000, 3000].into_iter().map(|start| Line { start, dur: 7000, text: "voice".into(), ..Default::default() }).collect();
         let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
-        let own = Own { size: Some(26.0), padding: Some(22.0), ..Own::default() };
-        for early_scroll in [0.0, 0.54] {
-            let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle { early_scroll, scroll_offset: 0.0, ..Default::default() }));
+        for (early_scroll, padding) in [(0.0, 22.0), (0.54, 22.0), (0.0, 9.9), (0.54, 9.9)] {
+            let own = Own { size: Some(22.0), padding: Some(padding), ..Own::default() };
+            let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle { early_scroll, scroll_offset: 0.0, line_height: 1.5, ..Default::default() }));
             let mut view = View::default();
-            for (t, height, expected) in [(2.6, 130.0, Some(0)), (3.0, 130.0, Some(1)), (3.1, 228.0, None), (3.2, 130.0, Some(1))] {
+            // The smaller pair fits the 130 pt area but not its 64.8 pt band.
+            let open_target = (padding > 10.0).then_some(1);
+            for (t, height, band, expected) in [
+                (2.6, 130.0, 64.8, Some(0)),
+                (3.0, 130.0, 64.8, Some(1)),
+                (3.1, 130.0, 130.0, open_target),
+                (3.2, 228.0, 228.0, None),
+                (3.3, 130.0, 130.0, open_target),
+                (3.4, 130.0, 64.8, Some(1)),
+            ] {
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(320.0, height));
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.set_clip_rect(Rect::from_center_size(rect.center(), vec2(rect.width(), band)));
                     let f = Frame { lyrics: &lyrics, key: 1, roman: vec![], trans: vec![], roman_only: false, t: t - LINE_OFFSET, playing: true, now: 100.0 + t,
                         rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
                     view.show(ui, f);
