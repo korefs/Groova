@@ -3344,14 +3344,16 @@ fn show_links(v: &Value) -> Vec<Link> {
 fn spoken_duration(s: &str) -> Option<u32> {
     let mut words = s.split_whitespace();
     let (mut total, mut any) = (0u32, false);
-    while let (Some(n), Some(unit)) = (words.next(), words.next()) {
-        let n: u32 = n.parse().ok()?;
-        total += n * match unit.trim_end_matches('.') {
+    while let Some(n) = words.next() {
+        let n = duration_number(n)?;
+        let unit = words.next()?;
+        let seconds = match unit.strip_suffix('.').unwrap_or(unit) {
             "hr" | "hrs" | "hour" | "hours" | "h" | "Std" | "時間" | "시간" | "ч" => 3600,
             "min" | "mins" | "Min" | "分" | "분" | "мин" => 60,
             "sec" | "secs" | "s" | "Sek" | "秒" | "초" | "сек" => 1,
             _ => return None,
         };
+        total = total.checked_add(n.checked_mul(seconds)?)?;
         any = true;
     }
     any.then_some(total)
@@ -3546,8 +3548,24 @@ fn looks_like_duration(s: &str) -> bool {
     s.contains(':') && s.split(':').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn duration_number(s: &str) -> Option<u32> {
+    if !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// Seconds, minutes:seconds or hours:minutes:seconds. Only the leading field can exceed 59.
 fn parse_duration(s: &str) -> Option<u32> {
-    s.split(':').try_fold(0u32, |acc, p| Some(acc * 60 + p.trim().parse::<u32>().ok()?))
+    let mut fields = s.split(':').map(str::trim);
+    let first = duration_number(fields.next()?)?;
+    fields.enumerate().try_fold(first, |total, (i, field)| {
+        let n = duration_number(field)?;
+        if i >= 2 || n >= 60 {
+            return None;
+        }
+        total.checked_mul(60)?.checked_add(n)
+    })
 }
 
 /// "3.6B plays", "40.1M", "12K subscribers", and as other languages write them ("再生回数
@@ -5285,6 +5303,29 @@ mod tests {
         let mut out = v.clone();
         out["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"].as_array_mut().unwrap().pop();
         assert!(parse_artist(&out, "UCa").unwrap().library.is_empty());
+    }
+
+    #[test]
+    fn duration_fields_must_fit_without_wrapping() {
+        assert_eq!(parse_duration("0"), Some(0));
+        assert_eq!(parse_duration(" 90 : 05 "), Some(5405));
+        assert_eq!(parse_duration("25:00:01"), Some(90_001));
+        for s in ["4294967295", "71582788:15", "1193046:28:15"] {
+            assert_eq!(parse_duration(s), Some(u32::MAX), "{s}");
+        }
+        for s in ["", " ", ":01", "1:", "1::02", "1:60", "1:60:00", "1:02:03:04", "+2", "1:-1", "1:a", "4294967296", "71582789:00", "71582788:16"] {
+            assert_eq!(parse_duration(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn spoken_lengths_require_complete_pairs_and_a_representable_total() {
+        assert_eq!(spoken_duration("0 sec"), Some(0));
+        assert_eq!(spoken_duration("25 ч 2 мин 3 сек"), Some(90_123));
+        assert_eq!(spoken_duration("1193046 hr 28 min 15 sec"), Some(u32::MAX));
+        for s in ["", "hr", "1", "1 hr 30", "1 hr junk", "1 hr 2 days", "1 hr..", "+1 min", "1193047 hr", "1193046 hr 29 min", "4294967295 sec 1 sec"] {
+            assert_eq!(spoken_duration(s), None, "{s}");
+        }
     }
 
     #[test]
