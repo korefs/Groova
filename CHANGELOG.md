@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.15.0](https://github.com/korefs/Groova/compare/groova-0.14.0...groova-0.15.0) (2026-12-30)
+
+
+### Features
+
+* **lyrics:** match language exceptions by native and English names ([e4d1749](https://github.com/korefs/Groova/commit/e4d174901bede68609b5c97a8ae2677282dfe799))
+* **lyrics:** match language exceptions by native and English names ([#148](https://github.com/korefs/Groova/issues/148)) ([43c8c82](https://github.com/korefs/Groova/commit/43c8c825f7704658b2f2325af5ddb59c2a612437))
+* **mini:** optionally snap the pill after a drag ([b155b7b](https://github.com/korefs/Groova/commit/b155b7b587b1e3aa6edcb460617f06f9c13208fb))
+* **mini:** optionally snap the pill after a drag ([#137](https://github.com/korefs/Groova/issues/137)) ([3dd2348](https://github.com/korefs/Groova/commit/3dd2348f6fc809595767535925ee270d6df3dcba))
+* **settings:** filter song info languages and countries locally ([07295c2](https://github.com/korefs/Groova/commit/07295c2678f18dcf1b6a3718c8231ecad009eebc))
+* **settings:** filter song info languages and countries locally ([#149](https://github.com/korefs/Groova/issues/149)) ([c4dcfe8](https://github.com/korefs/Groova/commit/c4dcfe876eeb6bddf5210bf877469aec01f1c38a))
+
+
+### Bug Fixes
+
+* **i18n:** fill missing scrollbar settings in 21 locales ([46e0019](https://github.com/korefs/Groova/commit/46e0019ea6eadd4bf26ca8b04f1f1175c00c2249))
+* **i18n:** fill missing scrollbar settings in 21 locales ([#151](https://github.com/korefs/Groova/issues/151)) ([f399701](https://github.com/korefs/Groova/commit/f3997019ec11b555d309237920dddceb203e5c29))
+* **i18n:** fill missing translations without replacing existing messages ([#107](https://github.com/korefs/Groova/issues/107)) ([b77f8af](https://github.com/korefs/Groova/commit/b77f8afa1f691c4c516db80d42d7a30c1e4327c9))
+* **i18n:** preserve Russian and Ukrainian counts ending in one ([ab404b3](https://github.com/korefs/Groova/commit/ab404b3451c5d3b518e331afb4446c5e29b1d4bc))
+* **i18n:** preserve Russian and Ukrainian counts ending in one ([#138](https://github.com/korefs/Groova/issues/138)) ([2217065](https://github.com/korefs/Groova/commit/22170652ce9346d28d86406ad1781ae726727003))
+* **linux:** update zbus and zvariant for RustSec 2026-0740 and 0741 ([4e765af](https://github.com/korefs/Groova/commit/4e765af45dfa6707a67256e11a18460a055cf9ef))
+* **linux:** update zbus and zvariant for RustSec 2026-0740 and 0741 ([#155](https://github.com/korefs/Groova/issues/155)) ([04566fc](https://github.com/korefs/Groova/commit/04566fc84746530aca7d6f5141a6952ff4b446b2))
+* **lyrics:** expand repeated LRC timestamps in stable order ([dc610dc](https://github.com/korefs/Groova/commit/dc610dc2a5589abe5826e1aebb9c1f9b80b1c9e3))
+* **lyrics:** expand repeated LRC timestamps in stable order ([#139](https://github.com/korefs/Groova/issues/139)) ([fec0e65](https://github.com/korefs/Groova/commit/fec0e65703d329318a61073cce62e8db2c0abd61))
+* **media:** refresh macOS progress on repeated starts ([038c37e](https://github.com/korefs/Groova/commit/038c37ec2d7193b35d0fe8695cb302cc26888d11))
+* **media:** refresh macOS progress on repeated starts ([#140](https://github.com/korefs/Groova/issues/140)) ([755924a](https://github.com/korefs/Groova/commit/755924a39c8c0dfbf4413be6c97f5d863d0ff518))
+* **mini:** clip lyrics clear of hover and keyboard controls ([4d4c6ee](https://github.com/korefs/Groova/commit/4d4c6eeb02245cc2351ef2a4931a9820fcf925b8))
+* **mini:** clip lyrics clear of hover and keyboard controls ([#145](https://github.com/korefs/Groova/issues/145)) ([efb9b2a](https://github.com/korefs/Groova/commit/efb9b2a24ada0fa94d20a0d990134f8650196a22))
+* **mini:** contain cover art within the card radius ([3a1065d](https://github.com/korefs/Groova/commit/3a1065d99eeb70a19ee2bcbf222230d98394a99a))
+* **mini:** contain cover art within the card radius ([#150](https://github.com/korefs/Groova/issues/150)) ([1508688](https://github.com/korefs/Groova/commit/15086888465081ce5b6bf26de38286a286c1e7f1))
+* **mini:** fade the previous lyric row only when the voice changes rows ([fdf36ef](https://github.com/korefs/Groova/commit/fdf36efc81275b524ec395d31819584e3b8b44bb))
+* **mini:** follow timed backing vocals in the lyrics pill ([207a6da](https://github.com/korefs/Groova/commit/207a6dac1e447b98a83a2718703b8163251c944c))
+* **mini:** follow timed backing vocals in the lyrics pill ([#143](https://github.com/korefs/Groova/issues/143)) ([cad301d](https://github.com/korefs/Groova/commit/cad301dce6e01286c5970bd650967a3c8b573ccf))
+* **mini:** keep adjacent lyric lines outside the resting pill ([1c540bd](https://github.com/korefs/Groova/commit/1c540bdf3d1e6fa69d03eaf77706521b99586e33))
+* **mini:** keep adjacent lyric lines outside the resting pill ([#144](https://github.com/korefs/Groova/issues/144)) ([8cfaf86](https://github.com/korefs/Groova/commit/8cfaf86634b685772f5ab222909144c80fe29939))
+* **mini:** match remote cover corners to the card ([493d0d7](https://github.com/korefs/Groova/commit/493d0d7eb00a766bb4aac1808c8b364dc93b09e0))
+* **pip:** start quick video drags at the background press ([6e2aea6](https://github.com/korefs/Groova/commit/6e2aea649b49aa913e32e932d8c247e4ba7aa90f))
+* **pip:** start quick video drags at the background press ([#141](https://github.com/korefs/Groova/issues/141)) ([dc80ea4](https://github.com/korefs/Groova/commit/dc80ea4e841acad543788c20ffd3ba49045b9e51))
+* **player:** center the song and video switch on measured labels ([e716c78](https://github.com/korefs/Groova/commit/e716c789e4945199a58882d7d006eac5a3da3c3c))
+* **player:** center the song and video switch on measured labels ([#154](https://github.com/korefs/Groova/issues/154)) ([225d3f7](https://github.com/korefs/Groova/commit/225d3f76c5acec6f831b9af96720b8c646993636))
+* **queue:** keep the playing track locked for Jam guests ([401a6e7](https://github.com/korefs/Groova/commit/401a6e73a997e6a9610204047a49f5a64117cfea))
+* **queue:** let the playing row move without scrolling on drop ([1aefe9b](https://github.com/korefs/Groova/commit/1aefe9b55e5f461b60051e70b8aaf22ec05df52f))
+* **queue:** let the playing row move without scrolling on drop ([#146](https://github.com/korefs/Groova/issues/146)) ([f822dcd](https://github.com/korefs/Groova/commit/f822dcd6136b54e2fd360328570015ac178c9d67))
+* **rows:** keep the hand cursor until a drag starts ([787c513](https://github.com/korefs/Groova/commit/787c5134f394a05d63b2243b1bce3c9f96af0b6a))
+* **rows:** keep the hand cursor until a drag starts ([#147](https://github.com/korefs/Groova/issues/147)) ([27f55d3](https://github.com/korefs/Groova/commit/27f55d35d744c06e1a29a0ad51b9a7d7c5cbbc20))
+* **settings:** include localized button labels in search ([48cc631](https://github.com/korefs/Groova/commit/48cc631f4fe92946fe09b1fb0cf05a2c1b4613c5))
+* **settings:** include localized button labels in search ([#153](https://github.com/korefs/Groova/issues/153)) ([4251ada](https://github.com/korefs/Groova/commit/4251adac723d07a13c50ace5dee5e8ad3a57f0cc))
+* **window:** refresh minimum size on initial scale changes ([#156](https://github.com/korefs/Groova/issues/156)) ([b62145e](https://github.com/korefs/Groova/commit/b62145e9c1417ff40f15b2af6f57dd4da8518d2a))
+* **window:** refresh size limits before the first mini player switch ([da2f4e0](https://github.com/korefs/Groova/commit/da2f4e0002bc6f7ceebb5c92e22cd1a829da5d8b))
+
+
+### Performance Improvements
+
+* **settings:** reuse saved window preferences across repaints ([c05c150](https://github.com/korefs/Groova/commit/c05c1501c78cc4fa748da16e6e16f368330bfdf3))
+* **settings:** reuse saved window preferences across repaints ([#142](https://github.com/korefs/Groova/issues/142)) ([e4598d7](https://github.com/korefs/Groova/commit/e4598d7e25dde0895c777ee62f8404cc6cc831cc))
+
 ## [0.14.0](https://github.com/korefs/Groova/compare/groova-0.13.0...groova-0.14.0) (2026-12-26)
 
 
