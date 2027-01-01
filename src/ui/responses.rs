@@ -27,13 +27,27 @@ impl App {
         {
             m.set_cover(&file);
         }
-        while let Ok(r) = self.ch.resp_rx.try_recv() {
-            self.on_resp(r, now);
+        // A Pause already queued with the awaited page must reach the wait first.
+        let controls_first = !self.ch.media_rx.is_empty() && !self.jam.guest()
+            && (self.queue.waiting_for_page() || (self.queue.at_end() && (self.queue.fill.is_some() || self.radio_pending.is_some())));
+        if !controls_first {
+            self.drain_responses(now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
                 AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
+                // Pause can reach us before the audio thread drains its last samples.
+                // Keep the wait for explicit Play even if the page is already here.
+                AudioEvent::Finished { generation } if generation == self.generation && self.queue.wait_paused(generation) => {
+                    self.left_at_end();
+                    if self.resume_at.is_none() {
+                        self.park_if_stopped(generation);
+                    }
+                    if self.sleep == Some(Sleep::SongEnd) {
+                        self.set_sleep(None);
+                    }
+                }
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
                     self.sleep_at_song_end();
@@ -67,6 +81,7 @@ impl App {
                 // Looping a stretch, `keep_looping` goes back at its end: a song whose music
                 // ends before its length asks for the next one before that end (and asks
                 // again after the seek back). Missed, `Finished` goes back.
+                AudioEvent::Ending { generation } if self.queue.wait_paused(generation) => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
                     self.handoff = true;
@@ -90,13 +105,18 @@ impl App {
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.jam.guest() => {
                     super::jam::media_playing(self, matches!(ev, MediaControlEvent::Play));
                 }
+                MediaControlEvent::Play if self.resumed_wait() => {}
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop => {
                     let on = matches!(ev, MediaControlEvent::Play);
                     if self.current().is_some() && on != self.playing() {
                         self.jam.record(if on { crate::jam::ActivityKind::Resume } else { crate::jam::ActivityKind::Pause }, "");
                     }
-                    self.audio.send(if on { AudioCmd::Resume } else { AudioCmd::Pause });
+                    if !on {
+                        self.pause_playback();
+                    } else if !self.resume_queue_wait() {
+                        self.audio.send(AudioCmd::Resume);
+                    }
                 }
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
@@ -136,6 +156,9 @@ impl App {
                     }
                 }
             }
+        }
+        if controls_first {
+            self.drain_responses(now);
         }
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
@@ -191,6 +214,12 @@ impl App {
                 None if !q.is_empty() || self.logged_in => self.backend.request(Req::Suggest { query: q, round: self.suggest_round }),
                 None => {}
             }
+        }
+    }
+
+    fn drain_responses(&mut self, now: f64) {
+        while let Ok(r) = self.ch.resp_rx.try_recv() {
+            self.on_resp(r, now);
         }
     }
 

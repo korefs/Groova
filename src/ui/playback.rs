@@ -1516,14 +1516,65 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        // Play after a seek belongs to the selected position on this song.
+        if self.resumed_wait() {
+            self.queue.started();
+            self.ended = false;
+        }
         self.seek_wheel_seeked(at.as_secs_f32());
-        if self.resume_at.is_some() {
-            // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
+        // A paused wait may already have drained, just like a restored song
+        // has no active stream. Keep the selected start point for Play.
+        if self.queue.seek_paused_wait(self.generation) || self.resume_at.is_some() {
             self.resume_at = Some(at);
             self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
         } else {
             self.audio.send(AudioCmd::Seek(at));
         }
+    }
+
+    // Play can re-arm a wait without starting audio. Another Play is then
+    // redundant, whereas Toggle must pause even if audio still reports idle.
+    pub(super) fn resumed_wait(&self) -> bool {
+        self.queue.wait_resumed(self.generation)
+            && (self.queue.waiting_for_page() || (self.ended && self.radio_pending.is_some()))
+    }
+
+    pub(super) fn pause_queue_wait(&mut self) {
+        if self.queue.waiting_for_page() || self.radio_pending.is_some() {
+            self.queue.pause_wait(self.generation, &mut self.ended);
+        }
+    }
+
+    pub(super) fn pause_playback(&mut self) {
+        self.pause_queue_wait();
+        self.audio.send(AudioCmd::Pause);
+    }
+
+    /// Explicit Play after Pause: advance if more songs arrived, otherwise
+    /// re-arm the existing wait. Never start a new load just to resume.
+    pub(super) fn resume_queue_wait(&mut self) -> bool {
+        if !self.queue.take_paused_wait(self.generation) {
+            return false;
+        }
+        let before = self.generation;
+        if !self.queue.at_end() || self.queue.fill.is_some() {
+            self.auto_advance();
+            if before != self.generation {
+                return true;
+            }
+            if self.queue.waiting_for_page() {
+                self.queue.mark_wait_resumed(self.generation);
+                return true;
+            }
+        }
+        if let Some(ask) = self.radio_pending
+            && (self.autoplay || self.radio_top_up != Some(ask))
+        {
+            self.ended = true;
+            self.queue.mark_wait_resumed(self.generation);
+            return true;
+        }
+        false
     }
 
     pub(super) fn toggle(&mut self) {
@@ -1534,7 +1585,17 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Toggle);
         }
-        self.jam.record(if self.resume_at.is_some() || !self.playing() { ActivityKind::Resume } else { ActivityKind::Pause }, "");
+        if self.resumed_wait() {
+            self.jam.record(ActivityKind::Pause, "");
+            self.pause_playback();
+            return;
+        }
+        if self.resume_queue_wait() {
+            self.jam.record(ActivityKind::Resume, "");
+            return;
+        }
+        let playing = self.resume_at.is_none() && self.playing();
+        self.jam.record(if playing { ActivityKind::Pause } else { ActivityKind::Resume }, "");
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -1542,9 +1603,12 @@ impl App {
             self.play_current_at(at, report);
             return;
         }
-        let playing = self.playing();
         // The media controls catch up in `logic` once the player has switched.
-        self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        if playing {
+            self.pause_playback();
+        } else {
+            self.audio.send(AudioCmd::Resume);
+        }
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).
