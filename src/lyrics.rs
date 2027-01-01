@@ -1763,13 +1763,13 @@ fn without_singer_label(s: &str) -> String {
     }
     let t = s.trim_start();
     if let Some(end) = label_end(t) {
-        return t[end..].trim_start().to_owned();
+        return format!("{}{}", &s[..s.len() - t.len()], t[end..].trim_start());
     }
     // The label can also sit just after the first word stamp.
     if let Some((range, _)) = word_stamps(t).first().filter(|(range, _)| range.start == 0) {
         let rest = t[range.end..].trim_start();
         if let Some(end) = label_end(rest) {
-            return format!("{}{}", &t[..range.end], rest[end..].trim_start());
+            return format!("{}{}", &s[..s.len() - rest.len()], rest[end..].trim_start());
         }
     }
     s.to_owned()
@@ -2924,9 +2924,18 @@ Two");
         }
         let lines = parse_lrc("[offset:+500]\n[0:00:05.00]<0:00:05.00>V12： Hello [bg: v2: echo]", 9000);
         assert_eq!(lines[0].start, 4500);
-        assert_eq!(lines[0].parts[1].text, "echo");
+        assert_eq!(lines[0].parts[1].text, " echo");
         assert!(lines[0].parts[1].bg);
         assert_eq!(lines[0].parts[0].text.trim(), "Hello");
+    }
+
+    #[test]
+    fn lrc_background_label_preserves_the_original_separator() {
+        for (bg, expected) in [(" v2: Beta", "Alpha Beta"), (" V2： Beta", "Alpha Beta"), ("v2:Beta", "AlphaBeta"), ("  v2: Beta", "Alpha  Beta")] {
+            let lines = parse_lrc(&format!("[00:01][00:03]Alpha[bg:{bg}]"), 8000);
+            assert_eq!(lines.len(), 2);
+            assert!(lines.iter().all(|l| l.text == expected && l.parts.is_empty()), "{bg}");
+        }
     }
 
     #[test]
