@@ -27,8 +27,8 @@ pub struct Limiter {
     /// The last `lookahead` frames, interleaved; the oldest is the next out.
     delay: Vec<f32>,
     at: usize,
-    /// The peaks of the frames in `delay`, in falling order from the oldest: the front
-    /// is the loudest still to come out.
+    /// Peaks above the ceiling in `delay`, in falling order from the oldest:
+    /// the front is the loudest still to come out.
     peaks: VecDeque<(u64, f32)>,
     frame: u64,
     lookahead: u64,
@@ -55,7 +55,9 @@ impl Limiter {
             channels,
             delay: vec![0.0; lookahead as usize * channels],
             at: 0,
-            peaks: VecDeque::new(),
+            // A run of descending peaks, plus the next one before the oldest expires.
+            // No allocation on the audio thread when the first loud peak arrives.
+            peaks: VecDeque::with_capacity(lookahead as usize + 1),
             frame: 0,
             lookahead,
             peak: 0.0,
@@ -82,7 +84,10 @@ impl Limiter {
         // Off, it's still the same lookahead behind: dropping the delay would move the
         // music 2 ms the moment it's turned on or off, and that's a click.
         let out = std::mem::replace(&mut self.delay[self.at], s);
-        self.at = (self.at + 1) % self.delay.len();
+        self.at += 1;
+        if self.at == self.delay.len() {
+            self.at = 0;
+        }
         if !self.idle {
             self.peak = self.peak.max(s.abs());
         }
@@ -123,6 +128,11 @@ impl Limiter {
     }
 
     fn push_peak(&mut self, frame: u64, peak: f32) {
+        // Quieter frames can neither displace a louder peak nor change the target
+        // gain. Let old peaks expire as usual, including during release.
+        if peak <= CEILING {
+            return;
+        }
         while self.peaks.back().is_some_and(|&(_, p)| p <= peak) {
             self.peaks.pop_back();
         }
@@ -169,6 +179,21 @@ mod tests {
         for i in 0..4_800 - lag {
             assert_eq!(out[(i + lag) * 2], sine(i, 0.8));
         }
+    }
+
+    #[test]
+    fn only_peaks_over_the_ceiling_hold_the_gain_down() {
+        let mut l = limiter(true);
+        let lag = l.lookahead as usize;
+        run(&mut l, lag, |_| CEILING);
+        assert!(l.peaks.is_empty());
+        run(&mut l, 1, |_| 1.5);
+        run(&mut l, lag - 1, |_| CEILING);
+        assert_eq!(l.peaks.len(), 1);
+        let gain = l.gain;
+        run(&mut l, 1, |_| CEILING);
+        assert!(l.peaks.is_empty());
+        assert!(l.gain > gain && l.gain < 1.0);
     }
 
     #[test]

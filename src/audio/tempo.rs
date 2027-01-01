@@ -324,7 +324,7 @@ impl<S: rodio::Source> Tempo<S> {
         self.out.clear();
         self.out_ms.clear();
         self.out_pos = 0;
-        while self.out_ms.len() < BLOCK && self.next_frame() {}
+        while self.out_ms.len() < BLOCK && self.next_frames() {}
     }
 
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
@@ -471,9 +471,8 @@ impl<S: rodio::Source> Tempo<S> {
         best_of(rough.saturating_sub(COARSE - 1).max(lo), (rough + COARSE - 1).min(hi), 1, 1).0
     }
 
-    /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
-    /// `out`. False once the song's over.
-    fn next_frame(&mut self) -> bool {
+    /// Copy a run of whole frames or resample one frame onto `out`. False at EOF.
+    fn next_frames(&mut self) -> bool {
         let (_, ratio) = self.speed.stages();
         if ratio == 1.0 {
             self.mid_t = self.mid_t.round();
@@ -488,7 +487,13 @@ impl<S: rodio::Source> Tempo<S> {
         }
         let (ch, start, base) = (self.ch(), self.out.len(), self.mid_t as usize);
         if ratio == 1.0 {
-            self.out.extend_from_slice(&self.mid[base * ch..(base + 1) * ch]);
+            // At unity the resampler lands on whole frames. Copy just what's already
+            // ready (never the end padding), keeping each timestamp and the usual
+            // block boundary. A change of pitch can still use the same history.
+            let end = self.mid_end.unwrap_or(self.mid_ms.len()).min(base + BLOCK - self.out_ms.len());
+            self.out.extend_from_slice(&self.mid[base * ch..end * ch]);
+            self.out_ms.extend(self.mid_ms[base..end].iter().map(|&ms| ms.max(0.0) as u64));
+            self.mid_t = end as f64;
         } else {
             self.out.resize(start + ch, 0.0);
             let frame = &mut self.out[start..];
@@ -504,13 +509,13 @@ impl<S: rodio::Source> Tempo<S> {
             if sum != 0.0 {
                 frame.iter_mut().for_each(|s| *s /= sum);
             }
+            // On the song's clock: between the two frames it falls between.
+            let a = self.mid_ms[base];
+            let b = self.mid_ms.get(base + 1).copied().unwrap_or(a);
+            let ms = a + (b - a) * (self.mid_t - base as f64);
+            self.out_ms.push(ms.max(0.0) as u64);
+            self.mid_t += ratio as f64;
         }
-        // On the song's clock: between the two frames it falls between.
-        let a = self.mid_ms[base];
-        let b = self.mid_ms.get(base + 1).copied().unwrap_or(a);
-        let ms = a + (b - a) * (self.mid_t - base as f64);
-        self.out_ms.push(ms.max(0.0) as u64);
-        self.mid_t += ratio as f64;
         // Let go of what's played, keeping the history.
         let done = (self.mid_t as usize).saturating_sub(HISTORY);
         if done >= DRAIN {
@@ -608,6 +613,27 @@ mod tests {
         let want: Vec<f32> = sine(440.0, 1.0).collect();
         assert_eq!(t.collect::<Vec<_>>(), want);
         assert!(pos.load(Ordering::Relaxed) >= 999);
+    }
+
+    #[test]
+    fn unity_keeps_each_frame_and_timestamp_across_drains_and_a_short_last_block() {
+        use rodio::Source;
+        let frames = 2 * DRAIN + CHUNK + 7;
+        for channels in [1, 2, 6] {
+            let data: Vec<_> = (0..frames * channels).map(|i| i as f32 / 131072.0).collect();
+            let src = rodio::buffer::SamplesBuffer::new(NonZero::new(channels as u16).unwrap(), NonZero::new(44_100).unwrap(), data.clone());
+            let (mut t, _, pos) = tempo_with(src, 1.0, true);
+            for (i, &sample) in data.iter().enumerate() {
+                let frame = i / channels;
+                if i.is_multiple_of(BLOCK * channels) {
+                    assert_eq!(t.current_span_len(), Some((frames - frame).min(BLOCK) * channels));
+                }
+                assert_eq!(t.next(), Some(sample));
+                assert_eq!(pos.load(Ordering::Relaxed), (frame * 1000 / 44_100) as u64);
+            }
+            assert_eq!(t.current_span_len(), Some(0));
+            assert_eq!(t.next(), None);
+        }
     }
 
     #[test]
