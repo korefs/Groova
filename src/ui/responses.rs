@@ -37,6 +37,15 @@ impl App {
             match ev {
                 AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
+                // Pause can reach us before the audio thread drains its last samples.
+                // Keep the wait for explicit Play even if the page is already here.
+                AudioEvent::Finished { generation } if generation == self.generation && self.queue.wait_paused(generation) => {
+                    self.left_at_end();
+                    self.park_if_stopped(generation);
+                    if self.sleep == Some(Sleep::SongEnd) {
+                        self.set_sleep(None);
+                    }
+                }
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
                     self.sleep_at_song_end();
@@ -70,6 +79,7 @@ impl App {
                 // Looping a stretch, `keep_looping` goes back at its end: a song whose music
                 // ends before its length asks for the next one before that end (and asks
                 // again after the seek back). Missed, `Finished` goes back.
+                AudioEvent::Ending { generation } if self.queue.wait_paused(generation) => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
                     self.handoff = true;
