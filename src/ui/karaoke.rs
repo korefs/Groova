@@ -726,6 +726,8 @@ fn text_size(fonts: &mut FontsView<'_>, s: &str, font: &FontId) -> Vec2 {
 /// `rtl`: the line reads right to left, so each row is laid out from the right.
 #[allow(clippy::too_many_arguments)]
 fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, line_h: f32, align: Align, rtl: bool, spacing: f32, gap: f32) -> Flow {
+    use unicode_segmentation::UnicodeSegmentation;
+
     // `groupTokensByWord`
     enum Item {
         Space,
@@ -733,15 +735,18 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     }
     let mut items: Vec<Item> = Vec::new();
     // A single piece wider than the line (a line-synced CJK phrase arrives as one, with no
-    // spaces to break at) is split into its characters, sharing its time, so it can wrap.
+    // spaces to break at) wraps between whole graphemes, sharing the time equally.
     let toks = toks.into_iter().flat_map(|t| {
         // Not right-to-left words either: their letters, laid out one by one, would read backwards.
-        if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x <= max_w {
+        if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || text_size(fonts, &t.text, font).x <= max_w {
             return vec![t];
         }
-        let n = t.text.chars().count();
+        let n = t.text.graphemes(true).count();
+        if n < 2 {
+            return vec![t];
+        }
         t.text
-            .chars()
+            .graphemes(true)
             .enumerate()
             .map(|(i, c)| Tok { text: c.to_string(), start: t.start + t.dur * i as f64 / n as f64, dur: t.dur / n as f64, bg: t.bg, space: false })
             .collect()
@@ -769,7 +774,9 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                 let text: String = toks.iter().map(|t| t.text.as_str()).collect();
                 let long = text.chars().count() > LONG_GROUP_CHARS;
                 let rtl_group = crate::bidi::has_rtl(&text);
-                let letters = !joining_script(&text) && !rtl_group;
+                // Moving Telugu vowel signs independently pulls them off their consonants.
+                let telugu = text.contains(|c: char| ('\u{0c00}'..='\u{0c7f}').contains(&c));
+                let letters = !joining_script(&text) && !rtl_group && !telugu;
                 let sizes: Vec<Vec2> = toks.iter().map(|t| text_size(fonts, &t.text, font) + vec2(spacing * t.text.chars().count() as f32, 0.0)).collect();
                 let w: f32 = sizes.iter().map(|s| s.x).sum();
                 let sp = if pending_space { space_w } else { 0.0 };
@@ -4387,6 +4394,39 @@ mod tests {
         assert!((t[0].start - 1.0).abs() < 1e-9 && (t[0].dur - 0.5).abs() < 1e-9);
         assert!(t[1].space);
         assert!((t[2].start - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn karaoke_wraps_whole_graphemes_and_keeps_telugu_together() {
+        use crate::preset::Weight;
+        let ctx = shot_ctx();
+        let check = |fonts: &mut FontsView<'_>, font: &FontId| {
+            for (text, pieces, letters) in [
+                ("తెలుగు", &["తె", "లు", "గు"][..], false),
+                ("سلام", &["سلام"][..], false),
+                ("éa", &["é", "a"][..], true),
+                ("日本", &["日", "本"][..], true),
+            ] {
+                for width in [1.0, 1000.0] {
+                    let tok = Tok { text: text.into(), start: 2.0, dur: 3.0, bg: false, space: false };
+                    let f = flow(fonts, vec![tok], font, width, 36.0, Align::Left, false, 0.0, 0.0);
+                    let words = f.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>();
+                    if width == 1.0 {
+                        assert_eq!(words, pieces);
+                    } else {
+                        assert_eq!(words, [text]);
+                    }
+                    assert!(f.words.iter().all(|w| w.letters == letters));
+                    assert!((f.words.iter().map(|w| w.dur).sum::<f64>() - 3.0).abs() < 1e-6);
+                }
+            }
+        };
+        for weight in [Weight::Regular, Weight::Semibold, Weight::Bold] {
+            let font = crate::theme::lyric_font_for("Inter", weight, 30.0, "తెలుగు");
+            ctx.fonts_mut(|f| check(f, &font));
+        }
+        let mut fallback = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        check(&mut fallback.with_pixels_per_point(1.0), &FontId::proportional(30.0));
     }
 
     #[test]
