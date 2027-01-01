@@ -206,6 +206,12 @@ pub struct Filled {
     pub was_at_end: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitIntent {
+    Paused(u64),
+    Resumed(u64),
+}
+
 pub struct Queue {
     pub entries: Vec<Entry>,
     /// Songs that joined after it started (autoplay's, Play next, Add to queue): while one
@@ -220,6 +226,8 @@ pub struct Queue {
     /// The queue is a playlist played while its songs were still coming in: the rest
     /// join the queue as they arrive.
     pub fill: Option<QueueFill>,
+    /// Explicit intent for this play while waiting, independent of the audio thread.
+    wait_intent: Option<WaitIntent>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
@@ -260,7 +268,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, wait_intent: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -472,6 +480,7 @@ impl Queue {
     /// playlist still coming in, playback waits for its next songs. (Repeating one song
     /// is the caller's: a song's end replays it rather than coming here.)
     pub fn advance(&mut self) -> bool {
+        self.wait_intent = None;
         let Some(i) = self.index else { return false };
         if i + 1 < self.entries.len() {
             self.index = Some(i + 1);
@@ -564,12 +573,39 @@ impl Queue {
 
     /// A song started: it no longer waits for a playlist's next songs.
     pub fn started(&mut self) {
+        self.wait_intent = None;
         if let Some(fill) = &mut self.fill {
             fill.ran_out = false;
         }
     }
 
+    pub(super) fn waiting_for_page(&self) -> bool {
+        self.fill.as_ref().is_some_and(|f| f.ran_out)
+    }
+
+    /// The playlist and radio can both be waiting at the end of the same song.
+    pub(super) fn pause_wait(&mut self, generation: u64, ended: &mut bool) {
+        if self.waiting_for_page() || *ended {
+            self.started();
+            *ended = false;
+            self.wait_intent = Some(WaitIntent::Paused(generation));
+        }
+    }
+
+    pub(super) fn take_paused_wait(&mut self, generation: u64) -> bool {
+        self.wait_intent.take() == Some(WaitIntent::Paused(generation))
+    }
+
+    pub(super) fn mark_wait_resumed(&mut self, generation: u64) {
+        self.wait_intent = Some(WaitIntent::Resumed(generation));
+    }
+
+    pub(super) fn wait_resumed(&self, generation: u64) -> bool {
+        self.wait_intent == Some(WaitIntent::Resumed(generation))
+    }
+
     fn reset_play_history(&mut self) {
+        self.wait_intent = None;
         self.pending_plays.clear();
         self.played.clear();
     }
@@ -763,6 +799,7 @@ impl Queue {
     /// playlist still coming in stops joining: the queue before, for Undo. `None` when
     /// there's nothing to take out.
     pub fn clear(&mut self) -> Option<Saved> {
+        self.wait_intent = None;
         let keep = self.current_entry().cloned();
         if self.entries.len() <= usize::from(keep.is_some()) && self.fill.is_none() {
             return None;
@@ -793,6 +830,8 @@ impl Queue {
             self.fill_from(&id, load, tracks, more, playing_it(&id));
         }
         if !waiting {
+            // Undo restores songs, not a request cancelled by Pause.
+            if let Some(f) = &mut self.fill { f.ran_out = false; }
             return Some(false);
         }
         if self.at_end() && let Some(f) = &mut self.fill {
@@ -1816,6 +1855,97 @@ mod tests {
         assert!(q.fill.is_none());
         assert!(q.advance());
         assert_eq!(q.current().unwrap().id, "d");
+    }
+
+    #[test]
+    fn pause_during_queue_wait() {
+        let mut plays = 0;
+        for more in [false, true] {
+            for repeat in [Repeat::Off, Repeat::All] {
+                let mut q = Queue::new(repeat);
+                q.replace(vec![track("a")], 0, filling("PL", 7));
+                assert!(!q.advance());
+                let mut ended = false;
+                q.pause_wait(7, &mut ended);
+                q.pause_wait(7, &mut ended);
+                assert!(q.fill_from("PL", 6, vec![track("old")], true, true).is_none());
+                let f = q.fill_from("PL", 7, vec![track("b")], more, true).unwrap();
+                assert_eq!(ids(&q), ["a", "b"]);
+                if f.ran_out && q.advance() { plays += 1; }
+                assert!(q.take_paused_wait(7));
+                assert!(!q.take_paused_wait(7));
+                assert!(q.advance());
+                assert_eq!(q.current().unwrap().id, "b");
+            }
+        }
+        assert_eq!(plays, 0);
+    }
+
+    #[test]
+    fn pause_during_radio_wait() {
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        let mut ended = true;
+        q.pause_wait(8, &mut ended);
+        let had = q.entries.len();
+        q.add_radio("a", vec![track("b")]);
+        assert!(!(std::mem::take(&mut ended) && q.entries.len() > had && q.advance()));
+        assert!(q.take_paused_wait(8));
+        assert!(q.advance());
+    }
+
+    #[test]
+    fn play_before_the_page_can_wait_again_or_be_paused_again() {
+        for pause_again in [false, true] {
+            let mut q = Queue::new(Repeat::Off);
+            q.replace(vec![track("a")], 0, filling("PL", 3));
+            assert!(!q.advance());
+            let mut ended = false;
+            q.pause_wait(1, &mut ended);
+            assert!(q.take_paused_wait(1));
+            assert!(!q.advance());
+            q.mark_wait_resumed(1);
+            assert!(q.wait_resumed(1));
+            assert!(!q.wait_resumed(2));
+            if pause_again {
+                q.pause_wait(1, &mut ended);
+            }
+            assert_eq!(q.wait_resumed(1), !pause_again);
+            let f = q.fill_from("PL", 3, vec![track("b")], false, true).unwrap();
+            assert_eq!(f.ran_out, !pause_again);
+            assert_eq!(ids(&q), ["a", "b"]);
+        }
+    }
+
+    #[test]
+    fn undo_cannot_revive_a_wait_cancelled_by_pause() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("a"), track("b")], 1, filling("PL", 3));
+        assert!(!q.advance());
+        let saved = q.remove(0).unwrap();
+        let mut ended = false;
+        q.pause_wait(1, &mut ended);
+        assert_eq!(q.restore(saved, |_| true), Some(false));
+        assert!(!q.waiting_for_page());
+    }
+
+    #[test]
+    fn paused_wait_belongs_only_to_the_same_play_and_queue() {
+        let mut q = Queue::new(Repeat::Off);
+        for case in 0..5 {
+            q.replace(vec![track("a")], 0, filling("PL", 3));
+            assert!(!q.advance());
+            let mut ended = true;
+            q.pause_wait(8, &mut ended);
+            assert!(!ended && !q.waiting_for_page());
+            match case {
+                0 => q.started(),
+                1 => { q.clear(); }
+                2 => { q.replace(vec![track("c")], 0, None); }
+                3 => { assert!(!q.advance()); assert!(q.waiting_for_page()); }
+                _ => assert!(!q.take_paused_wait(9)),
+            }
+            assert!(!q.take_paused_wait(8));
+        }
     }
 
     #[test]

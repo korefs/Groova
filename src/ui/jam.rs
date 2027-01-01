@@ -833,6 +833,14 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             if app.current().is_none() {
                 return;
             }
+            if !on {
+                app.pause_queue_wait();
+            } else if app.resumed_wait() {
+                return;
+            } else if app.resume_queue_wait() {
+                app.jam.record(Activity::Resume, "");
+                return;
+            }
             if app.resume_at.is_some() {
                 if on {
                     app.toggle();
