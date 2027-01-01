@@ -41,7 +41,9 @@ impl App {
                 // Keep the wait for explicit Play even if the page is already here.
                 AudioEvent::Finished { generation } if generation == self.generation && self.queue.wait_paused(generation) => {
                     self.left_at_end();
-                    self.park_if_stopped(generation);
+                    if self.resume_at.is_none() {
+                        self.park_if_stopped(generation);
+                    }
                     if self.sleep == Some(Sleep::SongEnd) {
                         self.set_sleep(None);
                     }

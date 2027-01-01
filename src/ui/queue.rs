@@ -209,6 +209,8 @@ pub struct Filled {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WaitIntent {
     Paused(u64),
+    // Play now belongs to the selected position, not to the next page.
+    PausedAt(u64),
     Resumed(u64),
 }
 
@@ -594,7 +596,15 @@ impl Queue {
 
     /// The audio thread may report the end after Pause, even after the page arrived.
     pub(super) fn wait_paused(&self, generation: u64) -> bool {
-        self.wait_intent == Some(WaitIntent::Paused(generation))
+        matches!(self.wait_intent, Some(WaitIntent::Paused(g) | WaitIntent::PausedAt(g)) if g == generation)
+    }
+
+    pub(super) fn seek_paused_wait(&mut self, generation: u64) -> bool {
+        if !self.wait_paused(generation) {
+            return false;
+        }
+        self.wait_intent = Some(WaitIntent::PausedAt(generation));
+        true
     }
 
     pub(super) fn take_paused_wait(&mut self, generation: u64) -> bool {
@@ -1909,6 +1919,33 @@ mod tests {
                 assert!(!q.wait_paused(7));
                 assert!(q.advance());
                 assert_eq!(q.current().unwrap().id, "b");
+            }
+        }
+    }
+
+    #[test]
+    fn seek_while_paused_keeps_end_guard_but_cancels_advance() {
+        for repeat in [Repeat::Off, Repeat::All] {
+            for page_first in [false, true] {
+                let mut q = Queue::new(repeat);
+                q.replace(vec![track("a")], 0, filling("PL", 7));
+                assert!(!q.advance());
+                let mut ended = false;
+                q.pause_wait(7, &mut ended);
+                assert!(!q.seek_paused_wait(6));
+                for page in [page_first, !page_first] {
+                    if page {
+                        assert!(!q.fill_from("PL", 7, vec![track("b")], false, true).unwrap().ran_out);
+                    } else {
+                        assert!(q.seek_paused_wait(7));
+                        q.pause_wait(7, &mut ended);
+                        assert!(q.seek_paused_wait(7));
+                    }
+                    assert!(q.wait_paused(7));
+                }
+                assert_eq!(q.current().unwrap().id, "a");
+                assert!(!q.take_paused_wait(7));
+                assert!(!q.wait_paused(7));
             }
         }
     }

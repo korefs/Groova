@@ -1520,12 +1520,11 @@ impl App {
         if self.resumed_wait() {
             self.queue.started();
             self.ended = false;
-        } else {
-            self.queue.take_paused_wait(self.generation);
         }
         self.seek_wheel_seeked(at.as_secs_f32());
-        if self.resume_at.is_some() {
-            // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
+        // A paused wait may already have drained, just like a restored song
+        // has no active stream. Keep the selected start point for Play.
+        if self.queue.seek_paused_wait(self.generation) || self.resume_at.is_some() {
             self.resume_at = Some(at);
             self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
         } else {
