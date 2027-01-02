@@ -22,6 +22,47 @@ pub(super) fn url() -> String {
 const HTML: &[u8] = include_bytes!("obs.html");
 const CAT: &[u8] = include_bytes!("../../../assets/icon/groova.svg");
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    Full,
+    Compact,
+    Minimal,
+}
+
+impl Layout {
+    pub fn load(value: Option<&str>) -> Self {
+        match value {
+            Some("compact") => Self::Compact,
+            Some("minimal") => Self::Minimal,
+            _ => Self::Full,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Compact => "compact",
+            Self::Minimal => "minimal",
+        }
+    }
+
+    pub(super) fn picker(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("dj-obs-layout"));
+            ui.selectable_value(self, Self::Full, tr!("dj-obs-full"));
+            ui.selectable_value(self, Self::Compact, tr!("dj-obs-compact"));
+            ui.selectable_value(self, Self::Minimal, tr!("dj-obs-minimal"));
+            let size = match self {
+                Self::Full => "480 × 320",
+                Self::Compact => "384 × 96",
+                Self::Minimal => "352 × 52",
+            };
+            super::dim(ui, size);
+        });
+    }
+}
+
 pub(super) struct Overlay {
     frames: watch::Sender<Arc<Frame>>,
     updated: Instant,
@@ -65,7 +106,9 @@ fn song(row: &Entry) -> Value {
 impl Frame {
     fn new(app: &App, ctx: &egui::Context, online: bool) -> Self {
         let current = app.queue.current_entry();
-        let cover = current.and_then(|row| {
+        let full = app.obs_layout == Layout::Full;
+        let next = if full { upcoming(app) } else { &[] };
+        let cover = current.filter(|_| full).and_then(|row| {
             let track = &row.track;
             let uri = crate::backend::art_url(track)
                 .filter(|url| crate::jam::youtube_image(url))
@@ -81,9 +124,10 @@ impl Frame {
         });
         let duration = app.seek_length();
         let state = json!({
+            "layout":app.obs_layout.key(),
             "current":current.map(song),
             "cover":cover.as_ref().map(|(path, _)| path),
-            "next":upcoming(app).iter().take(2).map(song).collect::<Vec<_>>(),
+            "next":next.iter().take(2).map(song).collect::<Vec<_>>(),
             "playing":app.playing(), "position":app.seek_position(duration) as u32, "duration":duration as u32,
             "online":online,
             "labels":{
@@ -188,6 +232,15 @@ async fn respond(mut socket: TcpStream, frames: watch::Receiver<Arc<Frame>>) -> 
 mod tests {
     use super::*;
     use crate::{jam::QueueEntry, model::Track};
+
+    #[test]
+    fn layout_survives_restart_and_existing_profiles_keep_the_full_overlay() {
+        assert_eq!(Layout::load(None), Layout::Full);
+        assert_eq!(Layout::load(Some("unknown")), Layout::Full);
+        for layout in [Layout::Full, Layout::Compact, Layout::Minimal] {
+            assert_eq!(Layout::load(Some(layout.key())), layout);
+        }
+    }
 
     #[test]
     fn only_twitch_requests_show_a_name() {

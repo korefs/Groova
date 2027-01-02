@@ -1098,6 +1098,7 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     jam_server: jam::ServerSetting,
+    obs_layout: jam::ObsLayout,
     jam_invite: Option<(String, Option<String>)>,
     jam_hidden: bool,
     signing_in: Arc<AtomicBool>,
@@ -1827,6 +1828,7 @@ impl App {
             hook_preview: hook_preview::HookPreview::load(get("preview_tip_seen").as_deref() == Some("1")),
             jam: Default::default(),
             jam_server: Default::default(),
+            obs_layout: jam::ObsLayout::load(get("obs_layout").as_deref()),
             jam_invite: None,
             jam_hidden: get("jam_hidden").is_some_and(|v| v == "1"),
             toast: None,
@@ -3454,6 +3456,7 @@ impl App {
         if let Ok(profile) = serde_json::to_string(&self.jam.profile) { storage.set_string("jam_profile", profile); }
         storage.set_string("jam_server", self.jam_server.saved.clone());
         storage.set_string("dj_channel", self.jam.dj_channel().to_owned());
+        storage.set_string("obs_layout", self.obs_layout.key().to_owned());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),
