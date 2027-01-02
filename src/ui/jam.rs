@@ -26,6 +26,7 @@ mod browser_party;
 mod obs;
 mod twitch;
 pub(super) use collaboration::{ListProposal, cancel_list};
+pub(super) use obs::Layout as ObsLayout;
 
 /// Guests further than this from the host jump to where the host is.
 const MAX_DRIFT: Duration = Duration::from_millis(350);

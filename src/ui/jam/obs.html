@@ -28,7 +28,7 @@
   h1, #artist, .track, b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   h1 { margin: 0; font-size: 25px; letter-spacing: -.6px }
   #artist { font-size: 17px; color: var(--soft); margin-top: 2px }
-  .credit { margin-top: 8px; gap: 5px; font-size: 15px; color: var(--soft) }
+  .credit { white-space: nowrap; margin-top: 8px; gap: 5px; font-size: 15px; color: var(--soft) }
   b { color: var(--pink); font-weight: 650 }
   .time { margin-top: 10px; gap: 10px; color: var(--soft); font: 13px/18px ui-monospace, monospace }
   .rail { flex: 1; background: #ffffff26; border-radius: 5px; overflow: hidden }
@@ -44,6 +44,27 @@
   footer { padding: 11px 20px; gap: 8px; font-weight: 600; background: #ffffff0c; border-top: 1px solid #ffffff13 }
   code { color: #141518; background: var(--lime); font: bold 17px/24px monospace; padding: 0 8px; border-radius: 7px }
   #chat { color: var(--soft); font-weight: 400 }
+  body.preview { min-height: 100vh; display: grid; grid-template-columns: 100%; place-items: center;
+    background: repeating-conic-gradient(#39404a 0 25%, #313741 0 50%) 0 0 / 32px 32px }
+  main.slender { position: relative; width: min(100%, 384px); height: 96px; border-radius: 17px }
+  .slender section { display: grid; height: 100%; padding: 0 18px 4px; align-content: center;
+    grid-template-columns: 21px minmax(0, 1fr) fit-content(40%); gap: 7px 12px; align-items: center }
+  .slender :is(header, .status, aside, article, .time) { display: contents }
+  .slender :is(.brand, #cover, #credit, #duration, h2, ol, footer) { display: none }
+  .slender .bars { grid-area: 1 / 1; color: var(--lime) }
+  .slender h1, .slender #status { grid-area: 1 / 2 / 2 / 4 }
+  .slender h1 { font-size: 24px; padding-right: 60px }
+  .slender #status { font-size: 16px; letter-spacing: 0; text-transform: none }
+  .slender #elapsed { grid-area: 1 / 3; justify-self: end; font-size: 14px }
+  .slender #artist { grid-area: 2 / 1 / 3 / 3; margin: 0 }
+  .slender .credit { grid-area: 2 / 3; justify-content: end; margin: 0; font-size: 16px; min-width: 0 }
+  .slender .rail { position: absolute; bottom: 0; left: 0; width: 100%; border-radius: 0 }
+  main[data-layout="minimal"] { width: min(100%, 352px); height: 52px; border-radius: 26px }
+  [data-layout="minimal"] section { padding: 0 16px; column-gap: 11px }
+  [data-layout="minimal"] :is(.time, #artist) { display: none }
+  [data-layout="minimal"] h1 { grid-column: 2; padding: 0; font-size: 18px; letter-spacing: -.5px }
+  [data-layout="minimal"] .credit { grid-row: 1; font-size: 15px; padding-left: 13px; border-left: 1px solid #ffffff3d }
+  .slender [hidden],
   [hidden] { display: none }
   @media (max-width: 380px) {
     section, footer { padding-inline: 13px }
@@ -75,12 +96,17 @@
   <footer><code>!gr</code><span id="hint"></span><span id="chat"></span></footer>
 </main>
 <script>
+  document.body.classList.toggle('preview', location.hash === '#preview');
   const el = selector => document.querySelector(selector);
   const text = (selector, value) => { el(selector).textContent = value };
   const time = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   let lastQueue;
-  function show({current, cover, playing, duration, position, next, labels, online}) {
+  function show({layout = 'full', current, cover, playing, duration, position, next, labels, online}) {
+    const slender = layout !== 'full';
+    el('main').dataset.layout = layout;
+    el('main').classList.toggle('slender', slender);
     el('main').classList.toggle('playing', playing && !!current);
+    el('#status').hidden = slender && !!current;
     text('#status', !current ? labels.idle : playing ? labels.playing : labels.paused);
     el('aside').hidden = !current;
     if (current) {

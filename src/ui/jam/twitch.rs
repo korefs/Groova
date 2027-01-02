@@ -395,8 +395,14 @@ pub(super) fn panel(app: &mut App, ui: &mut Ui) {
             if app.jam.local_dj {
                 dim(ui, tr!("dj-local"));
             }
+            if s.overlay.is_some() {
+                app.obs_layout.picker(ui);
+            }
             ui.horizontal_wrapped(|ui| {
                 if s.overlay.is_some() {
+                    if pill(ui, tr!("dj-obs-preview"), None, false).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}#preview", super::obs::url())));
+                    }
                     if pill(ui, tr!("dj-obs-copy"), None, true).clicked() {
                         app.share_pending = Some(super::obs::url());
                         app.toast(tr!("status-link-copied"));
