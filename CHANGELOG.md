@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.18.0](https://github.com/korefs/Groova/compare/groova-0.17.0...groova-0.18.0) (2027-01-02)
+
+
+### Features
+
+* **jam:** remember the last Twitch DJ channel ([937f42f](https://github.com/korefs/Groova/commit/937f42fb990c2f22e539579041e99bda0635e7e9))
+
+
+### Bug Fixes
+
+* **artist:** wrap actions that exceed the available width ([52166bb](https://github.com/korefs/Groova/commit/52166bbf00a015a2281b6ec5c83292ba086a2eb2))
+* **artist:** wrap actions that exceed the available width ([#169](https://github.com/korefs/Groova/issues/169)) ([19c2f84](https://github.com/korefs/Groova/commit/19c2f84df281085ad1afe7618b94d6122089b467))
+* **queue:** suspend selection controls while settings cover the queue ([aa920c1](https://github.com/korefs/Groova/commit/aa920c1e4542bf2a0dc201732bcbe75f617bf719))
+* **queue:** suspend selection controls while settings cover the queue ([#167](https://github.com/korefs/Groova/issues/167)) ([104b157](https://github.com/korefs/Groova/commit/104b1570df73881f7df9aef30c3c9bea4cb97ca7))
+* **shader:** discard stale video frames before queuing new cover art ([3cd7188](https://github.com/korefs/Groova/commit/3cd718829412ac5b93f6d782253bfcf98a29ff4f))
+* **shader:** discard stale video frames before queuing new cover art ([#168](https://github.com/korefs/Groova/issues/168)) ([757f7ea](https://github.com/korefs/Groova/commit/757f7ea7a01146e5ff82e06a579fc03ccf782224))
+
 ## [0.17.0](https://github.com/korefs/Groova/compare/groova-0.16.0...groova-0.17.0) (2027-01-02)
 
 
