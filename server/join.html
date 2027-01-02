@@ -78,6 +78,17 @@
         <button id="submit" data-text="search">Search</button>
       </form>
       <div id="results"></div>
+      <section id="requests" hidden>
+        <h2 data-text="mine">My requests</h2>
+        <div id="mine"></div>
+        <div id="pager" hidden>
+          <header>
+            <button id="previous" data-text="previous">Previous</button>
+            <span id="page"></span>
+            <button id="next" data-text="next">Next</button>
+          </header>
+        </div>
+      </section>
       <h2 data-text="queue">Up next</h2>
       <div id="queue"></div>
     </section>
@@ -98,6 +109,7 @@
     const labels = [...document.querySelectorAll('[data-text]')];
     const english = Object.fromEntries(labels.map(el => [el.dataset.text, el.textContent]));
     Object.assign(english, {
+      added: 'Added to the queue at position',
       add: 'Add', remove: 'Remove', playing: 'Now playing', paused: 'Paused', idle: 'Nothing playing',
       empty: 'The queue is empty.', none: 'No songs found.', waiting: 'Connecting…', searching: 'Searching…',
       closed: 'Party mode is unavailable or disconnected. Check with the host and try again.',
@@ -108,6 +120,7 @@
       pt: {
         party: 'Modo festa', hint: 'Se o anfitrião ativar o modo festa, você pode adicionar músicas pelo navegador. O áudio toca no dispositivo do anfitrião.',
         guest: 'Seu nome', join: 'Entrar', leave: 'Sair', query: 'Música ou artista', search: 'Buscar', queue: 'A seguir',
+        mine: 'Meus pedidos', previous: 'Anterior', next: 'Próxima', added: 'Música adicionada à fila na posição',
         add: 'Adicionar', remove: 'Remover', playing: 'Tocando agora', paused: 'Em pausa', idle: 'Nada tocando',
         empty: 'A fila está vazia.', none: 'Nenhuma música encontrada.', waiting: 'Conectando…', searching: 'Buscando…',
         closed: 'Modo festa indisponível ou desconectado. Confira com o anfitrião e tente novamente.',
@@ -118,6 +131,7 @@
       es: {
         party: 'Modo fiesta', hint: 'Si el anfitrión activa el modo fiesta, puedes añadir canciones desde el navegador. El audio se reproduce en el dispositivo del anfitrión.',
         guest: 'Tu nombre', join: 'Entrar', leave: 'Salir', query: 'Canción o artista', search: 'Buscar', queue: 'A continuación',
+        mine: 'Mis pedidos', previous: 'Anterior', next: 'Siguiente', added: 'Canción añadida a la cola en la posición',
         add: 'Añadir', remove: 'Quitar', playing: 'Sonando ahora', paused: 'En pausa', idle: 'Nada en reproducción',
         empty: 'La cola está vacía.', none: 'No se encontraron canciones.', waiting: 'Conectando…', searching: 'Buscando…',
         closed: 'Modo fiesta no disponible o desconectado. Consulta al anfitrión e inténtalo de nuevo.',
@@ -128,6 +142,7 @@
       fr: {
         party: 'Mode fête', hint: 'Si l’hôte active le mode fête, vous pouvez ajouter des titres depuis le navigateur. Le son est diffusé sur l’appareil de l’hôte.',
         guest: 'Votre nom', join: 'Rejoindre', leave: 'Quitter', query: 'Titre ou artiste', search: 'Rechercher', queue: 'À suivre',
+        mine: 'Mes demandes', previous: 'Précédente', next: 'Suivante', added: 'Titre ajouté à la file en position',
         add: 'Ajouter', remove: 'Retirer', playing: 'En lecture', paused: 'En pause', idle: 'Aucune lecture',
         empty: 'La file est vide.', none: 'Aucun titre trouvé.', waiting: 'Connexion…', searching: 'Recherche…',
         closed: 'Mode fête indisponible ou déconnecté. Vérifiez auprès de l’hôte et réessayez.',
@@ -179,6 +194,36 @@
     const notice = byId('notice');
     let socket, timeout, ticker, playback, received, lastQueue, lastTrack;
 
+    let minePage = 0, hasRequests = false;
+
+    function resetMine() {
+      minePage = 0;
+      hasRequests = false;
+      byId('requests').hidden = true;
+      byId('mine').replaceChildren();
+    }
+
+    function loadMine(page) {
+      if (playback?.v2 !== true) return;
+      minePage = page;
+      request('mine', String(page));
+    }
+
+    function showMine({ page, pages, total, items }) {
+      byId('previous').onclick = () => loadMine(page - 1);
+      byId('next').onclick = () => loadMine(page + 1);
+      if (!total) return resetMine();
+      if (page >= pages) return loadMine(pages - 1);
+      hasRequests = true;
+      minePage = page;
+      byId('requests').hidden = false;
+      byId('mine').replaceChildren(...items.map(item => song(item.track, `#${item.position}`, 'remove', item.id)));
+      byId('pager').hidden = pages <= 1;
+      byId('page').textContent = `${page + 1} / ${pages}`;
+      byId('previous').disabled = page === 0;
+      byId('next').disabled = page + 1 >= pages;
+    }
+
     function leave(message = '') {
       const previous = socket;
       socket = null;
@@ -186,6 +231,7 @@
       clearTimeout(timeout);
       clearInterval(ticker);
       playback = lastQueue = lastTrack = null;
+      resetMine();
       byId('party').hidden = true;
       byId('invite').hidden = !valid;
       byId('connect').disabled = byId('submit').disabled = false;
@@ -196,7 +242,7 @@
 
     function request(op, value) {
       if (socket?.readyState !== WebSocket.OPEN) return leave(words.closed);
-      notice.textContent = '';
+      if (op !== 'mine') notice.textContent = '';
       socket.send(JSON.stringify({ t: 'party_request', op, value }));
     }
 
@@ -272,6 +318,9 @@
         byId('current').replaceChildren(...(data.current ? [song(data.current)] : []));
       }
       const queue = JSON.stringify(data.queue);
+      // A full state can also reflect edits beyond the shared queue window.
+      if (data.v2 !== true) resetMine();
+      else if (hasRequests || data.queue.some(item => item.mine === true)) loadMine(minePage);
       if (queue !== lastQueue) {
         lastQueue = queue;
         const rows = data.queue.map(item => song(item.track, item.name, item.mine === true && 'remove', item.id));
@@ -285,7 +334,7 @@
       if (!valid || socket || !name || byId('invite').hidden) return;
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
       try {
-        socket = new WebSocket(`${scheme}//${location.host}/jam/${code}?party=1&name=${encodeURIComponent(name)}`);
+        socket = new WebSocket(`${scheme}//${location.host}/jam/${code}?party=1&pv=2&name=${encodeURIComponent(name)}`);
       } catch {
         return leave(words.closed);
       }
@@ -300,8 +349,21 @@
         if (connection !== socket || event.data === 'pong') return;
         let data;
         try { data = JSON.parse(event.data); } catch { return; }
-        if (data?.type === 'state' && Array.isArray(data.queue)) {
+        if (data?.type === 'closed') {
+          leave(words.closed);
+        } else if (data?.type === 'state' && Array.isArray(data.queue)) {
           state(data);
+        } else if (data?.type === 'tick' && playback) {
+          playback.position = data.position;
+          playback.playing = data.playing;
+          received = Date.now();
+          updateClock();
+        } else if (data?.type === 'added' && playback) {
+          notice.textContent = data.position === 0 ? words.playing : `${words.added} ${data.position}.`;
+          hasRequests = true;
+          loadMine(minePage);
+        } else if (data?.type === 'mine' && playback?.v2 === true && Array.isArray(data.items)) {
+          showMine(data);
         } else if (data?.type === 'results' && playback && Array.isArray(data.tracks)) {
           clearTimeout(timeout);
           byId('submit').disabled = false;
