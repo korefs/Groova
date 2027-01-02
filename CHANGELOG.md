@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.16.0](https://github.com/korefs/Groova/compare/groova-0.15.0...groova-0.16.0) (2027-01-02)
+
+
+### Features
+
+* **jam:** let hosts accept song requests from Twitch chat ([cbd9ac8](https://github.com/korefs/Groova/commit/cbd9ac8d5145728efa14a475d88b34b18f9a7ac9))
+* **jam:** let hosts accept song requests from Twitch chat ([3f14dc6](https://github.com/korefs/Groova/commit/3f14dc6557d844a8418b5760d612bd89adb8d6c3))
+
+
+### Bug Fixes
+
+* **lyrics:** center overlapping voices within the visible mini card band ([#158](https://github.com/korefs/Groova/issues/158)) ([d587237](https://github.com/korefs/Groova/commit/d587237c3048b5a8f94addf94edc37422796d703))
+* **lyrics:** center the latest overlapping voice in short mini cards ([949371a](https://github.com/korefs/Groova/commit/949371a2d146f3d01eb16dc8f126aa38bba6f9c7))
+* **lyrics:** check overlapping voices against the visible card band ([689a67c](https://github.com/korefs/Groova/commit/689a67cbddb318d133304b3724c37806af31ec84))
+* **lyrics:** keep Telugu graphemes together in karaoke ([#161](https://github.com/korefs/Groova/issues/161)) ([27ad55f](https://github.com/korefs/Groova/commit/27ad55f5b297d4679904d16b777e3e8c6237a066))
+* **lyrics:** preserve hour stamps and repeated vocal parts in LRC ([da17285](https://github.com/korefs/Groova/commit/da17285a6086f86c21888392d2aec1d175b8bcb7))
+* **lyrics:** preserve LRC timestamps and vocal parts ([#160](https://github.com/korefs/Groova/issues/160)) ([af26e7f](https://github.com/korefs/Groova/commit/af26e7fca455a71cbb7b34653bf7ac526a412a18))
+* **lyrics:** retain the separator before a background singer label ([1258d01](https://github.com/korefs/Groova/commit/1258d013e2be26f128644b3288716e7a89a5ad66))
+* **lyrics:** wrap karaoke at grapheme boundaries and sweep Telugu words together ([9b98f3c](https://github.com/korefs/Groova/commit/9b98f3c9a0d2b7dbb9d57159a8d3ca371fad93db))
+* **playback:** keep a paused queue waiting across late end events ([0ce7a14](https://github.com/korefs/Groova/commit/0ce7a14a490a8719e8d9e0d7b5e312cf03d91c68))
+* **playback:** preserve pause while the queue loads ([#162](https://github.com/korefs/Groova/issues/162)) ([c025df8](https://github.com/korefs/Groova/commit/c025df8add433dd1148215e77af4424ea5256ff9))
+* **playback:** preserve paused seek position across late end events ([d6cd0aa](https://github.com/korefs/Groova/commit/d6cd0aa8338fb50af4b012c9b7f0860908abed26))
+* **playback:** respect pause while waiting for the queue to grow ([8f2da14](https://github.com/korefs/Groova/commit/8f2da14d16d3ea1a6d2b95adfd2f424f5015a4a4))
+* **ytm:** reject overflowing and incomplete durations ([dafe926](https://github.com/korefs/Groova/commit/dafe92613fe61c1bcd4a428b51d3ce3bfb133392))
+* **ytm:** reject overflowing and incomplete durations ([#157](https://github.com/korefs/Groova/issues/157)) ([91e40c1](https://github.com/korefs/Groova/commit/91e40c1422894caa2da7c9991ed7b110b7af712a))
+
 ## [0.15.0](https://github.com/korefs/Groova/compare/groova-0.14.0...groova-0.15.0) (2026-12-30)
 
 
