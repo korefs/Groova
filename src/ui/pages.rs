@@ -2062,6 +2062,14 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
 
 // ------------------------------------------------------------------ artist
 
+fn artist_subscription(ui: &mut Ui, label: &str, subscribing: bool) -> egui::Response {
+    // The enabled scope starts a child UI, so wrap before it takes the remaining space.
+    if ui.available_size_before_wrap().x < widgets::pill_width(ui, label, None) {
+        ui.end_row();
+    }
+    ui.add_enabled_ui(!subscribing, |ui| pill(ui, label, None, false)).inner
+}
+
 fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.artist.as_ref().is_none_or(|a| a.id != id) {
         placeholder(app, ui, now, 2, CARD);
@@ -2131,7 +2139,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
     }
     ui.add_space(18.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let first = songs().next();
         play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
@@ -2146,7 +2154,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         if a.channel_id.is_some()
-            && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
+            && artist_subscription(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, subscribing).clicked()
         {
             acts.push(Action::Subscribe(!a.subscribed));
         }
@@ -6635,6 +6643,27 @@ mod album_artist_tests {
     use super::by_album_artists;
     use crate::model::Link;
 
+
+    #[test]
+    fn subscription_wraps_before_its_disabled_scope() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "", &[]);
+        for width in [320.0, 640.0] {
+            for pending in [false, true] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 160.0));
+                ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let (_, first) = ui.allocate_space(egui::vec2(260.0, 38.0));
+                        let button = super::artist_subscription(ui, "Inscrever-se", pending);
+                        assert_eq!(button.enabled(), !pending);
+                        assert!(screen.contains_rect(button.rect));
+                        assert_eq!(button.rect.top() >= first.bottom(), width == 320.0);
+                    });
+                }).textures_delta.clear();
+            }
+        }
+    }
     fn names(n: &[&str]) -> Vec<Link> {
         n.iter().map(|n| Link { name: (*n).to_owned(), id: None }).collect()
     }
