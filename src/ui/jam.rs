@@ -22,6 +22,7 @@ mod cat;
 mod collaboration;
 mod identity;
 mod room;
+mod browser_party;
 mod twitch;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
@@ -76,6 +77,8 @@ impl ServerSetting {
 
 #[derive(Default)]
 pub struct Session {
+    browser_party: bool,
+    browsers: Option<browser_party::Party>,
     conn: Option<Jam>,
     dj: twitch::Dj,
     local_dj: bool,
@@ -220,6 +223,7 @@ impl Session {
     }
 
     fn set_control(&mut self, on: bool, queue: bool) {
+        if !queue && self.browsers.is_some() { browser_party::set_enabled(self, false); }
         self.control = on;
         self.queue = queue;
         self.edit &= on && queue;
@@ -494,7 +498,9 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, restore } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, browser_party, restore } => {
+            s.browser_party = browser_party;
+            s.browsers = None;
             s.profiles = profiles;
             s.moods.clear();
             s.transfer = transfer;
@@ -546,7 +552,10 @@ fn on_event(app: &mut App, e: Event) {
             let promoted = s.you != s.host && host == s.you;
             let changed = s.host != host;
             s.feed.members(&s.members, &members, changed.then_some(&host));
-            if changed { s.feed.take_pending(); }
+            if changed {
+                s.browsers = None;
+                s.feed.take_pending();
+            }
             s.host = host;
             s.members = members;
             if s.waiting_host() {
@@ -621,7 +630,9 @@ fn on_event(app: &mut App, e: Event) {
             }
         }
         Event::Direct(count) => s.direct = count,
+        Event::PartyRequest { from, name, op, value } => browser_party::request(app, from, name, &op, value),
         Event::Reconnecting => {
+            s.browsers = None;
             app.hook_preview.cancel_private();
             s.direct = 0;
             s.reconnecting = true;
@@ -710,11 +721,12 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
 }
 
 fn host_send(app: &mut App) {
-    if app.jam.party {
+    if app.jam.party || app.jam.browsers.is_some() {
         let range = window(app.queue.index.unwrap_or(0), app.queue.entries.len());
         identify_rows(&mut app.queue.entries[range]);
     }
     let (range, tick, sig, queue_sig) = host_tick(app);
+    browser_party::publish(app, &tick, sig);
     let now = Instant::now();
     if app.jam.conn.is_none() {
         return;

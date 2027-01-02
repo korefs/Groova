@@ -294,7 +294,7 @@ impl Cmd {
 pub enum Event {
     SoloExpired,
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, restore: Option<Box<RoomState>> },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, browser_party: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
     Reaction { from: String, mood: Mood },
     /// What guests may do: control playback, add songs, edit the queue.
@@ -303,6 +303,7 @@ pub enum Event {
     State(RoomState, Instant),
     Tick(Tick, Instant),
     /// For the host: a guest's request.
+    PartyRequest { from: String, name: String, op: String, value: String },
     Req { from: String, name: String, cmd: Cmd },
     /// A request the server turned down (`denied`, `rate`), the room keeps going.
     Notice(String),
@@ -356,6 +357,14 @@ impl Jam {
 
     fn send(&self, v: serde_json::Value) {
         let _ = self.out.send(Out::Text(v.to_string()));
+    }
+
+    pub fn party_enabled(&self, enabled: bool) {
+        self.send(serde_json::json!({"t":"party", "enabled":enabled}));
+    }
+
+    pub fn party_reply(&self, to: &str, data: serde_json::Value) {
+        self.send(serde_json::json!({"t":"party_reply", "to":to, "data":data}));
     }
 
     pub fn send_state(&self, mut state: RoomState) {
@@ -468,6 +477,8 @@ enum In {
         members: Vec<Member>,
         #[serde(default)]
         profiles: bool,
+        #[serde(default)]
+        browser_party: bool,
         generation: Option<u32>,
         #[serde(default, rename = "p2pFirst")]
         p2p_first: bool,
@@ -488,6 +499,8 @@ enum In {
     },
     State(Stamped<RoomState>),
     Tick(Stamped<Tick>),
+    #[serde(rename = "party_request")]
+    PartyRequest { from: String, name: String, op: String, #[serde(default)] value: String },
     Req { from: String, name: String, cmd: Cmd, #[serde(rename = "requestId")] request_id: Option<u64> },
     Signal { from: String, kind: String, sdp: String, generation: Option<u32>, connection: u32 },
     Pong { c: i64, s: i64 },
@@ -500,13 +513,13 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles } => {
+            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party } => {
                 let state = match state {
                     Some(s) => Some(Stamped { v: s.v.checked()?, ..s }),
                     None => None,
                 };
                 let tick = tick.filter(|s| s.v.valid());
-                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles }
+                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party }
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ..s }),
             In::Tick(ref s) if !s.v.valid() => return None,
@@ -777,7 +790,7 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles } => {
+                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party } => {
                             // A first guess until the pings answer.
                             self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
@@ -795,7 +808,7 @@ impl Conn {
                             // A guest may be promoted before the first host snapshot.
                             // Never publish that guest's previous, private queue.
                             let empty = you != host && state.is_none();
-                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, profiles, restore });
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, profiles, browser_party, restore });
                             if empty {
                                 self.emit(Event::State(RoomState::default(), Instant::now()));
                             }
@@ -833,6 +846,7 @@ impl Conn {
                                 self.emit(Event::Req { from, name, cmd });
                             }
                         }
+                        In::PartyRequest { from, name, op, value } => self.emit(Event::PartyRequest { from, name, op, value }),
                         In::Pong { c, s } => {
                             let rtt = (crate::unix_ms() as i64).saturating_sub(c);
                             if rtt >= 0 && rtt < best_rtt {
@@ -1041,7 +1055,9 @@ mod tests {
         let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"seek","pos":3000}}"#).unwrap();
         assert!(matches!(m, In::Req { cmd: Cmd::Seek { pos: 3000 }, .. }));
         let m: In = serde_json::from_str(r#"{"t":"welcome","you":"a","host":"a","control":false,"members":[{"id":"a","name":"Sam"}],"state":null,"tick":null,"now":1}"#).unwrap();
-        assert!(matches!(m, In::Welcome { party: false, edit: false, .. }));
+        assert!(matches!(m, In::Welcome { party: false, browser_party: false, edit: false, .. }));
+        let m: In = serde_json::from_str(r#"{"t":"party_request","from":"browser-1","name":"Sam","op":"search","value":"song"}"#).unwrap();
+        assert!(matches!(m.checked(), Some(In::PartyRequest { op, value, .. }) if op == "search" && value == "song"));
         let m: In = serde_json::from_str(r#"{"t":"control","on":true,"queue":true,"edit":true}"#).unwrap();
         assert!(matches!(m, In::Control { on: true, queue: true, edit: true }));
     }

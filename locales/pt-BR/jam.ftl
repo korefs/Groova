@@ -1,5 +1,9 @@
 ### App interface.
 
+jam-invite-qr = Código QR
+jam-browser-party = Modo Festa
+jam-browser-party-desc = Quem tiver o convite pode ver a música atual e a fila pelo navegador, pedir músicas e remover os próprios pedidos. O áudio toca apenas no Groova.
+jam-browser-error = Pedido indisponível. Confira a fila ou tente novamente mais tarde.
 jam-start = Iniciar uma sessão
 jam-quick-start = Iniciar Jam
 jam-link-copied = Link copiado para a área de transferência

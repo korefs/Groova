@@ -97,6 +97,7 @@ plist = "1.10.4"
 realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
+qrcode = { version = "0.14.1", default-features = false }
 
 [target.'cfg(not(windows))'.dependencies]
 # Windows only extracts the ZIP. Keep the other format for the cross-platform archive test.

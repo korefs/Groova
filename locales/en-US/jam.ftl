@@ -1,5 +1,6 @@
 ### App interface.
 
+jam-invite-qr = QR code
 jam-start = Start a jam
 jam-quick-start = Start Jam
 jam-link-copied = Link copied to clipboard
@@ -30,6 +31,9 @@ jam-you-joined = You're in the jam
 jam-copy-code = Copy code
 jam-code-copied = Code copied
 jam-code-length = Codes are 6 letters and numbers
+jam-browser-party = Party mode
+jam-browser-party-desc = Anyone with the invitation can see playback and the upcoming queue in a browser, request songs, and remove their own requests. Audio stays in Groova.
+jam-browser-error = Request unavailable. Check the queue or try again later.
 jam-allow-add = Guests can add songs
 jam-allow-add-desc = Songs they play go into the queue, right after the current one.
 jam-guest-waiting = Songs per guest

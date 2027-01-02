@@ -50,7 +50,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let mut res = Response::from_html(page)?;
         res.headers_mut().set("Referrer-Policy", "no-referrer")?;
         res.headers_mut().set("X-Robots-Tag", "noindex")?;
-        res.headers_mut().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")?;
+        // Some browsers don't match WebSockets against 'self'. Include the exact relay origin.
+        let socket = url.origin().ascii_serialization().replacen("http", "ws", 1);
+        res.headers_mut().set("Content-Security-Policy", &format!("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' https://i.ytimg.com; connect-src 'self' {socket}; frame-ancestors 'none'; base-uri 'none'"))?;
         return Ok(res);
     }
     if url.path() == "/stats" {
@@ -282,6 +284,11 @@ struct Member {
     first: bool,
     #[serde(default)]
     resume_token: Option<String>,
+    // Socket-only fields: never checkpoint browser guests or host consent.
+    #[serde(default)]
+    party_guest: bool,
+    #[serde(default)]
+    party_enabled: bool,
     // token bucket for rate limiting
     tokens: f64,
     last: f64,
@@ -296,7 +303,41 @@ struct Member {
     tick_saved: bool,
 }
 
+fn party_reject(state: &State, pair: WebSocketPair, message: &str, code: u16) -> Result<Response> {
+    state.accept_web_socket(&pair.server);
+    send(&pair.server, &json!({"type":"error", "message":message}));
+    pair.server.close(Some(code), Some(message))?;
+    Response::from_websocket(pair.client)
+}
+
 impl Member {
+    fn party_request(&self, op: &str, value: &str) -> Value {
+        json!({"t":"party_request", "from":self.id, "name":self.name, "op":op, "value":value})
+    }
+
+    fn guest_frame(&self, text: &str) -> Option<Value> {
+        if text.len() > 2048 {
+            return None;
+        }
+        let frame: Value = serde_json::from_str(text).ok()?;
+        if frame["t"] != "party_request" {
+            return None;
+        }
+        let op = frame["op"].as_str()?;
+        let value = frame["value"].as_str()?.trim();
+        if value.chars().any(char::is_control) {
+            return None;
+        }
+        match op {
+            "search" if (1..=200).contains(&value.chars().count()) => (),
+            "add" if is_video_id(value) => (),
+            "remove" if (1..=128).contains(&value.len()) => (),
+            "hello" | "bye" if value.is_empty() => (),
+            _ => return None,
+        }
+        Some(self.party_request(op, value))
+    }
+
     fn resume_seat(&self) -> Option<ResumeSeat> {
         let token = self.resume_token.as_deref()?;
         Some(ResumeSeat { id: self.id.clone(), joined: self.joined, token_hash: resume_hash(token) })
@@ -337,6 +378,9 @@ impl DurableObject for Room {
         let param = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
         let create = param("create");
         let pair = WebSocketPair::new()?;
+        if param("party").as_deref() == Some("1") {
+            return self.join_party(pair, clean_name(&param("name").unwrap_or_default())).await;
+        }
         if !matches!(create.as_deref(), Some("0" | "1")) || param("v").is_some_and(|v| v != "1") {
             return self.reject(pair, "bad", "expected create=0|1 and v=1");
         }
@@ -348,7 +392,7 @@ impl DurableObject for Room {
         let credential = req.headers().get("X-Jam-Resume")?;
         let mut old = storage.get::<Meta>("meta").await?;
         let lost_sockets = members.is_empty() && old.as_ref().is_some_and(|m| m.empty_since.is_none());
-        let expired = old.as_mut().is_some_and(|m| m.observe(members.len(), now));
+        let expired = old.as_mut().is_some_and(|m| m.observe(self.occupancy(members.len()), now));
         let mut meta = match old {
             old if create.as_deref() == Some("1") => {
                 if !members.is_empty() {
@@ -390,6 +434,9 @@ impl DurableObject for Room {
                 identity = Some(seat);
             } else if let Some(i) = members.iter().position(|(_, m)| m.resume_token.as_ref() == Some(&token)) {
                 let (old, mut m) = members.remove(i);
+                if m.party_enabled {
+                    self.close_party();
+                }
                 m.gone = true;
                 old.serialize_attachment(&m)?;
                 let _ = old.close(Some(4000), Some("replaced"));
@@ -419,6 +466,8 @@ impl DurableObject for Room {
             connection: meta.seq,
             resume_token: if resume { Some(new_token()?) } else { None },
             p2p: param("p2p").as_deref() == Some("1"),
+            party_guest: false,
+            party_enabled: false,
             tokens: BURST,
             last: now,
             gone: false,
@@ -443,7 +492,7 @@ impl DurableObject for Room {
         let tick = members.iter().max_by_key(latest).and_then(|(_, m)| m.tick.clone());
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
-            "party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
+            "party": true, "browser_party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
             "resumeToken": me.resume_token, "p2pFirst": true, "profiles": true,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
@@ -474,6 +523,32 @@ impl DurableObject for Room {
             me.tokens -= 1.0;
         }
         ws.serialize_attachment(&me)?;
+        if me.party_guest {
+            if limited {
+                send(&ws, &json!({"type":"error", "message":"Slow down."}));
+                return Ok(());
+            }
+            let request = match msg {
+                WebSocketIncomingMessage::String(text) => me.guest_frame(&text),
+                _ => None,
+            };
+            let Some(request) = request else {
+                send(&ws, &json!({"type":"error", "message":"Invalid party request."}));
+                return Ok(());
+            };
+            if request["op"] == "bye" {
+                self.leave(&ws, false).await?;
+                return ws.close(Some(1000), Some("bye"));
+            }
+            let meta = self.state.storage().get::<Meta>("meta").await?;
+            if let Some(host) = meta.filter(|m| m.incarnation == me.incarnation && !m.solo_expired(now))
+                .and_then(|m| self.party_host(&m)) {
+                send(&host, &request);
+            } else {
+                ws.close(Some(1000), Some("party ended"))?;
+            }
+            return Ok(());
+        }
         if limited {
             return error(&ws, "rate", "slow down");
         }
@@ -498,7 +573,7 @@ impl DurableObject for Room {
             return self.end(true).await;
         }
         let is_host = meta.host == me.id;
-        if matches!(t.as_str(), "state" | "tick" | "control" | "reject" | "transfer" | "end") && !is_host {
+        if matches!(t.as_str(), "state" | "tick" | "control" | "reject" | "transfer" | "end" | "party" | "party_reply") && !is_host {
             return error(&ws, "denied", "only the host can do that");
         }
 
@@ -509,6 +584,32 @@ impl DurableObject for Room {
         }
         match t.as_str() {
             "ping" => send(&ws, &json!({ "t": "pong", "c": m.get("c"), "s": now as u64 })),
+            "party" => {
+                let Some(enabled) = m.get("enabled").and_then(Value::as_bool) else {
+                    return error(&ws, "bad", "party needs enabled: bool");
+                };
+                me.party_enabled = enabled;
+                ws.serialize_attachment(&me)?;
+                if !enabled {
+                    self.close_party();
+                    if meta.solo_since.is_none() && self.members(None).len() == 1 {
+                        self.update_party_timer(&mut meta, 1).await?;
+                    }
+                }
+            }
+            "party_reply" => {
+                let Some(to) = m.get("to").and_then(Value::as_str) else {
+                    return error(&ws, "bad", "missing recipient");
+                };
+                let Some(data) = m.get("data").filter(|d| matches!(d["type"].as_str(), Some("state" | "results" | "error"))) else {
+                    return error(&ws, "bad", "invalid party reply");
+                };
+                if me.party_enabled {
+                    if let Some((guest, _)) = self.sockets(None, true).find(|(_, x)| x.id == to && x.incarnation == me.incarnation) {
+                        send(&guest, data);
+                    }
+                }
+            }
             "profile" => {
                 me.name = clean_name(m.get("name").and_then(Value::as_str).unwrap_or(&me.name));
                 me.profile = Some(clean_profile(&m));
@@ -583,6 +684,9 @@ impl DurableObject for Room {
                     me.tick = None;
                     ws.serialize_attachment(&me)?;
                 }
+                me.party_enabled = false;
+                ws.serialize_attachment(&me)?;
+                self.close_party();
                 meta.set_host(&next.id);
                 storage.put("meta", &meta).await?;
                 self.broadcast(&json!({"t":"members", "host":meta.host, "generation":meta.generation, "edit":false, "members":member_list(&members)}), None);
@@ -659,7 +763,7 @@ impl DurableObject for Room {
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Response::ok("ok") };
         let now = now();
         let lost_sockets = members.is_empty() && meta.empty_since.is_none();
-        if meta.observe(members.len(), now) {
+        if meta.observe(self.occupancy(members.len()), now) {
             if meta.solo_expired(now) {
                 self.end(true).await?;
                 return Response::ok("ok");
@@ -696,6 +800,58 @@ impl DurableObject for Room {
 }
 
 impl Room {
+    fn party_host(&self, meta: &Meta) -> Option<WebSocket> {
+        self.sockets(None, false).find_map(|(ws, m)| {
+            (m.party_enabled && m.id == meta.host && m.incarnation == meta.incarnation).then_some(ws)
+        })
+    }
+
+    async fn join_party(&self, pair: WebSocketPair, name: String) -> Result<Response> {
+        let meta = self.state.storage().get::<Meta>("meta").await?;
+        let Some((mut meta, host)) = meta.filter(|m| !m.solo_expired(now()))
+            .and_then(|m| self.party_host(&m).map(|host| (m, host))) else {
+            return party_reject(&self.state, pair, "Party mode is off.", 4004);
+        };
+        if self.sockets(None, true).count() >= MAX_MEMBERS {
+            return party_reject(&self.state, pair, "The party is full.", 4029);
+        }
+        if meta.solo_since.is_some() {
+            self.update_party_timer(&mut meta, 2).await?;
+        }
+        let guest = Member {
+            incarnation: meta.incarnation, id: format!("party-{}", new_token()?), name,
+            party_guest: true, party_enabled: false, profile: None, joined: 0, connection: 0,
+            p2p: false, first: false, resume_token: None, tokens: BURST, last: now(),
+            gone: false, tick: None, tick_saved: false,
+        };
+        self.state.accept_web_socket(&pair.server);
+        pair.server.serialize_attachment(&guest)?;
+        send(&host, &guest.party_request("hello", ""));
+        Response::from_websocket(pair.client)
+    }
+
+    // Only occupancy affects the solo deadline. Elections, stats and recovery use members alone.
+    fn occupancy(&self, members: usize) -> usize {
+        if members == 1 && self.sockets(None, true).next().is_some() { 2 } else { members }
+    }
+
+    async fn update_party_timer(&self, meta: &mut Meta, count: usize) -> Result<()> {
+        let now = now();
+        meta.observe(count, now);
+        let storage = self.state.storage();
+        storage.put("meta", &*meta).await?;
+        storage.set_alarm(meta.alarm_delay(now)).await?;
+        Ok(())
+    }
+
+    fn close_party(&self) {
+        for (ws, mut guest) in self.sockets(None, true) {
+            guest.gone = true;
+            let _ = ws.serialize_attachment(&guest);
+            let _ = ws.close(Some(1000), Some("party ended"));
+        }
+    }
+
     /// A rejected handshake can be the first event after a restart. Pin the
     /// empty-room and host deadlines even though no member joined.
     async fn save_empty(&self, meta: &Meta, now: f64) -> Result<()> {
@@ -707,6 +863,7 @@ impl Room {
     }
 
     async fn end(&self, solo: bool) -> Result<()> {
+        self.close_party();
         let storage = self.state.storage();
         storage.delete_alarm().await?;
         storage.delete_all().await?;
@@ -739,18 +896,20 @@ impl Room {
 
     /// Live members in join order, optionally leaving one socket out.
     fn members(&self, skip: Option<&WebSocket>) -> Vec<(WebSocket, Member)> {
-        let mut out: Vec<_> = self
-            .state
-            .get_websockets()
-            .into_iter()
-            .filter(|w| Some(w) != skip)
-            .filter_map(|w| {
-                let m = w.deserialize_attachment::<Member>().ok().flatten()?;
-                (!m.gone).then_some((w, m))
-            })
-            .collect();
+        let mut out: Vec<_> = self.sockets(skip, false).collect();
         out.sort_by_key(|(_, m)| m.joined);
         out
+    }
+
+    fn sockets<'a>(&self, skip: Option<&'a WebSocket>, party: bool) -> impl Iterator<Item = (WebSocket, Member)> + 'a {
+        self.state
+            .get_websockets()
+            .into_iter()
+            .filter(move |w| Some(w) != skip)
+            .filter_map(move |w| {
+                let m = w.deserialize_attachment::<Member>().ok().flatten()?;
+                (!m.gone && m.party_guest == party).then_some((w, m))
+            })
     }
 
     /// Tells Stats how many people this room has now, and logs the event for
@@ -790,6 +949,18 @@ impl Room {
         if me.incarnation != meta.incarnation {
             return Ok(());
         }
+        if me.party_guest {
+            if let Some(host) = self.party_host(&meta) {
+                send(&host, &me.party_request("bye", ""));
+                if self.occupancy(self.members(None).len()) == 1 {
+                    self.update_party_timer(&mut meta, 1).await?;
+                }
+            }
+            return Ok(());
+        }
+        if meta.host == me.id {
+            self.close_party();
+        }
         me.save_tick(&storage).await?;
         let rest = self.members(Some(ws));
         // Finish the handoff before awaiting an external stats request: another
@@ -808,7 +979,7 @@ impl Room {
         if rest.is_empty() {
             meta.empty_since = Some(now);
         }
-        if meta.observe(rest.len(), now) {
+        if meta.observe(self.occupancy(rest.len()), now) {
             return self.end(true).await;
         }
         meta.last_report = Some(now);
@@ -1402,6 +1573,23 @@ mod tests {
         assert_eq!(meta.alarm_delay(checkpoint), GRACE_MS);
         assert!(!meta.observe(0, expired - 1.0));
         assert!(meta.observe(0, expired));
+    }
+
+    #[test]
+    fn party_frames_replace_identity_and_exclude_room_commands() {
+        let guest = listener("party-123", 0);
+        assert!(!guest.party_enabled);
+        let frame = |op: &str, value: &str| guest.guest_frame(&json!({
+            "t":"party_request", "op":op, "value":value, "from":"host", "name":"fake", "cmd":"skip"
+        }).to_string());
+        assert_eq!(frame("search", " song "), Some(json!({"t":"party_request", "op":"search",
+            "value":"song", "from":"party-123", "name":"Private name"})));
+        assert!(frame("add", "aaaaaaaaaaa").is_some());
+        assert!(frame("remove", "row-2").is_some());
+        assert!(frame("add", "bad").is_none());
+        assert!(frame("search", &"x".repeat(201)).is_none());
+        assert!(frame("transfer", "host").is_none());
+        assert!(guest.guest_frame(r#"{"t":"state","op":"search","value":"song"}"#).is_none());
     }
 
     fn listener(id: &str, joined: u32) -> Member {

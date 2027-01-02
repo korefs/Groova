@@ -16,6 +16,14 @@ The invitation page uses the browser’s language preferences. It includes Engli
 
 Invitations use the host's relay for that room without changing the saved server preference. With older apps or a manually entered code, both listeners must select the same relay in **Settings → Advanced → Network**. The two relays do not share rooms.
 
+## Party mode
+
+Start a Jam in Groova Desktop, enable Party mode as the host, then share the usual `/join#ABC234` invitation. Guests choose browser participation instead of opening the app. Anyone with the invitation can request songs while the mode is enabled. Disable it to disconnect browser guests. The phone does not play audio.
+
+Browser guests use a separate WebSocket on the same relay. They can see the current track and upcoming queue, search through the host, request a result and remove their own pending requests. Ownership is tied to the connection, not the nickname. Reloading the page starts a new session. Browser guests cannot take over hosting or control playback. Search terms and displayed queue metadata travel through the relay; artwork loads from YouTube's thumbnail service.
+
+Use a matching relay and desktop build. No new Cloudflare bindings or subscription are required. WebSocket traffic still counts toward the account's quotas. For local checks, run `node smoke/party.mjs` with Node 22.4+ against the local Worker on port 8787.
+
 ## Self-hosted relay (Coolify)
 
 Run the same Worker in a single `workerd` process behind an HTTPS reverse proxy. The paths below match [the Compose service](compose.yaml). For a new host, substitute your own domain and keep the volume paths consistent with Compose.

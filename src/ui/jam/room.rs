@@ -90,6 +90,32 @@ fn invite(app: &mut App, ui: &mut Ui) {
             app.share_pending = Some(crate::jam::share_link(app.jam.server().unwrap_or_else(|| app.jam_server.effective()), &code));
             app.toast(crate::tr!("status-link-copied"));
         }
+        let qr = pill(ui, crate::tr!("jam-invite-qr"), None, false);
+        egui::Popup::menu(&qr).show(|ui| {
+            let link = crate::jam::share_link(app.jam.server().unwrap_or_else(|| app.jam_server.effective()), &code);
+            let image = ui.ctx().data_mut(|data| {
+                data.get_temp_mut_or_insert_with(ui.scope_id().with(&link), || {
+                    qrcode::QrCode::new(link.as_bytes()).ok().map(std::sync::Arc::new)
+                }).clone()
+            });
+            if let Some(image) = image {
+                // Leave four white modules on each edge for phone cameras.
+                let size = image.width();
+                let unit = (220.0 / (size + 8) as f32).floor().max(1.0);
+                let (area, _) = ui.allocate_exact_size(egui::Vec2::splat((size + 8) as f32 * unit), egui::Sense::hover());
+                ui.painter().rect_filled(area, 0, egui::Color32::WHITE);
+                for y in 0..size {
+                    for x in 0..size {
+                        if image[(x, y)] == qrcode::Color::Dark {
+                            let pos = area.min + egui::vec2((x + 4) as f32, (y + 4) as f32) * unit;
+                            ui.painter().rect_filled(egui::Rect::from_min_size(pos, egui::Vec2::splat(unit)), 0, egui::Color32::BLACK);
+                        }
+                    }
+                }
+            } else {
+                ui.label(link);
+            }
+        });
         if app.jam.members.len() > 1 && !app.jam.reconnecting && !app.jam.waiting_host() {
             if app.jam.direct == 0 {
                 dim(ui, crate::tr!("jam-relay"));
@@ -220,6 +246,15 @@ fn permissions(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         if app.jam.queue {
+            if app.jam.browser_party && app.jam.connected() {
+                let mut enabled = app.jam.browsers.is_some();
+                setting_row(ui, crate::tr!("jam-browser-party"), Some(crate::tr!("jam-browser-party-desc")), |ui| {
+                    if toggle(ui, &mut enabled, crate::tr!("jam-browser-party")).changed() {
+                        super::browser_party::set_enabled(&mut app.jam, enabled);
+                    }
+                });
+                divider(ui);
+            }
             guest_waiting_row(app, ui);
             divider(ui);
         }
