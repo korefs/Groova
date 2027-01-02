@@ -2740,6 +2740,16 @@ const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
 
+fn settings_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"))
+}
+
+/// The queue is drawn first. The flag covers the opening frame and the area stays
+/// visible until the sheet has finished fading out.
+pub(super) fn settings_cover_queue(ctx: &egui::Context, open: bool) -> bool {
+    open || ctx.memory(|m| m.areas().is_visible(&settings_layer()))
+}
+
 /// Settings, as a sheet over the app: its categories down the side and the one picked
 /// beside them. `region`: the window above the player bar, which stays usable under it.
 pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
@@ -2763,12 +2773,12 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
     // Over the queue, when it floats over the page too.
-    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
+    let layer = settings_layer();
     ctx.move_to_top(layer);
     // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
     // whole window so the bar does not remain visually bright under Settings.
     ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
-    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
+    egui::Area::new(layer.id).order(layer.order).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());
