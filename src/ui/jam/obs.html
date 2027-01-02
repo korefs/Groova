@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+<meta charset="utf-8">
+<title>Groova · OBS</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; overflow: hidden; background: transparent; font: 16px/1.2 "Segoe UI", system-ui, sans-serif }
+  main { --lime: #bdfb61; --pink: #ff9cc9; --soft: #c3c0cd; width: min(100%, 480px); color: #faf9fc;
+    background: radial-gradient(ellipse at top left, #2c3330, transparent 62%), #141419f7;
+    border: 1px solid #ffffff30; border-radius: 22px; overflow: hidden }
+  section { padding: 16px 20px 14px }
+  header, aside, footer, li, .brand, .status, .time, .credit { display: flex; align-items: center }
+  header, li { justify-content: space-between }
+  .brand { gap: 8px; font-size: 19px; font-weight: 750; letter-spacing: -.6px }
+  .brand img { width: 26px; height: 26px }
+  .status, h2 { font-size: 12px; font-weight: 750; letter-spacing: 1.4px; text-transform: uppercase }
+  .status { gap: 9px; color: var(--lime) }
+  .bars { display: flex; align-items: center; gap: 3px; height: 18px }
+  i { width: 3px; height: 100%; background: currentColor; border-radius: 2px; transform: scaleY(.35) }
+  .playing i { animation: beat .8s ease-in-out infinite alternate }
+  i:nth-child(2) { animation-delay: -.6s }
+  i:nth-child(3) { animation-delay: -.35s }
+  i:nth-child(4) { animation-delay: -.9s }
+  @keyframes beat { to { transform: scaleY(1) } }
+  aside { margin-top: 14px; gap: 16px }
+  #cover { width: 86px; height: 86px; border-radius: 12px; object-fit: cover; flex: none }
+  article, .track { min-width: 0; flex: 1 }
+  h1, #artist, .track, b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  h1 { margin: 0; font-size: 25px; letter-spacing: -.6px }
+  #artist { font-size: 17px; color: var(--soft); margin-top: 2px }
+  .credit { margin-top: 8px; gap: 5px; font-size: 15px; color: var(--soft) }
+  b { color: var(--pink); font-weight: 650 }
+  .time { margin-top: 10px; gap: 10px; color: var(--soft); font: 13px/18px ui-monospace, monospace }
+  .rail { flex: 1; background: #ffffff26; border-radius: 5px; overflow: hidden }
+  #progress { height: 5px; background: var(--lime); border-radius: inherit; transition: width .45s linear }
+  h2 { margin: 13px 0 4px; color: var(--soft) }
+  ol { padding: 0; margin: 0 }
+  li { gap: 10px; height: 25px; font-size: 15px }
+  li::before { content: "0" counter(list-item); color: var(--lime); font: 13px monospace }
+  li { counter-increment: list-item }
+  li b { max-width: 36%; font-size: 14px }
+  .track { font-weight: 650 }
+  .track span { color: var(--soft); font-weight: 400 }
+  footer { padding: 11px 20px; gap: 8px; font-weight: 600; background: #ffffff0c; border-top: 1px solid #ffffff13 }
+  code { color: #141518; background: var(--lime); font: bold 17px/24px monospace; padding: 0 8px; border-radius: 7px }
+  #chat { color: var(--soft); font-weight: 400 }
+  [hidden] { display: none }
+  @media (max-width: 380px) {
+    section, footer { padding-inline: 13px }
+    #cover { width: 66px; height: 66px }
+    h1 { font-size: 20px }
+    .credit, footer { font-size: 14px }
+    .status { font-size: 10px }
+  }
+  @media (prefers-reduced-motion: reduce) { .playing i { animation: none } #progress { transition: none } }
+</style>
+<main hidden>
+  <section>
+    <header>
+      <div class="brand"><img src="/cat.svg" alt="">Groova</div>
+      <div class="status"><div class="bars"><i></i><i></i><i></i><i></i></div><span id="status"></span></div>
+    </header>
+    <aside>
+      <img id="cover" alt="">
+      <article>
+        <h1 dir="auto"></h1>
+        <div id="artist" dir="auto"></div>
+        <div class="credit"><span id="credit"></span><b id="user"></b></div>
+      </article>
+    </aside>
+    <div class="time"><span id="elapsed"></span><div class="rail"><div id="progress"></div></div><span id="duration"></span></div>
+    <h2></h2>
+    <ol></ol>
+  </section>
+  <footer><code>!gr</code><span id="hint"></span><span id="chat"></span></footer>
+</main>
+<script>
+  const el = selector => document.querySelector(selector);
+  const text = (selector, value) => { el(selector).textContent = value };
+  const time = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  let lastQueue;
+  function show({current, cover, playing, duration, position, next, labels, online}) {
+    el('main').classList.toggle('playing', playing && !!current);
+    text('#status', !current ? labels.idle : playing ? labels.playing : labels.paused);
+    el('aside').hidden = !current;
+    if (current) {
+      const src = cover || '/cat.svg';
+      if (el('#cover').getAttribute('src') !== src) el('#cover').src = src;
+      text('h1', current.title);
+      text('#artist', current.artist);
+      el('.credit').hidden = !current.user;
+      text('#credit', labels.credit);
+      text('#user', current.user ? '@' + current.user : '');
+    }
+    el('.time').hidden = !current || !duration;
+    if (duration) {
+      text('#elapsed', time(position));
+      text('#duration', time(duration));
+      el('#progress').style.width = Math.min(100, position / duration * 100) + '%';
+    }
+    el('h2').hidden = !next.length;
+    text('h2', labels.next);
+    const queue = JSON.stringify(next);
+    if (queue !== lastQueue) {
+      lastQueue = queue;
+      el('ol').replaceChildren(...next.map(song => {
+        const row = document.createElement('li');
+        const title = document.createElement('div');
+        title.className = 'track';
+        title.dir = 'auto';
+        title.textContent = song.title;
+        const artist = document.createElement('span');
+        artist.textContent = song.artist ? ' · ' + song.artist : '';
+        title.append(artist);
+        row.append(title);
+        if (song.user) {
+          const user = document.createElement('b');
+          user.textContent = '@' + song.user;
+          row.append(user);
+        }
+        return row;
+      }));
+    }
+    el('code').hidden = !online;
+    text('#hint', online ? labels.hint : labels.offline);
+    text('#chat', online ? labels.chat : '');
+    el('main').hidden = false;
+  }
+  async function refresh() {
+    try {
+      const response = await fetch('/state', {cache: 'no-store', signal: AbortSignal.timeout(2500)});
+      if (!response.ok) throw Error();
+      show(await response.json());
+    } catch {
+      el('main').hidden = true;
+    }
+    setTimeout(refresh, 1000);
+  }
+  refresh();
+</script>
+</html>
