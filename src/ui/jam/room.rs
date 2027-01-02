@@ -47,7 +47,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     } else {
         now_playing(app, ui);
     }
-    invite(app, ui);
+    if !app.jam.local_dj { invite(app, ui); }
+    if app.jam.connected() && app.jam.is_host() {
+        super::twitch::panel(app, ui);
+    }
     if !app.jam.welcomed { return; }
     // Give the profile editor a full row, even on a large display.
     let w = ui.available_width();
