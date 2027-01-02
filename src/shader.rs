@@ -467,8 +467,11 @@ impl Background {
         }
     }
 
-    /// Queue new art; it is uploaded on the GL thread at the next paint.
+    /// Queue new art for the next paint.
     pub fn set_art(&self, art: Art) {
+        // Both renderers apply live last. A frame queued before the window
+        // was hidden must not overwrite this cover when painting resumes.
+        *self.live.lock().unwrap() = None;
         *self.pending.lock().unwrap() = Some(art);
     }
 
@@ -1043,6 +1046,21 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_supersedes_only_earlier_live_frames() {
+        let art = |value| Art { rgba: vec![value], accent: egui::Color32::WHITE, brightness: 0.0 };
+        for wgpu in [false, true] {
+            let bg = Background { gl: Default::default(), pending: Default::default(), live: Default::default(), wgpu };
+            let painter = bg.clone();
+            bg.set_live(art(1));
+            bg.set_art(art(2));
+            assert!(painter.live.try_lock().unwrap().is_none());
+            bg.set_live(art(3));
+            assert_eq!(painter.pending.try_lock().unwrap().take().unwrap().rgba, [2]);
+            assert_eq!(painter.live.try_lock().unwrap().take().unwrap().rgba, [3]);
+        }
+    }
 
     #[test]
     fn crop_at_odd_screen_edge_keeps_full_crop() {
