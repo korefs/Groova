@@ -113,7 +113,7 @@ async fn listen(room: &str, tx: &mpsc::Sender<Event>, ctx: &egui::Context) -> an
 
 #[derive(Default)]
 pub(super) struct Dj {
-    channel: String,
+    pub(super) channel: String,
     rules: Rules,
     session: Option<Session>,
 }

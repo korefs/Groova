@@ -243,6 +243,15 @@ impl Session {
         }
     }
 
+    /// The last Twitch channel typed or joined, kept across rooms and restarts.
+    pub fn dj_channel(&self) -> &str {
+        &self.dj.channel
+    }
+
+    pub fn set_dj_channel(&mut self, channel: String) {
+        self.dj.channel = channel;
+    }
+
     fn leave(&mut self) {
         // is_host() depends on conn still being present.
         let host = self.is_host();
@@ -264,12 +273,14 @@ fn my_name(app: &App) -> String {
         .unwrap_or_else(|| crate::tr!("jam-guest").to_owned())
 }
 
-/// A new session, keeping what the page holds (the typed code, the name).
+/// A new session, keeping what the page holds (the typed code, the name, the DJ channel).
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
     let profile = std::mem::take(&mut app.jam.profile);
+    let channel = std::mem::take(&mut app.jam.dj.channel);
     app.jam = Session { created, code_input, name, profile, queue: true, load_ms: 800, ..Default::default() };
+    app.jam.dj.channel = channel;
 }
 
 pub fn start(app: &mut App) {
