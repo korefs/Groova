@@ -3415,7 +3415,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     if let Some((i, pick)) = picked_click {
         app.queue.sel.click(i, pick);
     }
-    if picking {
+    if picking && !super::pages::settings_cover_queue(ui.ctx(), app.settings_open) {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
@@ -3604,6 +3604,21 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, sign_in_room, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
+
+    #[test]
+    fn queue_picks_wait_for_settings_to_finish_closing() {
+        let ctx = egui::Context::default();
+        for (open, drawn, covered) in [(false, false, false), (true, true, true), (false, true, true), (false, false, true), (false, false, false)] {
+            ctx.run_ui(Default::default(), |ui| {
+                assert_eq!(super::super::pages::settings_cover_queue(ui.ctx(), open), covered);
+                if drawn {
+                    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+                        ui.label("Mini");
+                    });
+                }
+            }).textures_delta.clear();
+        }
+    }
 
     #[test]
     fn jade_song_menu_leaves_the_start_of_the_seek_line_free() {
