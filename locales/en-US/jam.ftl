@@ -154,6 +154,14 @@ jam-preview-finished = Private preview · Finished
 jam-preview-failed = Private preview unavailable
 
 dj-title = Twitch DJ
+dj-obs-start = Enable OBS overlay
+dj-obs-stop = Disable overlay
+dj-obs-copy = Copy OBS link
+dj-obs-help = Paste the link into a Browser source in OBS on this computer (480 × 320). The overlay shows the current song, the next two songs, and Twitch usernames.
+dj-obs-error = Couldn’t start the OBS overlay. Check that local port 26541 is available.
+dj-obs-credit = Requested by
+dj-obs-hint = song name
+dj-obs-chat = in chat
 dj-local = The invitation expired. Twitch DJ is still running locally until you stop it.
 dj-rejected = Request from @{ $name } blocked by the queue rules.
 dj-missing = Couldn’t find a song for @{ $name }.

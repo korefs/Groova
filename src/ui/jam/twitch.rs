@@ -119,6 +119,7 @@ pub(super) struct Dj {
 }
 
 struct Session {
+    overlay: Option<super::obs::Overlay>,
     rx: mpsc::Receiver<Event>,
     online: Option<bool>,
     ctx: egui::Context,
@@ -169,6 +170,7 @@ impl Dj {
         let (tx, rx) = mpsc::channel(64);
         self.channel.clone_from(&room);
         self.session = Some(Session {
+            overlay: None,
             rx,
             online: None,
             ctx: ctx.clone(),
@@ -360,6 +362,9 @@ impl Session {
 pub(super) fn tick(app: &mut App) {
     if let Some(mut s) = app.jam.dj.session.take() {
         s.poll(app);
+        if let Some(overlay) = &mut s.overlay {
+            overlay.update(app, &s.ctx, s.online == Some(true));
+        }
         app.jam.dj.session = Some(s);
     }
 }
@@ -389,6 +394,25 @@ pub(super) fn panel(app: &mut App, ui: &mut Ui) {
             }
             if app.jam.local_dj {
                 dim(ui, tr!("dj-local"));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if s.overlay.is_some() {
+                    if pill(ui, tr!("dj-obs-copy"), None, true).clicked() {
+                        app.share_pending = Some(super::obs::url());
+                        app.toast(tr!("status-link-copied"));
+                    }
+                    if pill(ui, tr!("dj-obs-stop"), None, false).clicked() {
+                        s.overlay = None;
+                    }
+                } else if pill(ui, tr!("dj-obs-start"), None, false).clicked() {
+                    match super::obs::Overlay::start(app, &s.ctx, s.online == Some(true)) {
+                        Ok(overlay) => s.overlay = Some(overlay),
+                        Err(_) => app.toast(tr!("dj-obs-error")),
+                    }
+                }
+            });
+            if s.overlay.is_some() {
+                dim(ui, tr!("dj-obs-help"));
             }
             if let Some((user, t)) = s.review.take() {
                 ui.label(format!(

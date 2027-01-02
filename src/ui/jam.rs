@@ -23,6 +23,7 @@ mod collaboration;
 mod identity;
 mod room;
 mod browser_party;
+mod obs;
 mod twitch;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
