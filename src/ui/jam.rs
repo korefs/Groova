@@ -79,6 +79,8 @@ impl ServerSetting {
 #[derive(Default)]
 pub struct Session {
     browser_party: bool,
+    party_v2: bool,
+    party_seq: u64,
     browsers: Option<browser_party::Party>,
     conn: Option<Jam>,
     dj: twitch::Dj,
@@ -399,6 +401,8 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
                 let tracks = a[5..].split('+').map(|id| Track { id: id.into(), title: id.into(), ..Default::default() }).collect();
                 app.apply(Action::PlayAll(tracks));
             }
+            "party=on" if app.jam.is_host() && app.jam.browser_party && app.jam.queue => browser_party::set_enabled(&mut app.jam, true),
+            "party=off" if app.jam.is_host() => browser_party::set_enabled(&mut app.jam, false),
             "queue=on" => app.jam.set_control(app.jam.control, true),
             "queue=off" => app.jam.set_control(app.jam.control, false),
             "order=added" => set_order(app, Order::Added),
@@ -432,6 +436,7 @@ pub fn open_link(app: &mut App, code: String, server: Option<String>) {
 }
 
 pub(super) fn draw_invite(app: &mut App, ctx: &egui::Context) {
+    if let Some(party) = &app.jam.browsers { party.schedule(ctx); }
     if app.jam_invite.is_none() { return; }
     let id = egui::Id::unique("jam-invite");
     super::widgets::modal_extras(ctx, id);
@@ -499,7 +504,8 @@ fn discard_local_requests(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, browser_party, restore } => {
+        Event::Welcome { you, host, control, queue, members, party, edit, transfer, p2p_first, profiles, party_v2, browser_party, restore } => {
+            s.party_v2 = party_v2;
             s.browser_party = browser_party;
             s.browsers = None;
             s.profiles = profiles;
@@ -631,6 +637,9 @@ fn on_event(app: &mut App, e: Event) {
             }
         }
         Event::Direct(count) => s.direct = count,
+        Event::PartyAck { seq, ok } => {
+            if let Some(party) = &mut s.browsers { party.ack(seq, ok); }
+        }
         Event::PartyRequest { from, name, op, value } => browser_party::request(app, from, name, &op, value),
         Event::Reconnecting => {
             s.browsers = None;
@@ -727,7 +736,7 @@ fn host_send(app: &mut App) {
         identify_rows(&mut app.queue.entries[range]);
     }
     let (range, tick, sig, queue_sig) = host_tick(app);
-    browser_party::publish(app, &tick, sig);
+    browser_party::publish(app, &tick, queue_sig);
     let now = Instant::now();
     if app.jam.conn.is_none() {
         return;
@@ -1516,6 +1525,16 @@ mod order_tests {
     /// The owners in By listener's order.
     fn turns<'a>(owners: &[Option<&'a str>], listeners: &[&str], after: Option<&str>) -> Vec<Option<&'a str>> {
         by_listener(owners, listeners, after).into_iter().map(|i| owners[i]).collect()
+    }
+
+    #[test]
+    fn browser_and_twitch_requests_take_separate_turns_after_cancellation() {
+        let a = Some("party-a");
+        let b = Some("party-b");
+        let chat = Some("twitch:a");
+        // B1 was canceled. Neither browser guests nor chatters are desktop members.
+        assert_eq!(by_listener(&[a, a, b], &["host"], None), [0, 2, 1]);
+        assert_eq!(by_listener(&[a, a, b, chat, chat], &["host"], None), [0, 2, 3, 1, 4]);
     }
 
     #[test]

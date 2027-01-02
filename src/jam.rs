@@ -294,7 +294,7 @@ impl Cmd {
 pub enum Event {
     SoloExpired,
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, browser_party: bool, restore: Option<Box<RoomState>> },
+    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, party_v2: bool, browser_party: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
     Reaction { from: String, mood: Mood },
     /// What guests may do: control playback, add songs, edit the queue.
@@ -303,6 +303,7 @@ pub enum Event {
     State(RoomState, Instant),
     Tick(Tick, Instant),
     /// For the host: a guest's request.
+    PartyAck { seq: u64, ok: bool },
     PartyRequest { from: String, name: String, op: String, value: String },
     Req { from: String, name: String, cmd: Cmd },
     /// A request the server turned down (`denied`, `rate`), the room keeps going.
@@ -364,7 +365,18 @@ impl Jam {
     }
 
     pub fn party_reply(&self, to: &str, data: serde_json::Value) {
-        self.send(serde_json::json!({"t":"party_reply", "to":to, "data":data}));
+        self.party_frame(serde_json::json!({"t":"party_reply", "to":to, "data":data}));
+    }
+
+    pub fn party_state(&self, seq: u64, data: serde_json::Value) {
+        self.party_frame(serde_json::json!({"t":"party_state", "seq":seq, "data":data}));
+    }
+
+    fn party_frame(&self, frame: serde_json::Value) {
+        let text = frame.to_string();
+        if text.len() <= MAX_FRAME {
+            let _ = self.out.send(Out::Text(text));
+        }
     }
 
     pub fn send_state(&self, mut state: RoomState) {
@@ -479,6 +491,8 @@ enum In {
         profiles: bool,
         #[serde(default)]
         browser_party: bool,
+        #[serde(default)]
+        party_v2: bool,
         generation: Option<u32>,
         #[serde(default, rename = "p2pFirst")]
         p2p_first: bool,
@@ -499,6 +513,8 @@ enum In {
     },
     State(Stamped<RoomState>),
     Tick(Stamped<Tick>),
+    #[serde(rename = "party_ack")]
+    PartyAck { seq: u64, ok: bool },
     #[serde(rename = "party_request")]
     PartyRequest { from: String, name: String, op: String, #[serde(default)] value: String },
     Req { from: String, name: String, cmd: Cmd, #[serde(rename = "requestId")] request_id: Option<u64> },
@@ -513,13 +529,13 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party } => {
+            In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, party_v2, browser_party } => {
                 let state = match state {
                     Some(s) => Some(Stamped { v: s.v.checked()?, ..s }),
                     None => None,
                 };
                 let tick = tick.filter(|s| s.v.valid());
-                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party }
+                In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, party_v2, browser_party }
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ..s }),
             In::Tick(ref s) if !s.v.valid() => return None,
@@ -790,7 +806,7 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, browser_party } => {
+                        In::Welcome { you, host, control, queue, members, state, tick, now, party, edit, generation, resume_token, p2p_first, profiles, party_v2, browser_party } => {
                             // A first guess until the pings answer.
                             self.offset.store(now.saturating_sub(crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
@@ -808,7 +824,7 @@ impl Conn {
                             // A guest may be promoted before the first host snapshot.
                             // Never publish that guest's previous, private queue.
                             let empty = you != host && state.is_none();
-                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, profiles, browser_party, restore });
+                            self.emit(Event::Welcome { you, host, control, queue, members, party, edit, transfer: generation.is_some(), p2p_first, profiles, party_v2, browser_party, restore });
                             if empty {
                                 self.emit(Event::State(RoomState::default(), Instant::now()));
                             }
@@ -846,6 +862,7 @@ impl Conn {
                                 self.emit(Event::Req { from, name, cmd });
                             }
                         }
+                        In::PartyAck { seq, ok } => self.emit(Event::PartyAck { seq, ok }),
                         In::PartyRequest { from, name, op, value } => self.emit(Event::PartyRequest { from, name, op, value }),
                         In::Pong { c, s } => {
                             let rtt = (crate::unix_ms() as i64).saturating_sub(c);

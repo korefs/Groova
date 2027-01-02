@@ -22,6 +22,10 @@ Start a Jam in Groova Desktop, enable Party mode as the host, then share the usu
 
 Browser guests use a separate WebSocket on the same relay. They can see the current track and upcoming queue, search through the host, request a result and remove their own pending requests. Ownership is tied to the connection, not the nickname. Reloading the page starts a new session. Browser guests cannot take over hosting or control playback. Search terms and displayed queue metadata travel through the relay; artwork loads from YouTube's thumbnail service.
 
+A relay advertising `party_v2` accepts one shared queue snapshot from the host, computes ownership separately for each browser, and acknowledges the sequence number. Position-only updates use `tick`. Personal requests are paginated separately from the next 99 songs. Legacy hosts still send targeted snapshots; legacy relays do not offer the new pagination protocol.
+
+To test a paused host locally, add `YTM_JAM_SCRIPT=3:queue=on,4:party=on` to the disposable host command below. Open `http://127.0.0.1:8787/join#ABC234`, join by nickname and search without interacting with the desktop. Use the same relay for both desktop profiles.
+
 Use a matching relay and desktop build. No new Cloudflare bindings or subscription are required. WebSocket traffic still counts toward the account's quotas. For local checks, run `node smoke/party.mjs` with Node 22.4+ against the local Worker on port 8787.
 
 ## Self-hosted relay (Coolify)

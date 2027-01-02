@@ -54,7 +54,7 @@ test('opening a valid invitation does not connect; invalid codes never join', ()
   const { nodes, sockets, join } = page();
   assert.equal(sockets.length, 0);
   assert.equal(nodes['[data-text="open"]'].href, 'groova://jam/ABC234?server=wss%3A%2F%2Frelay.example%3A8787');
-  assert.equal(join().url, 'wss://relay.example:8787/jam/ABC234?party=1&name=Ana%20%26%20Jo');
+  assert.equal(join().url, 'wss://relay.example:8787/jam/ABC234?party=1&pv=2&name=Ana%20%26%20Jo');
   join();
   assert.equal(sockets.length, 1);
   assert.equal(page('#ABC23I').join(), undefined);
@@ -93,6 +93,46 @@ test('guest sends only queries, result IDs and owned occurrence IDs', () => {
   next.receive({ ...state, current: null });
   nodes.leave.onclick();
   assert.equal(next.closed, true);
+});
+
+test('v2 requests beyond the shared queue are paged, removable and refreshed only on snapshots', () => {
+  const { nodes, join } = page();
+  const socket = join();
+  const snapshot = { ...state, v2: true };
+  socket.receive(snapshot);
+  socket.receive(snapshot);
+  assert.deepEqual(socket.sent, []);
+  socket.receive({ type: 'added', position: 121 });
+  assert.match(nodes.notice.textContent, /position 121/);
+  assert.deepEqual(socket.sent, [{ t: 'party_request', op: 'mine', value: '0' }]);
+  const mine = { type: 'mine', page: 0, pages: 2, total: 21, items: [{ track, position: 101, id: 'first' }] };
+  socket.receive(mine);
+  assert.equal(nodes.requests.hidden, false);
+  assert.equal(nodes.previous.disabled, true);
+  nodes.next.onclick();
+  assert.equal(socket.sent.at(-1).value, '1');
+  socket.receive({ ...mine, page: 1, items: [{ track, position: 121, id: 'last' }] });
+  assert.equal(nodes.page.textContent, '2 / 2');
+  assert.equal(nodes.next.disabled, true);
+  const [row] = nodes.mine.children;
+  assert.equal(row.children[1].children.at(-1).textContent, '#121');
+  socket.receive({ type: 'tick', position: 90000, playing: false });
+  assert.equal(nodes.clock.textContent, 'Paused  1:30 / 3:00');
+  assert.equal(nodes.mine.children[0], row);
+  assert.equal(socket.sent.length, 2);
+  row.children.at(-1).onclick();
+  assert.deepEqual(socket.sent.at(-1), { t: 'party_request', op: 'remove', value: 'last' });
+  socket.receive(snapshot);
+  assert.deepEqual(socket.sent.at(-1), { t: 'party_request', op: 'mine', value: '1' });
+  socket.receive({ ...mine, page: 1, pages: 1, total: 20, items: [] });
+  assert.equal(socket.sent.at(-1).value, '0');
+  socket.receive({ ...mine, pages: 1, total: 20 });
+  assert.equal(nodes.pager.hidden, true);
+  socket.receive({ ...mine, pages: 0, total: 0, items: [] });
+  assert.equal(nodes.requests.hidden, true);
+  const count = socket.sent.length;
+  socket.receive(snapshot);
+  assert.equal(socket.sent.length, count);
 });
 
 for (const language of ['en', 'pt-BR', 'es', 'fr']) {

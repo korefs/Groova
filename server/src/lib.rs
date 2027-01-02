@@ -289,7 +289,13 @@ struct Member {
     party_guest: bool,
     #[serde(default)]
     party_enabled: bool,
-    // token bucket for rate limiting
+    #[serde(default)]
+    party_v2: bool,
+    #[serde(default)]
+    shared: Option<f64>,
+    #[serde(default)]
+    replies: Option<f64>,
+    // All three buckets refill against the same timestamp.
     tokens: f64,
     last: f64,
     /// Set once we've processed this socket's departure.
@@ -310,7 +316,52 @@ fn party_reject(state: &State, pair: WebSocketPair, message: &str, code: u16) ->
     Response::from_websocket(pair.client)
 }
 
+fn valid_party_state(data: &Value) -> bool {
+    data["position"].is_number() && data["playing"].is_boolean() && match data["type"].as_str() {
+        Some("tick") => true,
+        Some("state") => data.get("current").is_some() && data["queue"].as_array().is_some_and(|rows| {
+            rows.iter().all(|row| row["owner"].is_string() && row["track"].is_object())
+        }),
+        _ => false,
+    }
+}
+
 impl Member {
+    fn take_token(&mut self, kind: &str, now: f64) -> bool {
+        let elapsed = (now - self.last).max(0.0) / 1000.0;
+        self.last = now;
+        self.tokens = (self.tokens + elapsed * RATE_PER_SEC).min(BURST);
+        let shared = self.shared.get_or_insert(10.0);
+        *shared = (*shared + elapsed * 3.0).min(10.0);
+        // Allow a simultaneous page refresh and a reply per browser.
+        let replies = self.replies.get_or_insert(32.0);
+        *replies = (*replies + elapsed * 16.0).min(32.0);
+        let bucket = match kind {
+            "party_state" if self.party_enabled => shared,
+            "party_reply" if self.party_enabled => replies,
+            _ => &mut self.tokens,
+        };
+        if *bucket < 1.0 { return false; }
+        *bucket -= 1.0;
+        true
+    }
+
+    fn can_publish(&self, meta: &Meta) -> bool {
+        self.party_enabled && self.id == meta.host && self.incarnation == meta.incarnation
+    }
+
+    fn party_view(&self, data: &Value) -> Option<Value> {
+        if data["type"] == "tick" {
+            // Legacy pages extrapolate from their last full snapshot.
+            return self.party_v2.then(|| json!({"type":"tick", "playing":data["playing"], "position":data["position"]}));
+        }
+        let queue: Vec<_> = data["queue"].as_array()?.iter().map(|row| json!({
+            "track":row["track"], "name":row["name"], "id":row["id"], "mine":row["owner"] == self.id
+        })).collect();
+        Some(json!({"type":"state", "v2":true, "current":data["current"], "playing":data["playing"],
+            "position":data["position"], "queue":queue}))
+    }
+
     fn party_request(&self, op: &str, value: &str) -> Value {
         json!({"t":"party_request", "from":self.id, "name":self.name, "op":op, "value":value})
     }
@@ -330,6 +381,7 @@ impl Member {
         }
         match op {
             "search" if (1..=200).contains(&value.chars().count()) => (),
+            "mine" if self.party_v2 && value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u32>().is_ok() => (),
             "add" if is_video_id(value) => (),
             "remove" if (1..=128).contains(&value.len()) => (),
             "hello" | "bye" if value.is_empty() => (),
@@ -379,7 +431,7 @@ impl DurableObject for Room {
         let create = param("create");
         let pair = WebSocketPair::new()?;
         if param("party").as_deref() == Some("1") {
-            return self.join_party(pair, clean_name(&param("name").unwrap_or_default())).await;
+            return self.join_party(pair, clean_name(&param("name").unwrap_or_default()), param("pv").as_deref() == Some("2")).await;
         }
         if !matches!(create.as_deref(), Some("0" | "1")) || param("v").is_some_and(|v| v != "1") {
             return self.reject(pair, "bad", "expected create=0|1 and v=1");
@@ -466,6 +518,7 @@ impl DurableObject for Room {
             connection: meta.seq,
             resume_token: if resume { Some(new_token()?) } else { None },
             p2p: param("p2p").as_deref() == Some("1"),
+            party_v2: false, shared: None, replies: None,
             party_guest: false,
             party_enabled: false,
             tokens: BURST,
@@ -492,7 +545,7 @@ impl DurableObject for Room {
         let tick = members.iter().max_by_key(latest).and_then(|(_, m)| m.tick.clone());
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
-            "party": true, "browser_party": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
+            "party": true, "browser_party": true, "party_v2": true, "generation": meta.generation, "edit": meta.edit, "members": list, "now": now as u64,
             "resumeToken": me.resume_token, "p2pFirst": true, "profiles": true,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
@@ -516,15 +569,10 @@ impl DurableObject for Room {
             return Ok(());
         }
         let now = now();
-        me.tokens = (me.tokens + (now - me.last) / 1000.0 * RATE_PER_SEC).min(BURST);
-        me.last = now;
-        let limited = me.tokens < 1.0;
-        if !limited {
-            me.tokens -= 1.0;
-        }
-        ws.serialize_attachment(&me)?;
         if me.party_guest {
-            if limited {
+            let allowed = me.take_token("", now);
+            ws.serialize_attachment(&me)?;
+            if !allowed {
                 send(&ws, &json!({"type":"error", "message":"Slow down."}));
                 return Ok(());
             }
@@ -549,20 +597,52 @@ impl DurableObject for Room {
             }
             return Ok(());
         }
-        if limited {
-            return error(&ws, "rate", "slow down");
-        }
-
-        let WebSocketIncomingMessage::String(text) = msg else {
-            return error(&ws, "bad", "binary frames are not supported");
+        let parsed = match msg {
+            WebSocketIncomingMessage::String(text) if text.len() > MAX_FRAME => Err("frame too large"),
+            WebSocketIncomingMessage::String(text) => serde_json::from_str::<Map<String, Value>>(&text)
+                .map_err(|_| "expected a JSON object"),
+            _ => Err("binary frames are not supported"),
         };
-        if text.len() > MAX_FRAME {
-            return error(&ws, "bad", "frame too large");
-        }
-        let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(&text) else {
-            return error(&ws, "bad", "expected a JSON object");
+        let mut m = match parsed {
+            Ok(m) => m,
+            Err(reason) => {
+                let allowed = me.take_token("", now);
+                ws.serialize_attachment(&me)?;
+                return if allowed { error(&ws, "bad", reason) } else { error(&ws, "rate", "slow down") };
+            }
         };
         let t = m.remove("t").and_then(|t| t.as_str().map(String::from)).unwrap_or_default();
+        let allowed = me.take_token(&t, now);
+        ws.serialize_attachment(&me)?;
+        if t == "party_state" {
+            let Some(seq) = m.get("seq").and_then(Value::as_u64) else {
+                return error(&ws, "bad", "missing party sequence");
+            };
+            let ack = |ok: bool| send(&ws, &json!({"t":"party_ack", "seq":seq, "ok":ok}));
+            let Some(data) = m.get("data").filter(|d| allowed && me.party_enabled && valid_party_state(d)) else {
+                ack(false);
+                return Ok(());
+            };
+            let meta = self.state.storage().get::<Meta>("meta").await?;
+            if !meta.is_some_and(|meta| me.can_publish(&meta) && !meta.solo_expired(now)
+                && m.get("generation").is_none_or(|g| g.as_u64() == Some(meta.generation as u64))) {
+                ack(false);
+                return Ok(());
+            }
+            let mut ok = true;
+            for (socket, guest) in self.sockets(None, true) {
+                if guest.incarnation == me.incarnation {
+                    if let Some(view) = guest.party_view(data) {
+                        ok &= socket.send_with_str(view.to_string()).is_ok();
+                    }
+                }
+            }
+            ack(ok);
+            return Ok(());
+        }
+        if !allowed {
+            return error(&ws, "rate", "slow down");
+        }
 
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
@@ -601,7 +681,7 @@ impl DurableObject for Room {
                 let Some(to) = m.get("to").and_then(Value::as_str) else {
                     return error(&ws, "bad", "missing recipient");
                 };
-                let Some(data) = m.get("data").filter(|d| matches!(d["type"].as_str(), Some("state" | "results" | "error"))) else {
+                let Some(data) = m.get("data").filter(|d| matches!(d["type"].as_str(), Some("state" | "results" | "error" | "mine" | "added"))) else {
                     return error(&ws, "bad", "invalid party reply");
                 };
                 if me.party_enabled {
@@ -802,11 +882,11 @@ impl DurableObject for Room {
 impl Room {
     fn party_host(&self, meta: &Meta) -> Option<WebSocket> {
         self.sockets(None, false).find_map(|(ws, m)| {
-            (m.party_enabled && m.id == meta.host && m.incarnation == meta.incarnation).then_some(ws)
+            m.can_publish(meta).then_some(ws)
         })
     }
 
-    async fn join_party(&self, pair: WebSocketPair, name: String) -> Result<Response> {
+    async fn join_party(&self, pair: WebSocketPair, name: String, party_v2: bool) -> Result<Response> {
         let meta = self.state.storage().get::<Meta>("meta").await?;
         let Some((mut meta, host)) = meta.filter(|m| !m.solo_expired(now()))
             .and_then(|m| self.party_host(&m).map(|host| (m, host))) else {
@@ -820,6 +900,7 @@ impl Room {
         }
         let guest = Member {
             incarnation: meta.incarnation, id: format!("party-{}", new_token()?), name,
+            party_v2, shared: None, replies: None,
             party_guest: true, party_enabled: false, profile: None, joined: 0, connection: 0,
             p2p: false, first: false, resume_token: None, tokens: BURST, last: now(),
             gone: false, tick: None, tick_saved: false,
@@ -848,6 +929,7 @@ impl Room {
         for (ws, mut guest) in self.sockets(None, true) {
             guest.gone = true;
             let _ = ws.serialize_attachment(&guest);
+            send(&ws, &json!({"type":"closed"}));
             let _ = ws.close(Some(1000), Some("party ended"));
         }
     }
@@ -1590,6 +1672,48 @@ mod tests {
         assert!(frame("search", &"x".repeat(201)).is_none());
         assert!(frame("transfer", "host").is_none());
         assert!(guest.guest_frame(r#"{"t":"state","op":"search","value":"song"}"#).is_none());
+    }
+
+    #[test]
+    fn shared_party_views_isolate_sixteen_guests_and_legacy_ticks() {
+        let mut state = json!({"type":"state", "current":null, "position":0, "playing":false,
+            "queue":[{"track":{}, "owner":"party-7", "mine":true, "id":"row", "name":"Guest"}]});
+        assert!(valid_party_state(&state));
+        let tick = json!({"type":"tick", "playing":true, "position":100});
+        for i in 0..16 {
+            let mut guest = listener(&format!("party-{i}"), 0);
+            let view = guest.party_view(&state).unwrap();
+            assert_eq!(view["v2"], true);
+            assert_eq!(view["queue"][0]["mine"], i == 7);
+            assert!(!view.to_string().contains("party-7"));
+            assert!(guest.party_view(&tick).is_none());
+            guest.party_v2 = true;
+            assert_eq!(guest.party_view(&tick), Some(tick.clone()));
+            let mine = |value: &str| guest.guest_frame(&json!({"t":"party_request", "op":"mine", "value":value}).to_string());
+            assert_eq!(mine("0").unwrap()["from"], guest.id);
+            for bad in ["", "-1", "+1", "1.5", "4294967296"] { assert!(mine(bad).is_none()); }
+        }
+        state["queue"][0]["owner"] = Value::Null;
+        assert!(!valid_party_state(&state));
+    }
+
+    #[test]
+    fn party_limits_are_independent_and_transfer_revokes_publishing() {
+        let mut meta = Meta::default();
+        meta.set_host("a");
+        let mut host = listener("a", 1);
+        host.party_enabled = true;
+        assert!(host.can_publish(&meta));
+        for _ in 0..32 { assert!(host.take_token("party_reply", 0.0)); }
+        assert!(!host.take_token("party_reply", 0.0));
+        for _ in 0..10 { assert!(host.take_token("party_state", 0.0)); }
+        assert!(!host.take_token("party_state", 0.0));
+        assert!(host.take_token("state", 0.0));
+        assert!(!host.take_token("tick", 0.0));
+        for kind in ["party_reply", "party_state", "tick"] { assert!(host.take_token(kind, 1000.0)); }
+        meta.set_host("b");
+        assert!(!host.can_publish(&meta));
+        assert!(!listener("b", 2).can_publish(&meta));
     }
 
     fn listener(id: &str, joined: u32) -> Member {
