@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/korefs/Groova/compare/groova-0.16.0...groova-0.17.0) (2027-01-02)
+
+
+### Features
+
+* **jam:** let party guests request songs from a browser without audio playback ([67b3fdf](https://github.com/korefs/Groova/commit/67b3fdf2f6d1daf426462a99b596d2310db2707b))
+
 ## [0.16.0](https://github.com/korefs/Groova/compare/groova-0.15.0...groova-0.16.0) (2027-01-02)
 
 
