@@ -1935,6 +1935,7 @@ impl App {
         app.jam.name = get("jam_name").unwrap_or_default();
         app.jam.profile = jam::Session::load_profile(get("jam_profile").as_deref());
         app.jam_server = jam::ServerSetting::load(get("jam_server"));
+        app.jam.set_dj_channel(get("dj_channel").unwrap_or_default());
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in
@@ -3452,6 +3453,7 @@ impl App {
         storage.set_string("jam_name", self.jam.name.clone());
         if let Ok(profile) = serde_json::to_string(&self.jam.profile) { storage.set_string("jam_profile", profile); }
         storage.set_string("jam_server", self.jam_server.saved.clone());
+        storage.set_string("dj_channel", self.jam.dj_channel().to_owned());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),
