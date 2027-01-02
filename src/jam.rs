@@ -292,6 +292,7 @@ impl Cmd {
 
 #[derive(Debug)]
 pub enum Event {
+    SoloExpired,
     /// Joined (or rejoined after a dropped connection).
     Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, party: bool, edit: bool, transfer: bool, p2p_first: bool, profiles: bool, restore: Option<Box<RoomState>> },
     Members { host: String, members: Vec<Member> },
@@ -868,7 +869,11 @@ impl Conn {
                             }
                         }
                         In::Ended { reason } => {
-                            let message = if reason.as_deref() == Some("solo") { crate::tr!("jam-solo-ended") } else { crate::tr!("jam-host-ended") };
+                            if reason.as_deref() == Some("solo") {
+                                self.emit(Event::SoloExpired);
+                                return End::Done(None);
+                            }
+                            let message = crate::tr!("jam-host-ended");
                             return End::Done(Some(message.to_owned()));
                         }
                     }

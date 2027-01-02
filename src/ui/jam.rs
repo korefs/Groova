@@ -22,6 +22,7 @@ mod cat;
 mod collaboration;
 mod identity;
 mod room;
+mod twitch;
 pub(super) use collaboration::{ListProposal, cancel_list};
 
 /// Guests further than this from the host jump to where the host is.
@@ -76,6 +77,8 @@ impl ServerSetting {
 #[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
+    dj: twitch::Dj,
+    local_dj: bool,
     server: Option<String>,
     /// We started the room (until the server says who the host is).
     created: bool,
@@ -149,7 +152,7 @@ impl Session {
     }
 
     pub fn active(&self) -> bool {
-        self.conn.is_some()
+        self.local_dj || self.conn.is_some()
     }
 
     pub(super) fn connected(&self) -> bool {
@@ -452,6 +455,10 @@ pub(super) fn draw_invite(app: &mut App, ctx: &egui::Context) {
 
 /// Every frame: handle what arrived, then (host) send changes or (guest) catch up.
 pub fn tick(app: &mut App) {
+    if app.jam.local_dj {
+        twitch::tick(app);
+        return;
+    }
     let Some(conn) = &app.jam.conn else { return };
     let mut events = Vec::new();
     while let Some(e) = conn.try_recv() {
@@ -459,11 +466,13 @@ pub fn tick(app: &mut App) {
     }
     for e in events {
         on_event(app, e);
+        if !app.jam.is_host() { app.jam.dj = Default::default(); }
     }
     if !app.jam.welcomed || app.jam.reconnecting {
         return;
     }
     if app.jam.is_host() {
+        twitch::tick(app);
         host_send(app);
     } else {
         guest_follow(app);
@@ -620,6 +629,18 @@ fn on_event(app: &mut App, e: Event) {
             app.row_drag = None;
             cancel_list(app);
         }
+        Event::SoloExpired => {
+            if s.is_host() && s.dj.running() {
+                s.conn = None;
+                s.local_dj = true;
+                s.reconnecting = false;
+                s.members.retain(|m| m.id == s.you);
+                app.toast(crate::tr!("dj-local"));
+            } else {
+                leave(app);
+                app.toast(crate::tr!("jam-solo-ended"));
+            }
+        }
         Event::Closed(msg) => {
             let first = !s.welcomed && !s.copy_invite_on_start;
             leave(app);
@@ -760,6 +781,26 @@ fn owned_count(entries: &[Entry], member: &str) -> usize {
     entries.iter().filter(|e| e.jam.as_ref().is_some_and(|j| j.owner == member)).count()
 }
 
+fn add_request(app: &mut App, from: String, name: String, track: Track) {
+    app.jam.record(Activity::Add, &track.title);
+    app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
+    let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
+    let Some(i) = app.queue.index else {
+        app.queue.enqueue(entry);
+        app.play_current();
+        return;
+    };
+    // After the current song and the other songs people added, ahead of autoplay. In
+    // By listener at the end, after their other songs, for the turns to place it.
+    let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
+    while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
+        at += 1;
+    }
+    app.queue.insert_at(at, entry);
+    app.prefetch_next();
+    reorder(app);
+}
+
 fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     if !app.jam.is_host() {
         return;
@@ -786,25 +827,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     }
     match cmd {
         Cmd::Add { track } | Cmd::Next { track } if track.id.is_empty() => {}
-        Cmd::Add { track } => {
-            app.jam.record(Activity::Add, &track.title);
-            app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
-            let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
-            let Some(i) = app.queue.index else {
-                app.queue.enqueue(entry);
-                app.play_current();
-                return;
-            };
-            // After the current song and the other songs people added, ahead of autoplay. In
-            // By listener at the end, after their other songs, for the turns to place it.
-            let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
-                at += 1;
-            }
-            app.queue.insert_at(at, entry);
-            app.prefetch_next();
-            reorder(app);
-        }
+        Cmd::Add { track } => add_request(app, from, name, track),
         Cmd::Next { track } => {
             app.jam.record(Activity::Next, &track.title);
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
